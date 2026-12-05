@@ -631,6 +631,15 @@ pub struct CueDirectChatRecord {
   pub messages: Vec<GroupChatMessage>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MuseSkill {
+  pub folder: String,
+  pub name: String,
+  #[serde(default)]
+  pub description: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountsStoreFile {
@@ -651,6 +660,8 @@ pub struct AccountsStoreFile {
   #[serde(default = "default_prompt_templates")]
   pub prompt_templates: Vec<PromptTemplate>,
   #[serde(default)]
+  pub muse_skills: BTreeMap<String, Vec<MuseSkill>>,
+  #[serde(default)]
   pub settings: AppSettings,
 }
 
@@ -667,6 +678,7 @@ impl Default for AccountsStoreFile {
       proxy_pools: Vec::new(),
       custom_providers: Vec::new(),
       prompt_templates: default_prompt_templates(),
+      muse_skills: BTreeMap::new(),
       settings: AppSettings::default(),
     }
   }
@@ -1804,6 +1816,12 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
     }
   }
 
+  let muse_skills = root
+    .get("museSkills")
+    .or_else(|| root.get("muse_skills"))
+    .and_then(|value| serde_json::from_value::<BTreeMap<String, Vec<MuseSkill>>>(value.clone()).ok())
+    .unwrap_or_default();
+
   let proxy_pools = root
     .get("proxyPools")
     .or_else(|| root.get("proxy_pools"))
@@ -1828,6 +1846,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       proxy_pools,
       custom_providers,
       prompt_templates,
+      muse_skills,
       settings,
     },
     dirty,
