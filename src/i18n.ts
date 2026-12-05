@@ -1,17 +1,32 @@
 import { english } from "./locales/en";
+import { indonesian } from "./locales/id";
 
-export type AppLanguage = "zh-CN" | "en";
+export type AppLanguage = "zh-CN" | "en" | "id";
 
 const LANGUAGE_STORAGE_KEY = "maam_language";
-const translations: Readonly<Record<string, string>> = english;
+const catalogs: Partial<Record<AppLanguage, Readonly<Record<string, string>>>> = {
+  en: english,
+  id: indonesian,
+};
 
 function loadLanguage(): AppLanguage {
   try {
     const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-    if (saved === "zh-CN" || saved === "en") return saved;
+    if (saved === "zh-CN" || saved === "en" || saved === "id") return saved;
   } catch {
   }
-  return /^zh(?:-|$)/i.test(navigator.language) ? "zh-CN" : "en";
+  if (/^zh(?:-|$)/i.test(navigator.language)) return "zh-CN";
+  if (/^id(?:-|$)/i.test(navigator.language)) return "id";
+  return "en";
+}
+
+const englishCatalog: Readonly<Record<string, string>> = english;
+
+function lookup(source: string): string | undefined {
+  const catalog = catalogs[language];
+  if (catalog && Object.hasOwn(catalog, source)) return catalog[source];
+  if (language !== "en" && Object.hasOwn(englishCatalog, source)) return englishCatalog[source];
+  return undefined;
 }
 
 let language = loadLanguage();
@@ -49,11 +64,12 @@ function interpolate(message: string, values: MessageValue[]): string {
 }
 
 export function t(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? translations[source] : source;
+  const message = lookup(source) ?? source;
   return interpolate(message, values);
 }
 
 export function tHtml(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? escapeHtml(translations[source]) : source;
+  const translated = lookup(source);
+  const message = translated === undefined ? source : escapeHtml(translated);
   return interpolate(message, values);
 }
