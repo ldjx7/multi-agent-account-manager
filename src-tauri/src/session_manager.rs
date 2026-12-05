@@ -18,7 +18,8 @@ use crate::storage::{
   AccountRecord, AccountsStoreFile, AppSettings, AuthState, ConflictItem, CueDirectChatRecord,
   CustomProviderRecord, DirectApprovalRequest, DirectChatTopic, ExternalAgentKind,
   ExternalAgentRecord, GroupChatRecord, GroupMediaAttachment, GroupMemberRole, GroupReplyStatus,
-  GroupSharedSkill, GroupWorkflowMode, PromptTemplate, ProxyPool, QuotaDetail, SubscriptionNode,
+  GroupSharedSkill, GroupWorkflowMode, MuseSkill, PromptTemplate, ProxyPool, QuotaDetail,
+  SubscriptionNode,
 };
 use serde::Serialize;
 #[cfg(desktop)]
@@ -55,6 +56,83 @@ const GROUP_MAX_CONCURRENT_WORKERS: usize = 6;
 const GROUP_IDLE_RECLAIM_MS: u64 = 10 * 60 * 1000;
 #[cfg(desktop)]
 const MAX_CONCURRENT_PREWARMS: usize = 2;
+
+const MUSE_SKILL_SYNC_PREFIX: &str = "Perform a read-only Muse custom-skills metadata sync.";
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MuseSkillSyncResponse {
+  skills: Vec<MuseSkillSyncItem>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MuseSkillSyncItem {
+  #[serde(default)]
+  folder: String,
+  #[serde(default)]
+  name: Option<String>,
+  #[serde(default)]
+  description: Option<String>,
+}
+
+fn parse_muse_skill_sync_response(raw: &str) -> Result<Vec<MuseSkill>, String> {
+  let trimmed = raw.trim();
+  let fenced_json = trimmed
+    .strip_prefix("```json")
+    .or_else(|| trimmed.strip_prefix("```JSON"))
+    .and_then(|value| value.strip_suffix("```"))
+    .map(str::trim);
+  let candidate = if let Some(json) = fenced_json {
+    json
+  } else {
+    let start = trimmed
+      .find('{')
+      .ok_or_else(|| "Muse response did not contain skill metadata JSON".to_string())?;
+    let end = trimmed
+      .rfind('}')
+      .filter(|end| *end >= start)
+      .ok_or_else(|| "Muse response did not contain complete skill metadata JSON".to_string())?;
+    &trimmed[start..=end]
+  };
+  let response: MuseSkillSyncResponse = serde_json::from_str(candidate)
+    .map_err(|err| format!("Muse returned invalid skill metadata JSON: {err}"))?;
+  if response.skills.len() > 100 {
+    return Err("Muse returned more than 100 skills".to_string());
+  }
+
+  let mut seen_folders = HashSet::new();
+  let mut skills = Vec::with_capacity(response.skills.len());
+  for item in response.skills {
+    let folder = item.folder.trim();
+    if folder.is_empty()
+      || folder.len() > 100
+      || folder == "."
+      || folder == ".."
+      || !folder
+        .chars()
+        .all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+    {
+      return Err("Muse returned an invalid skill folder name".to_string());
+    }
+    if !seen_folders.insert(folder.to_ascii_lowercase()) {
+      return Err("Muse returned duplicate skill folders".to_string());
+    }
+    let name = item.name.as_deref().unwrap_or_default().trim();
+    let name = if name.is_empty() { folder } else { name };
+    let description = item.description.as_deref().unwrap_or_default().trim();
+    if name.chars().count() > 120 || description.chars().count() > 500 {
+      return Err("Muse returned skill metadata that exceeds the allowed length".to_string());
+    }
+    skills.push(MuseSkill {
+      folder: folder.to_string(),
+      name: name.to_string(),
+      description: description.to_string(),
+    });
+  }
+  skills.sort_by(|left, right| left.folder.to_lowercase().cmp(&right.folder.to_lowercase()));
+  Ok(skills)
+}
 
 #[cfg(desktop)]
 const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
@@ -4338,6 +4416,7 @@ pub struct ManagerSnapshot {
   pub custom_providers: Vec<CustomProviderRecord>,
   #[serde(default)]
   pub prompt_templates: Vec<PromptTemplate>,
+  pub muse_skills: std::collections::BTreeMap<String, Vec<MuseSkill>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -5497,6 +5576,7 @@ impl SessionManager {
       protocol_capture_enabled: locked.protocol_capture_enabled,
       custom_providers: locked.store.custom_providers.clone(),
       prompt_templates: locked.store.prompt_templates.clone(),
+      muse_skills: locked.store.muse_skills.clone(),
     }
   }
 
@@ -8128,6 +8208,9 @@ impl SessionManager {
 
       let removed_via_relay = locked.store.accounts[idx].proxy_via_relay;
       locked.store.accounts.remove(idx);
+      if provider_id.is_muse() {
+        locked.store.muse_skills.remove(&uuid);
+      }
       for group in &mut locked.store.group_chats {
         group
           .members
@@ -11709,9 +11792,10 @@ impl SessionManager {
       if let Some(tu) = thread_url.filter(|s| !s.trim().is_empty()) {
         chat.thread_url = Some(tu);
       }
-      let Some(msg) = chat.messages.iter_mut().find(|m| m.id == msg_id) else {
+      let Some(msg_idx) = chat.messages.iter().position(|m| m.id == msg_id) else {
         return;
       };
+      let msg = &mut chat.messages[msg_idx];
       let prev_status = msg.status;
       msg.status = status;
       msg.stage_label = match status {
@@ -11743,9 +11827,41 @@ impl SessionManager {
       } else {
         None
       };
-      if persist {
-        let _ = save_store_atomic(&locked.store_path, &locked.store);
-        if status == GroupReplyStatus::Done {
+      let skill_sync_reply = if status == GroupReplyStatus::Done && provider_id.is_muse() {
+        msg_idx
+          .checked_sub(1)
+          .and_then(|previous_idx| chat.messages.get(previous_idx))
+          .filter(|user_msg| {
+            user_msg.role == "user" && user_msg.content.starts_with(MUSE_SKILL_SYNC_PREFIX)
+          })
+          .map(|_| chat.messages[msg_idx].content.clone())
+      } else {
+        None
+      };
+      let should_persist = persist || skill_sync_reply.is_some();
+      let mut previous_skill_metadata = None;
+      if let Some(reply) = skill_sync_reply {
+        match parse_muse_skill_sync_response(&reply) {
+          Ok(skills) => {
+            previous_skill_metadata =
+              Some(locked.store.muse_skills.insert(account_uuid.to_string(), skills));
+          }
+          Err(err) => {
+            locked.notice = Some(format!("Muse skill sync failed: {err}"));
+          }
+        }
+      }
+      if should_persist {
+        if let Err(err) = save_store_atomic(&locked.store_path, &locked.store) {
+          if let Some(previous) = previous_skill_metadata {
+            if let Some(skills) = previous {
+              locked.store.muse_skills.insert(account_uuid.to_string(), skills);
+            } else {
+              locked.store.muse_skills.remove(account_uuid);
+            }
+          }
+          locked.notice = Some(format!("Failed to save Muse skill metadata: {err}"));
+        } else if status == GroupReplyStatus::Done {
           self.mark_store_dirty();
         }
       }
@@ -24843,6 +24959,32 @@ mod tests {
     }
   }
 
+  #[test]
+  fn muse_skill_sync_parser_validates_and_sorts_skill_metadata() {
+    let skills = parse_muse_skill_sync_response(
+      "```json\n{\"skills\":[{\"folder\":\"video-conform\",\"name\":\"Video Conform\",\"description\":\"Video tools\"},{\"folder\":\"assessment_integrity\",\"name\":\"\",\"description\":\"\"}]}\n```",
+    )
+    .unwrap();
+
+    assert_eq!(skills.len(), 2);
+    assert_eq!(skills[0].folder, "assessment_integrity");
+    assert_eq!(skills[0].name, "assessment_integrity");
+    assert_eq!(skills[1].name, "Video Conform");
+  }
+
+  #[test]
+  fn muse_skill_sync_parser_rejects_unsafe_or_duplicate_folders() {
+    assert!(parse_muse_skill_sync_response("{}").is_err());
+    assert!(parse_muse_skill_sync_response(
+      "{\"skills\":[{\"folder\":\"../outside\",\"name\":\"bad\"}]}"
+    )
+    .is_err());
+    assert!(parse_muse_skill_sync_response(
+      "{\"skills\":[{\"folder\":\"skill\"},{\"folder\":\"SKILL\"}]}"
+    )
+    .is_err());
+  }
+
   #[tokio::test]
   async fn reorder_accounts_updates_only_target_provider_and_validates() {
     let temp_dir = std::env::temp_dir().join(format!("maam-reorder-test-{}", Uuid::new_v4()));
@@ -24872,6 +25014,7 @@ mod tests {
       proxy_pools: Vec::new(),
       custom_providers: Vec::new(),
       prompt_templates: Vec::new(),
+      muse_skills: Default::default(),
       settings: AppSettings::default(),
     };
     save_store_atomic(&store_path, &initial).unwrap();
@@ -24966,6 +25109,7 @@ mod tests {
       proxy_pools: Vec::new(),
       custom_providers: Vec::new(),
       prompt_templates: Vec::new(),
+      muse_skills: Default::default(),
       settings: AppSettings::default(),
     };
     save_store_atomic(&store_path, &initial).unwrap();
@@ -25202,6 +25346,7 @@ mod tests {
       proxy_pools: Vec::new(),
       custom_providers: Vec::new(),
       prompt_templates: Vec::new(),
+      muse_skills: Default::default(),
       settings: AppSettings::default(),
     };
     save_store_atomic(&store_path, &initial).unwrap();
@@ -25837,6 +25982,7 @@ mod tests {
       proxy_pools: Vec::new(),
       custom_providers: Vec::new(),
       prompt_templates: Vec::new(),
+      muse_skills: Default::default(),
       settings: AppSettings::default(),
     };
     save_store_atomic(&store_path, &initial).unwrap();
@@ -25976,6 +26122,7 @@ mod tests {
       proxy_pools: Vec::new(),
       custom_providers: Vec::new(),
       prompt_templates: Vec::new(),
+      muse_skills: Default::default(),
       settings: AppSettings::default(),
     };
     save_store_atomic(&store_path, &initial).unwrap();
