@@ -281,6 +281,12 @@ export interface AccountRecord {
   activeCueAgentUid?: string | null;
 }
 
+export interface MuseSkill {
+  folder: string;
+  name: string;
+  description: string;
+}
+
 export interface ConflictItem {
   uuid: string;
   providers: ProviderId[];
@@ -503,6 +509,7 @@ export interface ManagerSnapshot {
   activeGroupId: string | null;
   externalAgents: ExternalAgentRecord[];
   cueDirectChats?: CueDirectChatRecord[];
+  museSkills?: Record<string, MuseSkill[]>;
   proxyPools?: ProxyPool[];
   accountErrors?: AccountPageError[];
   cueBrowserWaitingUuid?: string | null;
