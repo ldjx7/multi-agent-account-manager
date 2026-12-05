@@ -1,16 +1,30 @@
-import { english } from "./locales/en";
+// src/i18n.ts — versi Bahasa Indonesia (ganti file asli dengan isi ini)
+// Perubahan dari versi upstream:
+// - AppLanguage bertambah "id"
+// - import { indonesian } dari "./locales/id"
+// - translations menjadi peta per bahasa (zh-CN memakai string sumber apa adanya)
+// - loadLanguage() menerima "id" yang tersimpan dan mendeteksi bahasa browser id-ID
+// - t() / tHtml() memakai peta bahasa aktif, bukan hanya saat bahasa = "en"
 
-export type AppLanguage = "zh-CN" | "en";
+import { english } from "./locales/en";
+import { indonesian } from "./locales/id";
+
+export type AppLanguage = "zh-CN" | "en" | "id";
 
 const LANGUAGE_STORAGE_KEY = "maam_language";
-const translations: Readonly<Record<string, string>> = english;
+const translations: Readonly<Record<AppLanguage, Readonly<Record<string, string>>>> = {
+  "zh-CN": {},
+  en: english,
+  id: indonesian,
+};
 
 function loadLanguage(): AppLanguage {
   try {
     const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-    if (saved === "zh-CN" || saved === "en") return saved;
+    if (saved === "zh-CN" || saved === "en" || saved === "id") return saved;
   } catch {
   }
+  if (/^id(?:-|$)/i.test(navigator.language)) return "id";
   return /^zh(?:-|$)/i.test(navigator.language) ? "zh-CN" : "en";
 }
 
@@ -49,11 +63,13 @@ function interpolate(message: string, values: MessageValue[]): string {
 }
 
 export function t(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? translations[source] : source;
+  const table = translations[language];
+  const message = language !== "zh-CN" && Object.hasOwn(table, source) ? table[source] : source;
   return interpolate(message, values);
 }
 
 export function tHtml(source: string, ...values: MessageValue[]): string {
-  const message = language === "en" && Object.hasOwn(translations, source) ? escapeHtml(translations[source]) : source;
+  const table = translations[language];
+  const message = language !== "zh-CN" && Object.hasOwn(table, source) ? escapeHtml(table[source]) : source;
   return interpolate(message, values);
 }
