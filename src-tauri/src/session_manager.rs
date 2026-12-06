@@ -475,6 +475,24 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
       }
       return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hhmm + ' 重置';
     };
+    const formatResetAt = (value) => {
+      if (value === null || value === undefined || value === '') return null;
+      let ms = null;
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        ms = value > 100000000000 ? value : value * 1000;
+      } else if (typeof value === 'string') {
+        const numeric = Number(value);
+        ms = Number.isFinite(numeric) && numeric > 1000000000
+          ? (numeric > 100000000000 ? numeric : numeric * 1000)
+          : Date.parse(value);
+      }
+      if (!Number.isFinite(ms)) return null;
+      const d = new Date(ms);
+      if (Number.isNaN(d.getTime())) return null;
+      const pad = (n) => String(n).padStart(2, '0');
+      const hhmm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+      return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hhmm + ' 重置';
+    };
     const mapHarkSub = (node) => {
       if (!(location.hostname || '').toLowerCase().endsWith('hark.com')) return null;
       if (!node || typeof node !== 'object') return null;
@@ -536,7 +554,7 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         return {
           planLabel: String(planName),
           planValue: planVal,
-          planSubtext: resetsAt ? ('将在 ' + new Date(resetsAt).toLocaleDateString() + ' 重置') : (u.period ? ('周期: ' + u.period) : null),
+          planSubtext: formatResetAt(resetsAt) || (u.period ? ('周期: ' + u.period) : null),
           planUsedPercent: usedPct,
           extraLabel: null,
           extraValue: null,
@@ -581,15 +599,16 @@ const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
           : qStatus === 'DEPLETED' ? '已用尽'
           : qStatus === 'LOW' ? '额度偏低'
           : '额度充足');
-      let planSubtext = (typeof s.statusSubtitle === 'string' && s.statusSubtitle.trim())
+      const rawResetAt = u.resetsAt ?? u.resets_at;
+      let planSubtext = formatResetAt(rawResetAt)
+        || (typeof s.statusSubtitle === 'string' && s.statusSubtitle.trim())
         || (typeof s.status_subtitle === 'string' && s.status_subtitle.trim())
         || (typeof s.usageRowFooter === 'string' && s.usageRowFooter.trim())
         || (typeof s.usage_row_footer === 'string' && s.usage_row_footer.trim())
         || null;
       if (!planSubtext) {
-        const rawReset = u.resetsAt ?? u.resets_at;
-        if (typeof rawReset === 'number' && rawReset > 1000000000) {
-          const ms = rawReset > 100000000000 ? rawReset : rawReset * 1000;
+        if (typeof rawResetAt === 'number' && rawResetAt > 1000000000) {
+          const ms = rawResetAt > 100000000000 ? rawResetAt : rawResetAt * 1000;
           const d = new Date(ms);
           if (!Number.isNaN(d.getTime())) {
             planSubtext = '将在 ' + (d.getMonth() + 1) + '月' + d.getDate() + '日重置';
@@ -7314,6 +7333,278 @@ impl SessionManager {
         ],
       )
       .await
+  }
+
+  async fn cue_protocol_context(
+    &self,
+    app: &AppHandle,
+    raw_uuid: &str,
+  ) -> Result<(AccountKey, Option<Url>, String, Option<String>), String> {
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let key = AccountKey {
+      provider_id: ProviderId::cue(),
+      uuid: uuid.clone(),
+    };
+    let (proxy_url, thread_url) = {
+      let locked = self.inner.lock().await;
+      let account = locked
+        .store
+        .accounts
+        .iter()
+        .find(|account| account.provider_id == key.provider_id && account.uuid == key.uuid)
+        .ok_or_else(|| "未找到对应的 Cue 账号".to_string())?;
+      if account.auth_state != AuthState::Authenticated {
+        return Err("Cue 账号尚未完成授权".to_string());
+      }
+      let proxy_url = Self::resolve_account_effective_proxy(&locked.store, account)?;
+      let thread_url = locked
+        .store
+        .cue_direct_chats
+        .iter()
+        .find(|chat| {
+          chat.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &key.provider_id
+            && chat.account_uuid == key.uuid
+        })
+        .and_then(|chat| chat.thread_url.clone());
+      (proxy_url, thread_url)
+    };
+    let cookie_header = self.read_cue_cookie_header_for_key(app, &key).await?;
+    if crate::protocol_cue::extract_cue_token(&cookie_header).is_none() {
+      return Err("Cue 登录凭据缺失，请重新登录".to_string());
+    }
+    Ok((key, proxy_url, cookie_header, thread_url))
+  }
+
+  pub async fn get_cue_agent_overview(
+    &self,
+    app: &AppHandle,
+    raw_uuid: &str,
+  ) -> Result<crate::protocol_cue::CueAgentOverview, String> {
+    let (_, proxy_url, cookie_header, thread_url) =
+      self.cue_protocol_context(app, raw_uuid).await?;
+    match crate::protocol_cue::fetch_agent_overview(
+      proxy_url.as_ref(),
+      &cookie_header,
+      thread_url.as_deref(),
+    )
+    .await
+    {
+      crate::protocol_client::ProtocolOutcome::Ok(overview) => Ok(overview),
+      crate::protocol_client::ProtocolOutcome::NeedsAuth(message)
+      | crate::protocol_client::ProtocolOutcome::FallbackWebView(message) => Err(message),
+      crate::protocol_client::ProtocolOutcome::NeedsApproval { approval, .. } => {
+        Err(approval.summary)
+      }
+    }
+  }
+
+  pub async fn update_cue_account_settings(
+    &self,
+    app: &AppHandle,
+    raw_uuid: &str,
+    patch: crate::protocol_cue::CueAccountSettingsPatch,
+  ) -> Result<crate::protocol_cue::CueAccountPreferences, String> {
+    let (_, proxy_url, cookie_header, _) =
+      self.cue_protocol_context(app, raw_uuid).await?;
+    match crate::protocol_cue::update_account_settings(
+      proxy_url.as_ref(),
+      &cookie_header,
+      patch,
+    )
+    .await
+    {
+      crate::protocol_client::ProtocolOutcome::Ok(preferences) => Ok(preferences),
+      crate::protocol_client::ProtocolOutcome::NeedsAuth(message)
+      | crate::protocol_client::ProtocolOutcome::FallbackWebView(message) => Err(message),
+      crate::protocol_client::ProtocolOutcome::NeedsApproval { approval, .. } => {
+        Err(approval.summary)
+      }
+    }
+  }
+
+  pub async fn restart_cue_screen_live(
+    &self,
+    app: &AppHandle,
+    raw_uuid: &str,
+    device_id: &str,
+    device_name: &str,
+    session_id: &str,
+  ) -> Result<crate::protocol_cue::CueScreenLiveConnection, String> {
+    let (_, proxy_url, cookie_header, _) = self.cue_protocol_context(app, raw_uuid).await?;
+    match crate::protocol_cue::start_screen_live(
+      proxy_url.as_ref(),
+      &cookie_header,
+      device_id,
+      device_name,
+      session_id,
+    )
+    .await
+    {
+      crate::protocol_client::ProtocolOutcome::Ok(connection) => Ok(connection),
+      crate::protocol_client::ProtocolOutcome::NeedsAuth(message)
+      | crate::protocol_client::ProtocolOutcome::FallbackWebView(message) => Err(message),
+      crate::protocol_client::ProtocolOutcome::NeedsApproval { approval, .. } => {
+        Err(approval.summary)
+      }
+    }
+  }
+
+  pub async fn keep_cue_screen_live(
+    &self,
+    app: &AppHandle,
+    raw_uuid: &str,
+    target_device_id: &str,
+    viewer_id: &str,
+    session_id: &str,
+  ) -> Result<(), String> {
+    let (_, proxy_url, cookie_header, _) = self.cue_protocol_context(app, raw_uuid).await?;
+    match crate::protocol_cue::keep_screen_live(
+      proxy_url.as_ref(),
+      &cookie_header,
+      target_device_id,
+      viewer_id,
+      session_id,
+    )
+    .await
+    {
+      crate::protocol_client::ProtocolOutcome::Ok(()) => Ok(()),
+      crate::protocol_client::ProtocolOutcome::NeedsAuth(message)
+      | crate::protocol_client::ProtocolOutcome::FallbackWebView(message) => Err(message),
+      crate::protocol_client::ProtocolOutcome::NeedsApproval { approval, .. } => {
+        Err(approval.summary)
+      }
+    }
+  }
+
+  pub async fn stop_cue_screen_live(
+    &self,
+    app: &AppHandle,
+    raw_uuid: &str,
+    target_device_id: &str,
+    viewer_id: &str,
+    session_id: &str,
+  ) -> Result<(), String> {
+    let (_, proxy_url, cookie_header, _) = self.cue_protocol_context(app, raw_uuid).await?;
+    match crate::protocol_cue::stop_screen_live(
+      proxy_url.as_ref(),
+      &cookie_header,
+      target_device_id,
+      viewer_id,
+      session_id,
+    )
+    .await
+    {
+      crate::protocol_client::ProtocolOutcome::Ok(()) => Ok(()),
+      crate::protocol_client::ProtocolOutcome::NeedsAuth(message)
+      | crate::protocol_client::ProtocolOutcome::FallbackWebView(message) => Err(message),
+      crate::protocol_client::ProtocolOutcome::NeedsApproval { approval, .. } => {
+        Err(approval.summary)
+      }
+    }
+  }
+
+  #[cfg(desktop)]
+  pub async fn open_cue_cloud_computer(
+    &self,
+    app: &AppHandle,
+    raw_uuid: &str,
+  ) -> Result<(), String> {
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let label = format!("cue-screen-{uuid}");
+    if let Some(existing) = app.get_webview_window(&label) {
+      let _ = existing.unminimize();
+      let _ = existing.show();
+      let _ = existing.set_focus();
+      return Ok(());
+    }
+    let overview = self.get_cue_agent_overview(app, &uuid).await?;
+    let Some(device_id) = overview.computer.device_id.as_deref() else {
+      return Err("当前 Agent 还没有可打开的云电脑，请先发起一次任务后再试".to_string());
+    };
+    let connection = self
+      .restart_cue_screen_live(
+        app,
+        &uuid,
+        device_id,
+        &overview.computer.name,
+        &overview.session_uid,
+      )
+      .await?;
+    let viewer_data = serde_json::json!({
+      "url": connection.url.clone(),
+      "token": connection.token.clone(),
+      "viewerId": connection.viewer_id.clone(),
+      "targetDeviceId": connection.target_device_id.clone(),
+      "deviceId": connection.device_id.clone(),
+      "sessionId": connection.session_id.clone(),
+      "deviceName": connection.device_name.clone(),
+      "expiresInSeconds": connection.expires_in_seconds
+    });
+    let init_script = format!(
+      "window.__CUE_SCREEN_LIVE_BOOTSTRAP = {};",
+      serde_json::to_string(&viewer_data).map_err(|error| format!("编码云电脑参数失败: {error}"))?
+    );
+    let query = url::form_urlencoded::Serializer::new(String::new())
+      .append_pair("cueCloudViewer", "1")
+      .append_pair("uuid", &uuid)
+      .finish();
+    let manager_for_close = app.state::<Arc<SessionManager>>().inner().clone();
+    let app_for_close = app.clone();
+    let uuid_for_close = uuid.clone();
+    let target_for_close = connection.target_device_id.clone();
+    let viewer_for_close = connection.viewer_id.clone();
+    let session_for_close = connection.session_id.clone();
+    let stop_requested = Arc::new(AtomicBool::new(false));
+    let stop_requested_for_close = Arc::clone(&stop_requested);
+    let window = match tauri::WebviewWindowBuilder::new(
+      app,
+      &label,
+      tauri::WebviewUrl::App(format!("index.html?{query}").into()),
+    )
+    .title(&connection.device_name)
+    .inner_size(1180.0, 780.0)
+    .min_inner_size(720.0, 480.0)
+    .resizable(true)
+    .center()
+    .disable_drag_drop_handler()
+    .initialization_script(init_script)
+    .build()
+    {
+      Ok(window) => window,
+      Err(error) => {
+        let _ = self
+          .stop_cue_screen_live(
+            app,
+            &uuid,
+            &connection.target_device_id,
+            &connection.viewer_id,
+            &connection.session_id,
+          )
+          .await;
+        return Err(format!("打开 Cue 云电脑窗口失败: {error}"));
+      }
+    };
+    window.on_window_event(move |event| {
+      if !matches!(event, tauri::WindowEvent::CloseRequested { .. })
+        || stop_requested_for_close.swap(true, Ordering::SeqCst)
+      {
+        return;
+      }
+      let manager = Arc::clone(&manager_for_close);
+      let app = app_for_close.clone();
+      let uuid = uuid_for_close.clone();
+      let target_device_id = target_for_close.clone();
+      let viewer_id = viewer_for_close.clone();
+      let session_id = session_for_close.clone();
+      tauri::async_runtime::spawn(async move {
+        let _ = manager
+          .stop_cue_screen_live(&app, &uuid, &target_device_id, &viewer_id, &session_id)
+          .await;
+      });
+    });
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
   }
 
   async fn read_xiaodou_cookie_header_for_key(&self, app: &AppHandle, key: &AccountKey) -> Result<String, String> {

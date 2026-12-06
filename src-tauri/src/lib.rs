@@ -159,6 +159,108 @@ async fn refresh_cue_account_status(
 }
 
 #[tauri::command]
+async fn get_cue_agent_overview(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<protocol_cue::CueAgentOverview, String> {
+  if !webview.label().starts_with("cue-screen-") && webview.label() != "manager" {
+    return Err("仅 Cue 对话页可以读取 Agent 信息".to_string());
+  }
+  mgr.get_cue_agent_overview(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn update_cue_account_settings(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  patch: protocol_cue::CueAccountSettingsPatch,
+) -> Result<protocol_cue::CueAccountPreferences, String> {
+  if webview.label() != "manager" {
+    return Err("仅 Cue 对话页可以更新账户设置".to_string());
+  }
+  mgr.update_cue_account_settings(&app, &uuid, patch).await
+}
+
+#[tauri::command]
+async fn restart_cue_screen_live(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  device_id: String,
+  device_name: String,
+  session_id: String,
+) -> Result<protocol_cue::CueScreenLiveConnection, String> {
+  if !webview.label().starts_with("cue-screen-") {
+    return Err("仅 Cue 云电脑窗口可以重建实时连接".to_string());
+  }
+  mgr
+    .restart_cue_screen_live(&app, &uuid, &device_id, &device_name, &session_id)
+    .await
+}
+
+#[tauri::command]
+async fn keep_cue_screen_live(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  target_device_id: String,
+  viewer_id: String,
+  session_id: String,
+) -> Result<(), String> {
+  if !webview.label().starts_with("cue-screen-") {
+    return Err("仅 Cue 云电脑窗口可以维持实时连接".to_string());
+  }
+  mgr
+    .keep_cue_screen_live(&app, &uuid, &target_device_id, &viewer_id, &session_id)
+    .await
+}
+
+#[tauri::command]
+async fn stop_cue_screen_live(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  target_device_id: String,
+  viewer_id: String,
+  session_id: String,
+) -> Result<(), String> {
+  if !webview.label().starts_with("cue-screen-") {
+    return Err("仅 Cue 云电脑窗口可以结束实时连接".to_string());
+  }
+  mgr
+    .stop_cue_screen_live(&app, &uuid, &target_device_id, &viewer_id, &session_id)
+    .await
+}
+
+#[tauri::command]
+async fn open_cue_cloud_computer(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅 Cue 对话页可以打开云电脑".to_string());
+  }
+  #[cfg(desktop)]
+  {
+    return mgr.open_cue_cloud_computer(&app, &uuid).await;
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = (app, mgr, uuid);
+    Err("当前平台暂不支持独立云电脑窗口".to_string())
+  }
+}
+
+#[tauri::command]
 async fn logout_cue_account(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -1458,6 +1560,12 @@ pub fn run() {
       start_cue_browser_login,
       import_cue_token_or_cookies,
       refresh_cue_account_status,
+      get_cue_agent_overview,
+      update_cue_account_settings,
+      restart_cue_screen_live,
+      keep_cue_screen_live,
+      stop_cue_screen_live,
+      open_cue_cloud_computer,
       logout_cue_account,
       start_xiaodou_qr_login,
       poll_xiaodou_qr_login,

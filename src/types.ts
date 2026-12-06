@@ -226,6 +226,52 @@ export interface CueDirectChatRecord {
   messages: GroupChatMessage[];
 }
 
+export interface CueAgentComputerSnapshot {
+  deviceId: string | null;
+  name: string;
+  status: string;
+  running: boolean;
+  screenshotDataUrl: string | null;
+}
+
+export interface CueInvitationInfo {
+  inviteCode: string;
+  maxUses: number;
+  usedCount: number;
+  remainingUses: number;
+}
+
+export interface CueAccountPreferences {
+  locale: string | null;
+  recvAds: boolean | null;
+  recvBrowserNotification: boolean | null;
+}
+
+export interface CueIdentityInfo {
+  userId: string | null;
+  phone: string | null;
+}
+
+export interface CueAccountSettingsPatch {
+  locale?: string;
+  recvAds?: boolean;
+  recvBrowserNotification?: boolean;
+}
+
+export interface CueAgentOverview {
+  agentId: string;
+  sessionUid: string;
+  name: string;
+  email: string | null;
+  avatar: string | null;
+  icon: string | null;
+  iconType: string | null;
+  computer: CueAgentComputerSnapshot;
+  invitation: CueInvitationInfo | null;
+  preferences: CueAccountPreferences;
+  identity: CueIdentityInfo;
+}
+
 export interface AccountPageError {
   providerId: ProviderId;
   uuid: string;
