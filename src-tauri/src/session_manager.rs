@@ -5909,14 +5909,24 @@ impl SessionManager {
 
   #[cfg(desktop)]
   fn normalized_proxy_group(account: &AccountRecord) -> (ProviderId, String) {
-    let proxy = account
+    let identity = if let Some(pool_id) = account
+      .proxy_pool_id
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
+      format!("pool:{pool_id}")
+    } else if let Some(proxy) = account
       .proxy_url
       .as_deref()
       .map(str::trim)
       .filter(|s| !s.is_empty())
-      .unwrap_or("")
-      .to_ascii_lowercase();
-    (account.provider_id.clone(), proxy)
+    {
+      format!("proxy:{}", proxy.to_ascii_lowercase())
+    } else {
+      "direct".to_string()
+    };
+    (account.provider_id.clone(), identity)
   }
 
   #[cfg(desktop)]
@@ -24989,6 +24999,50 @@ mod tests {
       cue_agents: Vec::new(),
       active_cue_agent_uid: None,
     }
+  }
+
+  #[cfg(desktop)]
+  #[test]
+  fn normalized_proxy_group_separates_proxy_modes_and_pools() {
+    let provider = ProviderId::muse();
+    let mut direct = make_test_account(provider.clone(), "direct", "direct");
+    let mut single_proxy = make_test_account(provider.clone(), "single", "single");
+    single_proxy.proxy_url = Some("HTTP://Proxy.Example:8080".to_string());
+    let mut same_proxy = make_test_account(provider.clone(), "same", "same");
+    same_proxy.proxy_url = Some("http://proxy.example:8080".to_string());
+    let mut pool_a = make_test_account(provider.clone(), "pool-a", "pool-a");
+    pool_a.proxy_pool_id = Some("pool-a".to_string());
+    pool_a.proxy_pool_node_id = Some("node-1".to_string());
+    let mut pool_a_other_node = make_test_account(provider.clone(), "pool-a-2", "pool-a-2");
+    pool_a_other_node.proxy_pool_id = Some("pool-a".to_string());
+    pool_a_other_node.proxy_pool_node_id = Some("node-2".to_string());
+    let mut pool_b = make_test_account(provider.clone(), "pool-b", "pool-b");
+    pool_b.proxy_pool_id = Some("pool-b".to_string());
+
+    assert_eq!(
+      SessionManager::normalized_proxy_group(&direct),
+      (provider.clone(), "direct".to_string())
+    );
+    assert_eq!(
+      SessionManager::normalized_proxy_group(&single_proxy),
+      SessionManager::normalized_proxy_group(&same_proxy)
+    );
+    assert_ne!(
+      SessionManager::normalized_proxy_group(&direct),
+      SessionManager::normalized_proxy_group(&single_proxy)
+    );
+    assert_eq!(
+      SessionManager::normalized_proxy_group(&pool_a),
+      SessionManager::normalized_proxy_group(&pool_a_other_node)
+    );
+    assert_ne!(
+      SessionManager::normalized_proxy_group(&pool_a),
+      SessionManager::normalized_proxy_group(&pool_b)
+    );
+    assert_ne!(
+      SessionManager::normalized_proxy_group(&pool_a),
+      SessionManager::normalized_proxy_group(&direct)
+    );
   }
 
   #[tokio::test]
