@@ -12875,7 +12875,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector<HTMLSelectElement>("#modal-language-select")?.addEventListener("change", (event) => {
     const value = (event.currentTarget as HTMLSelectElement).value;
-    if (value !== "zh-CN" && value !== "en" && value !== "id") return;
+    if (value !== "zh-CN" && value !== "en") return;
     setLanguage(value);
     void syncNativeLanguage();
     rerenderPreservingScroll();
