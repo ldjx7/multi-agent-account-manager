@@ -58,6 +58,8 @@ export const english = {
   "仅读取自定义技能文件前 15 行的元数据；会向 Muse 单聊发送消息并可能消耗额度。": "Reads metadata from only the first 15 lines of custom skill files; it sends a Muse chat message and may use quota.",
   "同步 Muse 技能失败": "Muse skill sync failed",
   "同步请求发送失败": "Failed to send the sync request",
+  "插入": "Insert",
+  "请使用技能 {0}（目录：{1}）": "Use the skill {0} (folder: {1})",
   "拖拽缩放导航栏宽度（双击恢复默认，拖至最左收起）": "Drag to resize the navigation. Double-click to reset or drag fully left to collapse.",
   "收起导航与设置栏": "Collapse navigation and settings",
   "展开导航与设置栏": "Expand navigation and settings",

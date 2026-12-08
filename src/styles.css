@@ -1569,6 +1569,12 @@ body,
   overflow-wrap: anywhere;
 }
 
+.btn.muse-skill-insert-btn {
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
 .modal-footer {
   display: flex;
   justify-content: flex-end;

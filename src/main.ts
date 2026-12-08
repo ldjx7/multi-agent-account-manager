@@ -5964,6 +5964,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 <span class="muse-skill-name">${escapeHtml(skill.name)}</span>
                 ${skill.description ? `<span class="muse-skill-description">${escapeHtml(skill.description)}</span>` : ""}
                 <span class="muse-skill-folder">${escapeHtml(skill.folder)}</span>
+                <button class="btn muse-skill-insert-btn" type="button" data-skill-folder="${escapeHtml(skill.folder)}" data-skill-name="${escapeHtml(skill.name)}">${escapeHtml(t("插入"))}</button>
               </li>
             `
           )
@@ -8556,7 +8557,20 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
   const directChat: CueDirectChatRecord | undefined = (state.cueDirectChats ?? []).find(
     (c) => (c.providerId ?? "cue") === cfg.providerId && c.accountUuid === cfg.uuid
   );
-  const allMessages = directChat?.messages ?? [];
+  // Skill-sync probe/reply pairs are an internal modal workflow, not chat history.
+  let skillSyncProbe = false;
+  const allMessages = (directChat?.messages ?? []).filter((m) => {
+    if (m.role === "user" && m.content.startsWith(MUSE_SKILL_SYNC_PREFIX)) {
+      skillSyncProbe = true;
+      return false;
+    }
+    if (skillSyncProbe && m.role === "assistant") {
+      skillSyncProbe = false;
+      return false;
+    }
+    skillSyncProbe = false;
+    return true;
+  });
   const q = directSearchQuery.trim().toLowerCase();
   const messages = q
     ? allMessages.filter(
@@ -15618,6 +15632,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         render();
       }
     }
+  });
+
+  document.querySelectorAll<HTMLElement>(".muse-skill-insert-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const folder = btn.dataset.skillFolder ?? "";
+      const name = btn.dataset.skillName ?? "";
+      const input = document.querySelector<HTMLTextAreaElement>("#cue-direct-input");
+      if (!input) return;
+      input.value = `${input.value}${input.value ? "\n" : ""}${t("请使用技能 {0}（目录：{1}）", name, folder)}`;
+      input.focus();
+      input.dispatchEvent(new Event("input"));
+    });
   });
 
   document.querySelector("#sync-muse-skills-btn")?.addEventListener("click", async () => {

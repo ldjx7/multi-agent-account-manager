@@ -6144,6 +6144,11 @@ impl SessionManager {
       custom_providers: locked.store.custom_providers.clone(),
       prompt_templates: locked.store.prompt_templates.clone(),
       muse_skills: locked.store.muse_skills.clone(),
+      notes: locked.store.notes.clone(),
+    }
+  }
+
+  fn resolve_account_pool_route_candidates(
     store: &AccountsStoreFile,
     pool_id: &str,
     account_uuid: &str,
@@ -12208,8 +12213,24 @@ impl SessionManager {
   }
 
   fn build_muse_direct_prompt(messages: &[GroupChatMessage], latest_user_content: &str) -> Option<String> {
-    let history: Vec<String> = messages
+    let mut in_skill_sync = false;
+    let visible: Vec<&GroupChatMessage> = messages
       .iter()
+      .filter(|m| {
+        if m.role == "user" && m.content.starts_with(MUSE_SKILL_SYNC_PREFIX) {
+          in_skill_sync = true;
+          return false;
+        }
+        if in_skill_sync && m.role == "assistant" {
+          in_skill_sync = false;
+          return false;
+        }
+        in_skill_sync = false;
+        true
+      })
+      .collect();
+    let history: Vec<String> = visible
+      .into_iter()
       .rev()
       .filter(|m| m.status == GroupReplyStatus::Done && !m.content.trim().is_empty())
       .take(6)
@@ -12765,6 +12786,16 @@ impl SessionManager {
       let Some(msg_idx) = chat.messages.iter().position(|m| m.id == msg_id) else {
         return;
       };
+      // Sync probe/reply pairs stay out of the conversation UI and prompt context.
+      let is_skill_sync_reply = status == GroupReplyStatus::Done
+        && provider_id.is_muse()
+        && chat.messages[msg_idx].role == "assistant"
+        && msg_idx
+          .checked_sub(1)
+          .and_then(|previous_idx| chat.messages.get(previous_idx))
+          .is_some_and(|user_msg| {
+            user_msg.role == "user" && user_msg.content.starts_with(MUSE_SKILL_SYNC_PREFIX)
+          });
       let msg = &mut chat.messages[msg_idx];
       let prev_status = msg.status;
       msg.status = status;
@@ -12791,20 +12822,15 @@ impl SessionManager {
         && status == GroupReplyStatus::Done
         && msg.role == "assistant"
         && has_content
+        && !is_skill_sync_reply
       {
         let preview = Self::format_notification_preview(&msg.content, !msg.media.is_empty());
         Some((format!("{provider_label} · {display_alias}"), preview))
       } else {
         None
       };
-      let skill_sync_reply = if status == GroupReplyStatus::Done && provider_id.is_muse() {
-        msg_idx
-          .checked_sub(1)
-          .and_then(|previous_idx| chat.messages.get(previous_idx))
-          .filter(|user_msg| {
-            user_msg.role == "user" && user_msg.content.starts_with(MUSE_SKILL_SYNC_PREFIX)
-          })
-          .map(|_| chat.messages[msg_idx].content.clone())
+      let skill_sync_reply = if is_skill_sync_reply {
+        Some(chat.messages[msg_idx].content.clone())
       } else {
         None
       };
@@ -12817,7 +12843,7 @@ impl SessionManager {
               Some(locked.store.muse_skills.insert(account_uuid.to_string(), skills));
           }
           Err(err) => {
-            locked.notice = Some(format!("Muse skill sync failed: {err}"));
+            locked.notice = Some(format!("Muse 技能同步失败：{err}"));
           }
         }
       }
@@ -12830,7 +12856,7 @@ impl SessionManager {
               locked.store.muse_skills.remove(account_uuid);
             }
           }
-          locked.notice = Some(format!("Failed to save Muse skill metadata: {err}"));
+          locked.notice = Some(format!("Muse 技能元数据保存失败：{err}"));
         } else if status == GroupReplyStatus::Done {
           self.mark_store_dirty();
         }
@@ -30865,6 +30891,7 @@ struct DesktopProbeResult {
 mod tests {
   use super::*;
   use crate::storage::save_store_atomic;
+  use std::collections::BTreeMap;
 
   fn make_test_account(provider_id: ProviderId, uuid: &str, alias: &str) -> AccountRecord {
     AccountRecord {
@@ -32313,6 +32340,7 @@ mod tests {
       custom_providers: Vec::new(),
       prompt_templates: Vec::new(),
       notes: Vec::new(),
+      muse_skills: BTreeMap::new(),
       settings: AppSettings::default(),
     };
     save_store_atomic(&store_path, &initial).unwrap();
