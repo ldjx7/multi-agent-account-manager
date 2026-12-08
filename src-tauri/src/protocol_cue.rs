@@ -700,15 +700,107 @@ fn select_cue_agent<'a>(agents: &'a [Value], session_uid: Option<&str>) -> Optio
     .or_else(|| agents.iter().find(|agent| cue_agent_session_uid(agent).is_some()))
 }
 
-async fn list_cue_agents(
-  client: &reqwest::Client,
+fn parse_cue_agent_object(a: &Value) -> Option<crate::storage::CueAgentProfile> {
+  let obj = a.as_object()?;
+  let session_uid = obj
+    .get("sessionUid")
+    .or_else(|| obj.get("session_uid"))
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())?
+    .to_string();
+  let agent_uid = obj
+    .get("uid")
+    .or_else(|| obj.get("agentUid"))
+    .or_else(|| obj.get("agent_uid"))
+    .or_else(|| obj.get("id"))
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .unwrap_or(&session_uid)
+    .to_string();
+  let is_manus = obj
+    .get("isManus")
+    .or_else(|| obj.get("is_manus"))
+    .and_then(|v| v.as_bool())
+    .unwrap_or(false);
+  let name = obj
+    .get("name")
+    .or_else(|| obj.get("displayName"))
+    .or_else(|| obj.get("display_name"))
+    .or_else(|| obj.get("title"))
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(|s| s.chars().take(48).collect::<String>())
+    .unwrap_or_else(|| {
+      if is_manus {
+        "Manus".to_string()
+      } else {
+        "Cue Agent".to_string()
+      }
+    });
+  let description = obj
+    .get("description")
+    .or_else(|| obj.get("bio"))
+    .or_else(|| obj.get("role"))
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(|s| s.chars().take(160).collect::<String>());
+  let avatar_url = obj
+    .get("avatarUrl")
+    .or_else(|| obj.get("avatar_url"))
+    .or_else(|| obj.get("avatar"))
+    .or_else(|| obj.get("iconUrl"))
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| s.starts_with("http://") || s.starts_with("https://") || s.starts_with("data:"))
+    .map(ToString::to_string);
+  Some(crate::storage::CueAgentProfile {
+    agent_uid,
+    session_uid,
+    name,
+    description,
+    avatar_url,
+    is_manus,
+    is_custom: false,
+    role_prompt: None,
+  })
+}
+
+pub fn parse_cue_agents_list(list_val: &Value) -> Vec<crate::storage::CueAgentProfile> {
+  let mut out: Vec<crate::storage::CueAgentProfile> = Vec::new();
+  let mut seen_sessions = HashSet::new();
+  if let Some(arr) = list_val.get("agents").and_then(|v| v.as_array()) {
+    for item in arr {
+      if let Some(prof) = parse_cue_agent_object(item) {
+        if seen_sessions.insert(prof.agent_uid.clone()) {
+          out.push(prof);
+        }
+      }
+    }
+  }
+  out.sort_by_key(|p| !p.is_manus);
+  out
+}
+
+pub async fn list_cue_agents(
+  proxy_url: Option<&url::Url>,
   cookie_header: &str,
-  token: Option<&str>,
-) -> ProtocolOutcome<Vec<Value>> {
+) -> ProtocolOutcome<Vec<crate::storage::CueAgentProfile>> {
+  let token = extract_cue_token(cookie_header);
+  if token.is_none() && cookie_header.trim().is_empty() {
+    return ProtocolOutcome::NeedsAuth("未找到有效的 Cue 登录凭据".to_string());
+  }
+  let client = match build_protocol_http_client(proxy_url, 20) {
+    Ok(c) => c,
+    Err(e) => return ProtocolOutcome::FallbackWebView(e),
+  };
   let list_val = match cue_rpc_post(
-    client,
+    &client,
     cookie_header,
-    token,
+    token.as_deref(),
     "agents.v1.AgentsService/ListAgentsV2",
     serde_json::json!({
       "agentsOffset": 0,
@@ -719,18 +811,29 @@ async fn list_cue_agents(
   )
   .await
   {
-    ProtocolOutcome::Ok(value) => value,
-    ProtocolOutcome::NeedsAuth(message) => return ProtocolOutcome::NeedsAuth(message),
-    ProtocolOutcome::FallbackWebView(message) => return ProtocolOutcome::FallbackWebView(message),
+    ProtocolOutcome::Ok(v) => v,
+    ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
+    ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
-  ProtocolOutcome::Ok(
-    list_val
-      .get("agents")
-      .and_then(Value::as_array)
-      .cloned()
-      .unwrap_or_default(),
-  )
+
+  let mut agents = parse_cue_agents_list(&list_val);
+  if agents.is_empty() {
+    if let ProtocolOutcome::Ok(init_val) = cue_rpc_post(
+      &client,
+      cookie_header,
+      token.as_deref(),
+      "agents.v1.AgentsService/InitManusAgent",
+      serde_json::json!({}),
+    )
+    .await
+    {
+      if let Some(prof) = init_val.get("agent").and_then(parse_cue_agent_object) {
+        agents.push(prof);
+      }
+    }
+  }
+  ProtocolOutcome::Ok(agents)
 }
 
 fn cue_sandbox_status(raw: Option<&Value>) -> (String, bool) {
@@ -953,35 +1056,32 @@ pub async fn fetch_agent_overview(
     Ok(client) => client,
     Err(error) => return ProtocolOutcome::FallbackWebView(error),
   };
-  let agents = match list_cue_agents(&client, cookie_header, token.as_deref()).await {
+  let agents = match list_cue_agents(proxy_url, cookie_header).await {
     ProtocolOutcome::Ok(agents) => agents,
     ProtocolOutcome::NeedsAuth(message) => return ProtocolOutcome::NeedsAuth(message),
     ProtocolOutcome::FallbackWebView(message) => return ProtocolOutcome::FallbackWebView(message),
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
   let requested_session_uid = bound_thread_url.and_then(extract_session_uid_from_url);
-  let agent = select_cue_agent(&agents, requested_session_uid.as_deref()).cloned();
+  let agent = requested_session_uid.as_deref().and_then(|uid| agents.iter().find(|a| a.session_uid == uid)).or_else(|| agents.iter().find(|a| a.is_manus)).or_else(|| agents.first()).cloned();
   let Some(agent) = agent else {
     return ProtocolOutcome::FallbackWebView("Cue 未找到当前 Agent".to_string());
   };
-  let Some(agent_id) = cue_agent_id(&agent) else {
+  let agent_id = agent.agent_uid.clone();
+  if agent_id.trim().is_empty() {
     return ProtocolOutcome::FallbackWebView("Cue Agent 缺少有效 ID".to_string());
-  };
-  let session_uid = requested_session_uid
-    .or_else(|| cue_agent_session_uid(&agent))
-    .ok_or_else(|| "Cue Agent 缺少会话 ID".to_string());
-  let session_uid = match session_uid {
-    Ok(value) => value,
-    Err(message) => return ProtocolOutcome::FallbackWebView(message),
-  };
-  let name = json_string(&agent, &["name", "displayName", "display_name"])
-    .unwrap_or_else(|| "Agent".to_string());
-  let email = json_string(&agent, &["email", "agentEmail", "agent_email"]);
-  let avatar = json_string(&agent, &["avatar", "avatarUrl", "avatar_url"]).filter(|value| {
+  }
+  let session_uid = requested_session_uid.unwrap_or_else(|| agent.session_uid.clone());
+  if session_uid.trim().is_empty() {
+    return ProtocolOutcome::FallbackWebView("Cue Agent 缺少会话 ID".to_string());
+  }
+  let name = if agent.name.trim().is_empty() { "Agent".to_string() } else { agent.name.clone() };
+  let email: Option<String> = None;
+  let avatar = agent.avatar_url.clone().filter(|value| {
     value.starts_with("https://") || value.starts_with("http://") || value.starts_with("data:")
   });
-  let icon = json_string(&agent, &["icon"]);
-  let icon_type = json_string(&agent, &["iconType", "icon_type"]);
+  let icon: Option<String> = None;
+  let icon_type: Option<String> = None;
 
   let list_computers = match cue_rpc_post(
     &client,
@@ -1237,6 +1337,7 @@ pub async fn stop_screen_live(
 }
 
 async fn resolve_session_uid(
+  proxy_url: Option<&url::Url>,
   client: &reqwest::Client,
   cookie_header: &str,
   token: Option<&str>,
@@ -1247,18 +1348,17 @@ async fn resolve_session_uid(
     return ProtocolOutcome::Ok((bound, url));
   }
 
-  let agents = match list_cue_agents(client, cookie_header, token).await {
+  let agents = match list_cue_agents(proxy_url, cookie_header).await {
     ProtocolOutcome::Ok(agents) => agents,
     ProtocolOutcome::NeedsAuth(message) => return ProtocolOutcome::NeedsAuth(message),
     ProtocolOutcome::FallbackWebView(message) => return ProtocolOutcome::FallbackWebView(message),
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
-  let preferred = select_cue_agent(&agents, None);
+  let preferred = agents.iter().find(|a| a.is_manus).or_else(|| agents.first());
 
   if let Some(uid) = preferred
-    .and_then(|a| a.get("sessionUid"))
-    .and_then(|v| v.as_str())
-    .map(|s| s.trim().to_string())
+    .map(|a| a.session_uid.clone())
+    .filter(|s| !s.is_empty())
   {
     let url = format!("{CUE_WEB_ORIGIN}/chat/{uid}");
     return ProtocolOutcome::Ok((uid, url));
@@ -1306,6 +1406,7 @@ pub struct CueRemoteMessage {
 pub struct CueSendResult {
   pub reply: ProtocolReply,
   pub last_event_id: Option<String>,
+  pub user_remote_id: Option<String>,
   pub assistant_remote_id: Option<String>,
 }
 
@@ -1376,6 +1477,7 @@ pub(crate) struct CueStreamAccumulator {
   seen_attachments: HashSet<String>,
   attachments: Vec<(String, Option<String>, Option<String>)>,
   expected_user_msg_id: Option<String>,
+  send_started_ms: u64,
   user_msg_acked: bool,
   user_msg_ack_ts: Option<u64>,
   last_event_id: Option<String>,
@@ -1401,11 +1503,14 @@ impl CueStreamAccumulator {
   fn push_single_event(&mut self, ev: &serde_json::Map<String, Value>, top_id: Option<&str>) -> bool {
     let ev_type = ev.get("type").and_then(|v| v.as_str()).unwrap_or("");
     let ev_ts = ev.get("timestamp").and_then(|v| v.as_u64());
-    if ev_type != "chatDelta" {
-      self.record_event_id(ev, top_id);
-    }
+    let awaiting_ack = self.expected_user_msg_id.is_some() && !self.user_msg_acked;
+    let stale_before_send = self.send_started_ms > 0
+      && ev_ts.is_some_and(|ts| ts < self.send_started_ms.saturating_sub(2_000));
     match ev_type {
       "chatDelta" => {
+        if awaiting_ack || stale_before_send {
+          return false;
+        }
         if let (Some(ack_ts), Some(ts)) = (self.user_msg_ack_ts, ev_ts) {
           if ts < ack_ts {
             return false;
@@ -1452,12 +1557,16 @@ impl CueStreamAccumulator {
             if let Some(ts) = ev_ts {
               self.user_msg_ack_ts = Some(ts);
             }
+            self.record_event_id(ev, top_id);
+          } else if !awaiting_ack && !stale_before_send {
+            self.record_event_id(ev, top_id);
           }
           return false;
         }
-        if sender != "assistant" {
+        if awaiting_ack || stale_before_send || sender != "assistant" {
           return false;
         }
+        self.record_event_id(ev, top_id);
         if ev.get("noRender").and_then(|v| v.as_bool()).unwrap_or(false)
           || ev.get("userCanceled").and_then(|v| v.as_bool()).unwrap_or(false)
           || ev.get("fromSnapshot").and_then(|v| v.as_bool()).unwrap_or(false)
@@ -1507,6 +1616,10 @@ impl CueStreamAccumulator {
         changed
       }
       "statusUpdate" => {
+        if awaiting_ack || stale_before_send {
+          return false;
+        }
+        self.record_event_id(ev, top_id);
         if ev.get("fromSnapshot").and_then(|v| v.as_bool()).unwrap_or(false) {
           return false;
         }
@@ -1886,7 +1999,7 @@ pub async fn send_and_stream_reply_with_meta(
   };
 
   let (session_uid, thread_url) =
-    match resolve_session_uid(&client, cookie_header, token.as_deref(), bound_thread_url).await {
+    match resolve_session_uid(proxy_url, &client, cookie_header, token.as_deref(), bound_thread_url).await {
       ProtocolOutcome::Ok(pair) => pair,
       ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
       ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
@@ -1919,13 +2032,14 @@ pub async fn send_and_stream_reply_with_meta(
   };
 
   let msg_id = gen_cue_id22();
+  let sent_at_ms = now_ms();
   let user_msg_pkt = serde_json::json!([
     "message",
     {
       "id": msg_id,
       "type": "user_message",
       "sessionId": session_uid,
-      "timestamp": now_ms(),
+      "timestamp": sent_at_ms,
       "agentVersion": "agent",
       "messageType": "text",
       "content": prompt
@@ -1940,7 +2054,8 @@ pub async fn send_and_stream_reply_with_meta(
   }
 
   let mut acc = CueStreamAccumulator {
-    expected_user_msg_id: Some(msg_id),
+    expected_user_msg_id: Some(msg_id.clone()),
+    send_started_ms: sent_at_ms,
     ..CueStreamAccumulator::default()
   };
   let total_deadline = Instant::now() + Duration::from_secs(600);
@@ -2044,6 +2159,7 @@ pub async fn send_and_stream_reply_with_meta(
       thread_url: Some(thread_url),
     },
     last_event_id,
+    user_remote_id: acc.expected_user_msg_id,
     assistant_remote_id,
   })
 }
@@ -2166,7 +2282,7 @@ pub async fn fetch_session_messages(
   };
 
   let (session_uid, thread_url) =
-    match resolve_session_uid(&client, cookie_header, token.as_deref(), bound_thread_url).await {
+    match resolve_session_uid(proxy_url, &client, cookie_header, token.as_deref(), bound_thread_url).await {
       ProtocolOutcome::Ok(pair) => pair,
       ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
       ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
@@ -2238,7 +2354,7 @@ pub async fn run_cue_session_listener(
   };
 
   let (session_uid, thread_url) =
-    match resolve_session_uid(&client, cookie_header, token.as_deref(), bound_thread_url).await {
+    match resolve_session_uid(proxy_url, &client, cookie_header, token.as_deref(), bound_thread_url).await {
       ProtocolOutcome::Ok(pair) => pair,
       ProtocolOutcome::NeedsAuth(m) => return CueListenerOutcome::NeedsAuth(m),
       ProtocolOutcome::FallbackWebView(m) => return CueListenerOutcome::Disconnected(m),
@@ -2558,5 +2674,89 @@ mod tests {
         recv_browser_notification: Some(true),
       }
     );
+  }
+
+  #[test]
+  fn parses_list_agents_v2_profiles() {
+    let payload = serde_json::json!({
+      "agents": [
+        {
+          "uid": "ag-research",
+          "sessionUid": "sess-research",
+          "name": "调研助手",
+          "description": "负责深挖资料",
+          "isManus": false
+        },
+        {
+          "uid": "ag-manus",
+          "sessionUid": "sess-manus",
+          "name": "Manus 主角",
+          "isManus": true
+        },
+        {
+          "uid": "ag-empty",
+          "sessionUid": "   ",
+          "name": "无效"
+        }
+      ]
+    });
+    let list = parse_cue_agents_list(&payload);
+    assert_eq!(list.len(), 2);
+    assert!(list[0].is_manus);
+    assert_eq!(list[0].agent_uid, "ag-manus");
+    assert_eq!(list[1].agent_uid, "ag-research");
+    assert_eq!(list[1].description.as_deref(), Some("负责深挖资料"));
+  }
+
+  #[test]
+  fn ignores_replayed_history_before_user_msg_ack() {
+    let mut acc = CueStreamAccumulator {
+      expected_user_msg_id: Some("u_new".to_string()),
+      send_started_ms: 50_000,
+      ..CueStreamAccumulator::default()
+    };
+
+    // Snapshot / history replay pushed right after join_session("new_session") before user_msg ack
+    let replay = serde_json::json!({
+      "type": "event",
+      "sessionId": "s1",
+      "event": {
+        "type": "eventsNotifyEventsAfter",
+        "events": [
+          { "type": "chat", "id": "old_a1", "sender": "assistant", "timestamp": 10_000, "content": "历史回复 A" },
+          { "type": "chat", "id": "old_a2", "sender": "assistant", "timestamp": 20_000, "content": "历史回复 B" },
+          { "type": "statusUpdate", "id": "old_st", "agentStatus": "stopped", "timestamp": 20_001 }
+        ]
+      }
+    });
+    assert!(!acc.push_frame(&replay, "s1"));
+    assert_eq!(acc.combined_text(), "");
+    assert!(!acc.settled);
+    assert!(acc.last_event_id.is_none());
+
+    // Actual ack of newly sent user message
+    let ack = serde_json::json!({
+      "type": "event",
+      "sessionId": "s1",
+      "event": { "type": "chat", "id": "u_new", "sender": "user", "timestamp": 50_100, "content": "你好" }
+    });
+    assert!(!acc.push_frame(&ack, "s1"));
+    assert!(acc.user_msg_acked);
+
+    // Current turn reply after ack
+    let delta = serde_json::json!({
+      "type": "event",
+      "sessionId": "s1",
+      "event": {
+        "type": "chatDelta",
+        "id": "d_new",
+        "targetEventId": "a_new",
+        "sender": "assistant",
+        "timestamp": 50_200,
+        "delta": { "content": "新角色当前回复" }
+      }
+    });
+    assert!(acc.push_frame(&delta, "s1"));
+    assert_eq!(acc.combined_text(), "新角色当前回复");
   }
 }
