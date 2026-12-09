@@ -928,21 +928,12 @@ async fn fetch_cue_invitation(
   .await
   {
     ProtocolOutcome::Ok(value) => {
-      if std::env::var("MAAM_CUE_TRACE").as_deref() == Ok("1") {
-        eprintln!("[cue-trace] ListMyAgentsAppInvitationCodes={value}");
-      }
       ProtocolOutcome::Ok(parse_cue_invitation(&value))
     }
     ProtocolOutcome::NeedsAuth(message) => {
-      if std::env::var("MAAM_CUE_TRACE").as_deref() == Ok("1") {
-        eprintln!("[cue-trace] ListMyAgentsAppInvitationCodes needs auth: {message}");
-      }
       ProtocolOutcome::NeedsAuth(message)
     }
-    ProtocolOutcome::FallbackWebView(message) => {
-      if std::env::var("MAAM_CUE_TRACE").as_deref() == Ok("1") {
-        eprintln!("[cue-trace] ListMyAgentsAppInvitationCodes failed: {message}");
-      }
+    ProtocolOutcome::FallbackWebView(_) => {
       ProtocolOutcome::Ok(None)
     }
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
