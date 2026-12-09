@@ -193,6 +193,7 @@ export interface AppSettings {
   minimizeToTray: boolean;
   globalShortcut: string;
   autoApprove: boolean;
+  autoApproveAlways?: boolean;
   isolateSameProxyKeepAlive: boolean;
   maxWarmDesktopViews?: number;
   idleReclaimMins?: number;

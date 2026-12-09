@@ -350,6 +350,7 @@ const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__maamAutoApp
         const SINGLE_APPROVE_BTN_RE = /^(?:允许(?!.*(?:始终|总是))[^，。！？]{0,10}|本次允许|仅允许一次|批准(?!.*(?:始终|总是))[^，。！？]{0,10}|同意(?:并继续)?|确认授权|确认允许|继续执行|allow(?!\s+always)(?:\s+(?:once|this\s+time|this\s+\w+|access|upload|download|run|execute|use))?|approve(?:\s+(?:once|this\s+\w+))?|authorize|grant)$/i;
         const APPROVE_BTN_RE = /^(?:(?:允许|本次允许|仅允许一次|始终允许|总是允许|批准|始终批准)[^，。！？]{0,18}|同意(?:并继续)?|确认授权|确认允许|继续执行|(?:allow|always\s+allow|approve|always\s+approve|authorize|grant)(?:\s+[\w\s'-]{1,28})?)$/i;
         const REJECT_BTN_RE = /^(?:(?:拒绝|不允许|不批准)[^，。！？]{0,12}|取消|暂不|以后再说|(?:deny|decline|reject|don't allow|do not allow)(?:\s+[\w\s'-]{1,20})?|cancel|block|never|not now)$/i;
+        const ALWAYS_APPROVE_BTN_RE = /^(?:始终允许|总是允许|永久允许|始终批准|总是批准|always allow|allow always|always approve)/i;
         const MODAL_BOX_SEL = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog, [class*="permission" i], [class*="approval" i], [class*="approve" i], [class*="authorize" i], [class*="consent" i], [data-testid*="approv" i], [data-testid*="permiss" i]';
         const clickedAt = new WeakMap();
         const getBtnLabel = (b) => ((b.innerText || b.textContent || b.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').trim();
@@ -400,7 +401,7 @@ const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__maamAutoApp
                         return APPROVE_BTN_RE.test(xLbl) && !REJECT_BTN_RE.test(xLbl) && !DANGER_RE.test(xLbl);
                       });
                       if (approveBtns.length > 0) {
-                        const picked = approveBtns.find((x) => SINGLE_APPROVE_BTN_RE.test(getBtnLabel(x))) || approveBtns[0];
+                        const picked = (window.__maamAutoApproveAlways === true ? approveBtns.find((x) => ALWAYS_APPROVE_BTN_RE.test(getBtnLabel(x))) : null) || approveBtns.find((x) => SINGLE_APPROVE_BTN_RE.test(getBtnLabel(x))) || approveBtns[0];
                         return { box: cur, button: picked, text: txt };
                       }
                     }
@@ -5733,12 +5734,30 @@ fn is_dangerous_protocol_approval(approval: &DirectApprovalRequest) -> bool {
     .any(|t| contains_ascii_word_phrase(&lower, t))
 }
 
+pub(crate) static AUTO_APPROVE_ALWAYS: AtomicBool = AtomicBool::new(false);
+
+fn is_always_allow_decision(d: &str) -> bool {
+  matches!(
+    d.trim().to_ascii_lowercase().as_str(),
+    "allow_always" | "allow_always_scoped" | "always_allow" | "approve_always"
+  )
+}
+
 fn pick_protocol_auto_approve_decision(
   provider_id: &ProviderId,
   approval: &DirectApprovalRequest,
 ) -> Option<String> {
   if is_dangerous_protocol_approval(approval) {
     return None;
+  }
+  if AUTO_APPROVE_ALWAYS.load(Ordering::SeqCst) && (provider_id.is_muse() || provider_id.is_hark()) {
+    if let Some(opt) = approval
+      .options
+      .iter()
+      .find(|o| !o.destructive && is_always_allow_decision(&o.decision))
+    {
+      return Some(opt.decision.clone());
+    }
   }
   if provider_id.is_muse() {
     for target in [
@@ -6006,6 +6025,7 @@ impl SessionManager {
     crate::providers::sync_custom_providers(&loaded.store.custom_providers);
     let initial_minimize = loaded.store.settings.minimize_to_tray;
     let initial_auto_approve = loaded.store.settings.auto_approve;
+    AUTO_APPROVE_ALWAYS.store(loaded.store.settings.auto_approve_always, Ordering::SeqCst);
     let initial_ui_zoom = normalize_ui_zoom_percent(loaded.store.settings.ui_zoom_percent);
     let initial_provider = loaded
       .store
@@ -17648,6 +17668,7 @@ impl SessionManager {
     minimize_to_tray: bool,
     raw_shortcut: &str,
     auto_approve: Option<bool>,
+    auto_approve_always: Option<bool>,
     isolate_same_proxy_keep_alive: Option<bool>,
     max_warm_desktop_views: Option<u8>,
     idle_reclaim_mins: Option<u16>,
@@ -17777,6 +17798,9 @@ impl SessionManager {
       locked.store.settings.minimize_to_tray = minimize_to_tray;
       locked.store.settings.global_shortcut = shortcut;
       locked.store.settings.auto_approve = next_auto_approve;
+      let next_always = auto_approve_always.unwrap_or(previous.auto_approve_always);
+      locked.store.settings.auto_approve_always = next_always;
+      AUTO_APPROVE_ALWAYS.store(next_always, Ordering::SeqCst);
       locked.store.settings.isolate_same_proxy_keep_alive = next_isolate;
       locked.store.settings.max_warm_desktop_views = next_max_warm;
       locked.store.settings.idle_reclaim_mins = next_idle_reclaim;
@@ -17857,7 +17881,8 @@ impl SessionManager {
     #[cfg(desktop)]
     {
       let sync_js = format!(
-        "(() => {{ try {{ window.__maamAutoApprove = {}; if (window.__maamAutoApprove && typeof window.__maamScanAutoApprove === 'function') window.__maamScanAutoApprove(); }} catch (_) {{}} }})()",
+        "(() => {{ try {{ window.__maamAutoApproveAlways = {}; window.__maamAutoApprove = {}; if (window.__maamAutoApprove && typeof window.__maamScanAutoApprove === 'function') window.__maamScanAutoApprove(); }} catch (_) {{}} }})()",
+        if AUTO_APPROVE_ALWAYS.load(Ordering::SeqCst) { "true" } else { "false" },
         if next_auto_approve { "true" } else { "false" }
       );
       for label in &warm_labels {
@@ -22229,7 +22254,8 @@ impl SessionManager {
     .focused(false)
     .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
     .initialization_script(&format!(
-      "window.__maamAutoApprove = {}; window.__maamProtoCapture = {};",
+      "window.__maamAutoApproveAlways = {}; window.__maamAutoApprove = {}; window.__maamProtoCapture = {};",
+      if AUTO_APPROVE_ALWAYS.load(Ordering::SeqCst) { "true" } else { "false" },
       if self.auto_approve.load(Ordering::SeqCst) {
         "true"
       } else {
@@ -23591,8 +23617,9 @@ impl SessionManager {
   #[cfg(mobile)]
   fn build_mobile_session_init_script(timezone: Option<&str>, auto_approve: bool) -> Option<String> {
     let flag = if auto_approve { "true" } else { "false" };
+    let always_flag = if AUTO_APPROVE_ALWAYS.load(Ordering::SeqCst) { "true" } else { "false" };
     let approve_js = format!(
-      "(() => {{\n  if (window !== window.top) return;\n  window.__maamAutoApprove = {flag};\n{WEBVIEW_AUTO_APPROVE_WATCHER_JS}\n  if (window.__maamAutoApprove === true && typeof window.__maamScanAutoApprove === 'function') {{\n    window.__maamScanAutoApprove();\n  }}\n}})();"
+      "(() => {{\n  if (window !== window.top) return;\n  window.__maamAutoApprove = {flag}; window.__maamAutoApproveAlways = {always_flag};\n{WEBVIEW_AUTO_APPROVE_WATCHER_JS}\n  if (window.__maamAutoApprove === true && typeof window.__maamScanAutoApprove === 'function') {{\n    window.__maamScanAutoApprove();\n  }}\n}})();"
     );
     match timezone.map(platform::build_timezone_override_init_js) {
       Some(tz_js) if !tz_js.trim().is_empty() => Some(format!("{tz_js}\n{approve_js}")),

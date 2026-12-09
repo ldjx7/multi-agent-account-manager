@@ -297,6 +297,7 @@ type ModalMode =
       minimizeToTray: boolean;
       globalShortcut: string;
       autoApprove: boolean;
+      autoApproveAlways: boolean;
       isolateSameProxyKeepAlive: boolean;
       autoHideAccountList: boolean;
       maxWarmDesktopViews: number;
@@ -2472,7 +2473,8 @@ function buildSidebarQuotaSummary(
         Boolean(d.extraLabel || d.extraValue || d.extraUsedPercent !== null) &&
         !quotaState.extraDepleted;
       const baseText = t("已用 {0}%", usedPct);
-      const wideText = hasUsableExtra ? `${baseText} · ${t("+额外")}` : baseText;
+      const extraB = hasUsableExtra ? formatExtraTokensB(d) : null;
+      const wideText = hasUsableExtra ? `${baseText} · ${extraB ? `+${extraB}` : t("+额外")}` : baseText;
       return {
         tone,
         barPct: usedPct,
@@ -4602,6 +4604,20 @@ function compareAccountResetTime(a: AccountRecord, b: AccountRecord): number {
   return at - bt;
 }
 
+// 额外额度剩余词元换算为 B（10 亿词元 = 1B）
+function formatExtraTokensB(detail: QuotaDetail): string | null {
+  const src = [detail.extraValue, detail.extraSubtext].filter(Boolean).join(" ");
+  const m = src.match(/剩余\s*([\d.,]+)\s*(亿|万|[BMK])?/i);
+  if (!m) return null;
+  const n = parseFloat(m[1].replace(/,/g, ""));
+  if (!Number.isFinite(n)) return null;
+  const u = (m[2] || "").toUpperCase();
+  const mult = u === "亿" ? 1e8 : u === "万" ? 1e4 : u === "B" ? 1e9 : u === "M" ? 1e6 : u === "K" ? 1e3 : 1;
+  const b = (n * mult) / 1e9;
+  const s = b >= 10 ? b.toFixed(0) : b >= 1 ? String(Math.round(b * 10) / 10) : String(Math.round(b * 100) / 100);
+  return `${s}B`;
+}
+
 function formatShortExtraText(
   detail: QuotaDetail,
   extraDepleted: boolean
@@ -6134,6 +6150,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <input id="modal-auto-approve-checkbox" class="setting-checkbox" type="checkbox" ${modal.autoApprove ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
       <div class="modal-hint">${isMobile ? t("开启后，单聊/群聊协议模式的工具授权请求将自动允许，并跳过删除/退出/支付等高危操作。") : t("开启后，单聊/群聊协议模式与保活网页的工具授权请求将自动允许，并跳过删除/退出/支付等高危操作。")}</div>
+      <label class="setting-row" for="modal-auto-approve-always-checkbox">
+        <span class="setting-label">${tHtml("自动审批时优先选择「始终允许」")}</span>
+        <input id="modal-auto-approve-always-checkbox" class="setting-checkbox" type="checkbox" ${modal.autoApproveAlways ? "checked" : ""} ${saving ? "disabled" : ""} />
+      </label>
+      <div class="modal-hint">${tHtml("开启后，遇到「允许一次 / 始终允许」时自动选择始终允许，同类请求不再反复弹窗；高危操作仍会跳过。关闭则保持允许一次。")}</div>
       <label class="setting-row" for="modal-protocol-transport-checkbox">
         <span class="setting-label">${tHtml("启用协议直连加速（Hark / Muse / Cue / 小豆，失败自动回退 WebView）")}</span>
         <input id="modal-protocol-transport-checkbox" class="setting-checkbox" type="checkbox" ${modal.enableProtocolTransport ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -13660,6 +13681,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       minimizeToTray: state.settings.minimizeToTray,
       globalShortcut: state.settings.globalShortcut,
       autoApprove: Boolean(state.settings.autoApprove),
+      autoApproveAlways: Boolean(state.settings.autoApproveAlways),
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
       autoHideAccountList: desktopSidebarLayout.autoHideList,
       maxWarmDesktopViews: Math.max(2, Math.min(24, state.settings.maxWarmDesktopViews ?? 10)),
@@ -17029,6 +17051,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelector<HTMLInputElement>("#modal-auto-approve-always-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.autoApproveAlways = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
+
   document.querySelector<HTMLInputElement>("#modal-isolate-proxy-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
       modal.isolateSameProxyKeepAlive = (ev.currentTarget as HTMLInputElement).checked;
@@ -18111,6 +18139,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           minimizeToTray: currentModal.minimizeToTray,
           globalShortcut: currentModal.globalShortcut.trim(),
           autoApprove: currentModal.autoApprove,
+          autoApproveAlways: currentModal.autoApproveAlways,
           isolateSameProxyKeepAlive: currentModal.isolateSameProxyKeepAlive,
           maxWarmDesktopViews: currentModal.maxWarmDesktopViews,
           idleReclaimMins: currentModal.idleReclaimMins,
