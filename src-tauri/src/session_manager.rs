@@ -348,9 +348,9 @@ const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__maamAutoApp
         window.__maamIsDangerText = (s) => DANGER_RE.test(String(s || ''));
         const PROMPT_RE = /授权|审批|权限|批准|请求允许|请求执行|需要你的允许|需要您的允许|需要确认|是否(?:允许|批准|授权|同意)|要允许|你的助手想要|助手想要|想(?:要|使用|访问|运行|执行|打开|上传|下载|读取|写入|查看|获取|调用|连接|发送)|允许.{0,24}(?:此操作|此次|使用|运行|执行|访问|操作|工具|命令|浏览|上传|下载|读取|写入|修改|打开|连接|发送|调用|查看|获取)|approve|approval|authorize|permission|wants to|would like to|asks? to|needs approval|allow\s+.{0,32}\bto\b|allow\s+.{0,24}(?:this|use|run|execute|access|tool|command|browser|upload|download|read|write|open|connect|send)/i;
         const SINGLE_APPROVE_BTN_RE = /^(?:允许(?!.*(?:始终|总是))[^，。！？]{0,10}|本次允许|仅允许一次|批准(?!.*(?:始终|总是))[^，。！？]{0,10}|同意(?:并继续)?|确认授权|确认允许|继续执行|allow(?!\s+always)(?:\s+(?:once|this\s+time|this\s+\w+|access|upload|download|run|execute|use))?|approve(?:\s+(?:once|this\s+\w+))?|authorize|grant)$/i;
-        const APPROVE_BTN_RE = /^(?:(?:允许|本次允许|仅允许一次|始终允许|总是允许|批准|始终批准)[^，。！？]{0,18}|同意(?:并继续)?|确认授权|确认允许|继续执行|(?:allow|always\s+allow|approve|always\s+approve|authorize|grant)(?:\s+[\w\s'-]{1,28})?)$/i;
+        const APPROVE_BTN_RE = /^(?:(?:允许|本次允许|仅允许一次|始终允许|总是允许|永久允许|一直允许|批准|始终批准|总是批准|永久批准)[^，。！？]{0,18}|同意(?:并继续)?|确认授权|确认允许|继续执行|(?:allow|always\s+allow|approve|always\s+approve|authorize|grant)(?:\s+[\w\s'-]{1,28})?)$/i;
         const REJECT_BTN_RE = /^(?:(?:拒绝|不允许|不批准)[^，。！？]{0,12}|取消|暂不|以后再说|(?:deny|decline|reject|don't allow|do not allow)(?:\s+[\w\s'-]{1,20})?|cancel|block|never|not now)$/i;
-        const ALWAYS_APPROVE_BTN_RE = /^(?:始终允许|总是允许|永久允许|始终批准|总是批准|always allow|allow always|always approve)/i;
+        const ALWAYS_APPROVE_BTN_RE = /(?:始终|总是|永久|一直|always)[^，。！？]{0,12}(?:允许|批准|allow|approve)|(?:允许|批准|allow|approve)[^，。！？]{0,16}(?:始终|总是|永久|always)/i;
         const MODAL_BOX_SEL = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog, [class*="permission" i], [class*="approval" i], [class*="approve" i], [class*="authorize" i], [class*="consent" i], [data-testid*="approv" i], [data-testid*="permiss" i]';
         const clickedAt = new WeakMap();
         const getBtnLabel = (b) => ((b.innerText || b.textContent || b.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').trim();
@@ -401,7 +401,8 @@ const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__maamAutoApp
                         return APPROVE_BTN_RE.test(xLbl) && !REJECT_BTN_RE.test(xLbl) && !DANGER_RE.test(xLbl);
                       });
                       if (approveBtns.length > 0) {
-                        const picked = (window.__maamAutoApproveAlways === true ? approveBtns.find((x) => ALWAYS_APPROVE_BTN_RE.test(getBtnLabel(x))) : null) || approveBtns.find((x) => SINGLE_APPROVE_BTN_RE.test(getBtnLabel(x))) || approveBtns[0];
+                        const alwaysBtn = window.__maamAutoApproveAlways === true ? boxBtns.find((x) => { const l = getBtnLabel(x); return l.length <= 40 && ALWAYS_APPROVE_BTN_RE.test(l) && !REJECT_BTN_RE.test(l) && !DANGER_RE.test(l) && !/拒绝|不允许|deny|reject|block|never/i.test(l); }) : null;
+                        const picked = alwaysBtn || approveBtns.find((x) => SINGLE_APPROVE_BTN_RE.test(getBtnLabel(x))) || approveBtns[0];
                         return { box: cur, button: picked, text: txt };
                       }
                     }

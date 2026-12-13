@@ -1882,6 +1882,66 @@ function clearHoverPrewarmTimer(): void {
 
 let modal: ModalMode = { kind: "none" };
 let modalReturnStack: ModalMode[] = [];
+
+// —— 轮换保活：依次切换所有账号，确保当前账号加载完成后再切下一个 ——
+let keepAliveRunning = false;
+let keepAliveGen = 0;
+let keepAliveProgress = "";
+const keepAliveSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const KEEPALIVE_LOAD_TIMEOUT_MS = 90_000;
+const KEEPALIVE_DWELL_MS = 3_000;
+const KEEPALIVE_ROUND_PAUSE_MS = 60_000;
+
+async function waitKeepAliveAccountLoaded(
+  key: AccountKey,
+  gen: number
+): Promise<"ok" | "error" | "timeout" | "stopped"> {
+  const deadline = Date.now() + KEEPALIVE_LOAD_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (gen !== keepAliveGen) return "stopped";
+    const s = snapshot;
+    if (s) {
+      const act = s.activeAccount;
+      if (act && act.providerId === key.providerId && act.uuid === key.uuid) return "ok";
+      if (!s.switchingAccount && s.accountErrors?.some((e) => e.providerId === key.providerId && e.uuid === key.uuid)) {
+        return "error";
+      }
+    }
+    await keepAliveSleep(500);
+  }
+  return "timeout";
+}
+
+async function runKeepAliveRotation(gen: number): Promise<void> {
+  while (gen === keepAliveGen) {
+    const list: AccountKey[] = (snapshot?.accounts ?? []).map((a) => ({ providerId: a.providerId, uuid: a.uuid }));
+    if (list.length === 0) return;
+    for (let i = 0; i < list.length; i++) {
+      if (gen !== keepAliveGen) return;
+      if (modal.kind !== "none" || (snapshot?.conflicts.length ?? 0) > 0) {
+        i--;
+        await keepAliveSleep(2000);
+        continue;
+      }
+      const key = list[i];
+      keepAliveProgress = `${i + 1}/${list.length}`;
+      rerenderPreservingScroll();
+      const ok = await callCommand("switch_account", { providerId: key.providerId, uuid: key.uuid }, null);
+      if (gen !== keepAliveGen) return;
+      if (!ok) continue;
+      const res = await waitKeepAliveAccountLoaded(key, gen);
+      if (res === "stopped") return;
+      await keepAliveSleep(KEEPALIVE_DWELL_MS);
+    }
+    keepAliveProgress = t("等待下一轮");
+    rerenderPreservingScroll();
+    const until = Date.now() + KEEPALIVE_ROUND_PAUSE_MS;
+    while (Date.now() < until) {
+      if (gen !== keepAliveGen) return;
+      await keepAliveSleep(500);
+    }
+  }
+}
 let optimisticSwitching: AccountKey | null = null;
 let busy = false;
 let viewMode: "provider" | "groups" = "provider";
@@ -3209,6 +3269,10 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
             ${state.settings.computerUse?.enabled ? `<span class="brain-rail-dot" aria-hidden="true"></span>` : ""}
           </span>
           <span class="wx-rail-label">${tHtml("大脑")}</span>
+        </button>
+        <button id="rail-keepalive-btn" class="wx-rail-btn ${keepAliveRunning ? "active" : ""}" title="${tHtml(keepAliveRunning ? "轮换保活进行中，点击立即停止" : "轮换保活：依次切换并加载所有账号")}" type="button">
+          <span class="wx-rail-icon">${ICON_SYNC}</span>
+          <span class="wx-rail-label">${keepAliveRunning ? escapeHtml(keepAliveProgress || t("保活中")) : tHtml("保活")}</span>
         </button>
       </nav>
       <div class="wx-rail-footer">
@@ -14041,6 +14105,26 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document
     .querySelector("#manage-external-agents-btn")
     ?.addEventListener("click", handleOpenExternalAgents);
+  document.querySelector("#rail-keepalive-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (keepAliveRunning) {
+      keepAliveRunning = false;
+      keepAliveGen++;
+      keepAliveProgress = "";
+      rerenderPreservingScroll();
+      return;
+    }
+    keepAliveRunning = true;
+    const g = ++keepAliveGen;
+    rerenderPreservingScroll();
+    void runKeepAliveRotation(g).finally(() => {
+      if (g === keepAliveGen) {
+        keepAliveRunning = false;
+        keepAliveProgress = "";
+        rerenderPreservingScroll();
+      }
+    });
+  });
   document.querySelector("#rail-brain-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     void openBrainModal("model");
