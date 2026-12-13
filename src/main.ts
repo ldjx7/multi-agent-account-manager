@@ -1889,7 +1889,27 @@ let keepAliveGen = 0;
 let keepAliveProgress = "";
 const keepAliveSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const KEEPALIVE_LOAD_TIMEOUT_MS = 90_000;
-const KEEPALIVE_DWELL_MS = 15_000;
+const KEEPALIVE_DWELL_STORAGE_KEY = "maam_keepalive_dwell_sec";
+const KEEPALIVE_DWELL_MIN_SEC = 5;
+const KEEPALIVE_DWELL_MAX_SEC = 30;
+const KEEPALIVE_DWELL_DEFAULT_SEC = 15;
+function clampKeepAliveDwellSec(v: number): number {
+  if (!Number.isFinite(v)) return KEEPALIVE_DWELL_DEFAULT_SEC;
+  return Math.min(KEEPALIVE_DWELL_MAX_SEC, Math.max(KEEPALIVE_DWELL_MIN_SEC, Math.round(v)));
+}
+function getKeepAliveDwellSec(): number {
+  try {
+    const raw = localStorage.getItem(KEEPALIVE_DWELL_STORAGE_KEY);
+    return raw == null ? KEEPALIVE_DWELL_DEFAULT_SEC : clampKeepAliveDwellSec(Number(raw));
+  } catch {
+    return KEEPALIVE_DWELL_DEFAULT_SEC;
+  }
+}
+function setKeepAliveDwellSec(v: number): number {
+  const sec = clampKeepAliveDwellSec(v);
+  try { localStorage.setItem(KEEPALIVE_DWELL_STORAGE_KEY, String(sec)); } catch {}
+  return sec;
+}
 const KEEPALIVE_STABLE_MS = 2_000;
 const KEEPALIVE_ROUND_PAUSE_MS = 60_000;
 
@@ -1943,7 +1963,7 @@ async function runKeepAliveRotation(gen: number): Promise<void> {
       if (!ok) continue;
       const res = await waitKeepAliveAccountLoaded(key, gen);
       if (res === "stopped") return;
-      { const dwellUntil = Date.now() + KEEPALIVE_DWELL_MS; while (Date.now() < dwellUntil) { if (gen !== keepAliveGen) return; await keepAliveSleep(500); } }
+      { const dwellUntil = Date.now() + getKeepAliveDwellSec() * 1000; while (Date.now() < dwellUntil) { if (gen !== keepAliveGen) return; await keepAliveSleep(500); } }
     }
     keepAliveProgress = t("等待下一轮");
     rerenderPreservingScroll();
@@ -6774,6 +6794,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </label>
       <div class="modal-hint">${tHtml("开启后，所有单聊与群聊成员可自动新建/追加/读取笔记；改写或删除整篇笔记前仍需你点击确认。")}</div>
       ${!isMobile ? `
+      <div class="setting-field">
+        <div class="setting-field-head">
+          <label class="modal-desc" for="modal-keepalive-dwell-input">${tHtml("轮换保活每个账号停留秒数")}</label>
+        </div>
+        <input id="modal-keepalive-dwell-input" class="modal-input" type="number" min="5" max="30" step="1" value="${getKeepAliveDwellSec()}" />
+        <div class="modal-hint">${tHtml("账号确认加载完成后再停留的时间（5–30 秒），修改立即生效，下一个账号起按新值计时。")}</div>
+      </div>
       <label class="setting-row" for="modal-isolate-proxy-checkbox">
         <span class="setting-label">${tHtml("同代理仅保活当前账号（防多号同 IP 限流）")}</span>
         <input id="modal-isolate-proxy-checkbox" class="setting-checkbox" type="checkbox" ${modal.isolateSameProxyKeepAlive ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -18994,6 +19021,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelector<HTMLInputElement>("#modal-keepalive-dwell-input")?.addEventListener("change", (ev) => {
+    const input = ev.currentTarget as HTMLInputElement;
+    input.value = String(setKeepAliveDwellSec(Number(input.value)));
+  });
   document.querySelector<HTMLInputElement>("#modal-isolate-proxy-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
       modal.isolateSameProxyKeepAlive = (ev.currentTarget as HTMLInputElement).checked;
