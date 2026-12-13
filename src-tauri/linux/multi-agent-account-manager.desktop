@@ -1,0 +1,10 @@
+[Desktop Entry]
+Categories=Utility;Network;
+Comment=AI 助手账号切换器
+Exec=multi-agent-account-manager
+StartupWMClass=multi-agent-account-manager
+Icon=multi-agent-account-manager
+Name=叠号
+Name[en]=Multi-Agent Account Manager
+Terminal=false
+Type=Application

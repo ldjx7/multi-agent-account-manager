@@ -9770,6 +9770,11 @@ impl SessionManager {
               &app.config().identifier,
             )?;
           }
+          #[cfg(target_os = "linux")]
+          if let Some(ref upstream) = proxy {
+            let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
+            builder = builder.proxy_url(effective);
+          }
           let (position, size) = Self::initial_hidden_child_rect(&window);
           let temp_wv = window
             .add_child(builder, position, size)
@@ -12464,6 +12469,12 @@ impl SessionManager {
         } else {
           builder.additional_browser_args(&platform::windows_proxy_browser_args(&effective))
         };
+      }
+
+      #[cfg(target_os = "linux")]
+      if let Some(ref upstream) = proxy_url {
+        let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
+        builder = builder.proxy_url(effective);
       }
 
       let popup = builder
@@ -23943,6 +23954,13 @@ impl SessionManager {
       #[cfg(windows)]
       let builder =
         platform::with_windows_account_proxy(builder, proxy_url.as_ref(), &app.config().identifier)?;
+      #[cfg(target_os = "linux")]
+      let builder = if let Some(ref upstream) = proxy_url {
+        let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
+        builder.proxy_url(effective)
+      } else {
+        builder
+      };
       let result = main_win.add_child(builder, init_pos, init_size);
 
       match result {
@@ -25686,6 +25704,13 @@ impl SessionManager {
         return;
       };
       builder = b;
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(ref upstream) = proxy {
+      let Ok(effective) = crate::proxy_bridge::resolve_local_http_proxy(upstream) else {
+        return;
+      };
+      builder = builder.proxy_url(effective);
     }
 
     let (position, size) = Self::initial_hidden_child_rect(&window);

@@ -1,0 +1,13 @@
+{
+  "productName": "multi-agent-account-manager",
+  "mainBinaryName": "multi-agent-account-manager",
+  "bundle": {
+    "targets": ["deb"],
+    "externalBin": ["binaries/sing-box"],
+    "linux": {
+      "deb": {
+        "desktopTemplate": "linux/multi-agent-account-manager.desktop"
+      }
+    }
+  }
+}
