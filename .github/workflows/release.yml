@@ -33,6 +33,7 @@ jobs:
             runner: macos-15
             targets: aarch64-apple-darwin,x86_64-apple-darwin
             build: --target universal-apple-darwin --bundles app
+            config: src-tauri/tauri.desktop.conf.json
             artifact: macos-universal-dmg
             path: |
               src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
@@ -41,8 +42,16 @@ jobs:
             runner: windows-2025
             targets: x86_64-pc-windows-msvc
             build: --target x86_64-pc-windows-msvc --bundles nsis
+            config: src-tauri/tauri.desktop.conf.json
             artifact: windows-x64-nsis
             path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          - name: Linux
+            runner: ubuntu-24.04
+            targets: x86_64-unknown-linux-gnu
+            build: --target x86_64-unknown-linux-gnu --bundles deb
+            config: src-tauri/tauri.linux.conf.json
+            artifact: linux-x64-deb
+            path: src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,10 +66,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ./src-tauri -> target
+      - name: Install Linux Tauri dependencies
+        if: matrix.name == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev patchelf \
+            libxdo-dev libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev \
+            libpipewire-0.3-dev libclang-dev libgbm-dev
       - run: npm ci
       - name: Fetch sing-box sidecar binaries
         run: node scripts/fetch-sing-box.mjs --targets ${{ matrix.targets }}
-      - run: npm run tauri -- build ${{ matrix.build }} --config src-tauri/tauri.desktop.conf.json --ci
+      - run: npm run tauri -- build ${{ matrix.build }} --config ${{ matrix.config }} --ci
       - name: Pack macOS DMG and update archive
         if: matrix.name == 'macOS'
         run: |
@@ -255,6 +273,10 @@ jobs:
           path: ${{ runner.temp }}/artifacts/windows
       - uses: actions/download-artifact@v7
         with:
+          name: linux-x64-deb
+          path: ${{ runner.temp }}/artifacts/linux
+      - uses: actions/download-artifact@v7
+        with:
           name: android-universal-release
           path: ${{ runner.temp }}/artifacts/android
       - uses: actions/download-artifact@v7
@@ -269,10 +291,11 @@ jobs:
           mac_tar=$(find "$RUNNER_TEMP/artifacts/macos" -name '*.app.tar.gz' -type f | head -n 1)
           mac_dmg=$(find "$RUNNER_TEMP/artifacts/macos" -name '*.dmg' -type f | head -n 1)
           win_exe=$(find "$RUNNER_TEMP/artifacts/windows" -name '*-setup.exe' -type f | head -n 1)
+          linux_deb=$(find "$RUNNER_TEMP/artifacts/linux" -name '*.deb' -type f | head -n 1)
           android_apk=$(find "$RUNNER_TEMP/artifacts/android" -name '*-release.apk' -type f | head -n 1)
           ios_ipa=$(find "$RUNNER_TEMP/artifacts/ios" -name '*.ipa' -type f | head -n 1)
 
-          if [ -z "$mac_tar" ] || [ -z "$mac_dmg" ] || [ -z "$win_exe" ] || [ -z "$android_apk" ] || [ -z "$ios_ipa" ]; then
+          if [ -z "$mac_tar" ] || [ -z "$mac_dmg" ] || [ -z "$win_exe" ] || [ -z "$linux_deb" ] || [ -z "$android_apk" ] || [ -z "$ios_ipa" ]; then
             echo "Missing required build artifact(s)" >&2
             exit 1
           fi
@@ -280,6 +303,7 @@ jobs:
           cp "$mac_tar" "$pub_dir/account-manager-macos-universal.app.tar.gz"
           cp "$mac_dmg" "$pub_dir/account-manager-macos-universal.dmg"
           cp "$win_exe" "$pub_dir/account-manager-windows-x64-setup.exe"
+          cp "$linux_deb" "$pub_dir/account-manager-linux-x64.deb"
           cp "$android_apk" "$pub_dir/account-manager-android-universal-release.apk"
           cp "$ios_ipa" "$pub_dir/account-manager-ios-unsigned.ipa"
 
@@ -303,6 +327,8 @@ jobs:
           mac_size=$(stat -c%s "$pub_dir/account-manager-macos-universal.app.tar.gz")
           win_sha=$(sha256sum "$pub_dir/account-manager-windows-x64-setup.exe" | awk '{print $1}')
           win_size=$(stat -c%s "$pub_dir/account-manager-windows-x64-setup.exe")
+          linux_sha=$(sha256sum "$pub_dir/account-manager-linux-x64.deb" | awk '{print $1}')
+          linux_size=$(stat -c%s "$pub_dir/account-manager-linux-x64.deb")
           apk_sha=$(sha256sum "$pub_dir/account-manager-android-universal-release.apk" | awk '{print $1}')
           apk_size=$(stat -c%s "$pub_dir/account-manager-android-universal-release.apk")
           ipa_sha=$(sha256sum "$pub_dir/account-manager-ios-unsigned.ipa" | awk '{print $1}')
@@ -329,6 +355,9 @@ jobs:
             --arg win_url "${base_url}/account-manager-windows-x64-setup.exe" \
             --arg win_sha "$win_sha" \
             --argjson win_size "$win_size" \
+            --arg linux_url "${base_url}/account-manager-linux-x64.deb" \
+            --arg linux_sha "$linux_sha" \
+            --argjson linux_size "$linux_size" \
             --arg apk_url "${base_url}/account-manager-android-universal-release.apk" \
             --arg apk_sha "$apk_sha" \
             --argjson apk_size "$apk_size" \
@@ -352,6 +381,12 @@ jobs:
                   sha256: $win_sha,
                   filename: "account-manager-windows-x64-setup.exe",
                   size: $win_size
+                },
+                linux: {
+                  url: $linux_url,
+                  sha256: $linux_sha,
+                  filename: "account-manager-linux-x64.deb",
+                  size: $linux_size
                 },
                 android: {
                   url: $apk_url,
@@ -379,6 +414,7 @@ jobs:
             "$pub_dir/account-manager-macos-universal.app.tar.gz"
             "$pub_dir/account-manager-macos-universal.dmg"
             "$pub_dir/account-manager-windows-x64-setup.exe"
+            "$pub_dir/account-manager-linux-x64.deb"
             "$pub_dir/account-manager-android-universal-release.apk"
             "$pub_dir/account-manager-ios-unsigned.ipa"
             "$pub_dir/account-manager-browser-extension.zip"
