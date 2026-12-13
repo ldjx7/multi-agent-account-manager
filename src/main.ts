@@ -1889,7 +1889,8 @@ let keepAliveGen = 0;
 let keepAliveProgress = "";
 const keepAliveSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const KEEPALIVE_LOAD_TIMEOUT_MS = 90_000;
-const KEEPALIVE_DWELL_MS = 3_000;
+const KEEPALIVE_DWELL_MS = 15_000;
+const KEEPALIVE_STABLE_MS = 2_000;
 const KEEPALIVE_ROUND_PAUSE_MS = 60_000;
 
 async function waitKeepAliveAccountLoaded(
@@ -1902,7 +1903,18 @@ async function waitKeepAliveAccountLoaded(
     const s = snapshot;
     if (s) {
       const act = s.activeAccount;
-      if (act && act.providerId === key.providerId && act.uuid === key.uuid) return "ok";
+      if (act && act.providerId === key.providerId && act.uuid === key.uuid && !s.switchingAccount) {
+        const stableUntil = Date.now() + KEEPALIVE_STABLE_MS;
+        let stable = true;
+        while (Date.now() < stableUntil) {
+          if (gen !== keepAliveGen) return "stopped";
+          const a2 = snapshot?.activeAccount;
+          if (!a2 || a2.providerId !== key.providerId || a2.uuid !== key.uuid || snapshot?.switchingAccount) { stable = false; break; }
+          await keepAliveSleep(250);
+        }
+        if (stable) return "ok";
+        continue;
+      }
       if (!s.switchingAccount && s.accountErrors?.some((e) => e.providerId === key.providerId && e.uuid === key.uuid)) {
         return "error";
       }
@@ -1931,7 +1943,7 @@ async function runKeepAliveRotation(gen: number): Promise<void> {
       if (!ok) continue;
       const res = await waitKeepAliveAccountLoaded(key, gen);
       if (res === "stopped") return;
-      await keepAliveSleep(KEEPALIVE_DWELL_MS);
+      { const dwellUntil = Date.now() + KEEPALIVE_DWELL_MS; while (Date.now() < dwellUntil) { if (gen !== keepAliveGen) return; await keepAliveSleep(500); } }
     }
     keepAliveProgress = t("等待下一轮");
     rerenderPreservingScroll();
