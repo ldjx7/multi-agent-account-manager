@@ -30,7 +30,7 @@
   - 顶部支持 **「导航」「列表」** 独立折叠切换，配合左侧栏可拖拽窄栏自动折叠。
   - 账号列表提供左侧 **紧凑额度进度条与简短重置倒计时**，鼠标悬浮自动弹出非遮挡 **完整额度 / 额外额度 / Credits 悬浮明细卡**。
   - 顶部工具栏内置 **「智能切号」**（一键切至同平台剩余额度最高账号）、**「额度排序」**、**「刷额度」**、**「总览」** 与 **「+ 自定义站点」**。
-- **原生级多账号隔离**：macOS 与 iOS（iOS 17+）使用独立 UUID `WKWebsiteDataStore`，Windows 使用独立 WebView2 `UserDataFolder`，Android 使用独立 WebView `MULTI_PROFILE`。
+- **原生级多账号隔离**：macOS 与 iOS（iOS 17+）使用独立 UUID `WKWebsiteDataStore`，Windows 使用独立 WebView2 `UserDataFolder`，Android 使用独立 WebView `MULTI_PROFILE`；WebView 不支持该能力时（如鸿蒙卓易通容器）自动降级为加密 Cookie 保险库隔离。
 - **原生轻量单聊 & 协议直连通道（全端）**：
   - **Muse**：基于 GraphQL 网关与 `Noise_XX_25519_AESGCM_SHA256` 加密 WebSocket + Protobuf 协议直连对话与多媒体回传，受限或异常时自动回退 WebView。
   - **Hark**：基于 `/api/conversations/main`、`/api/sync/poll`、`/api/messages/send` 实现原生收发与附件抓取；支持拉起系统默认浏览器完成 PKCE + Loopback OAuth 自动授权并写入 `.hark.com` Cookie。
@@ -356,7 +356,7 @@
 ### Android 安装注意事项
 
 1. **允许安装未知来源应用**：首次安装 `.apk` 以及使用应用内更新时，系统会要求授予「允许安装未知来源应用」权限，授权后返回即可调起系统安装器覆盖更新。
-2. **WebView 内核要求**：多账号隔离依赖 Android System WebView 的 `MULTI_PROFILE` 能力；如提示不支持，请在应用商店或系统更新中升级 Android System WebView（或 Chrome）。
+2. **WebView 内核要求**：优先使用 Android System WebView 的 `MULTI_PROFILE` 做原生隔离；若系统 WebView 不支持（如鸿蒙卓易通容器内无法升级 WebView），会自动降级为加密 Cookie 保险库隔离（切换账号时清空共享容器并恢复该账号 Cookie），无需升级 WebView。降级模式下 localStorage/IndexedDB 不跨账号保留，靠 Cookie 登录的服务不受影响。
 3. **签名一致说明**：所有 Release APK 均使用固定发布密钥签名，可直接覆盖升级并完整保留多账号登录态。
 
 ### iOS 安装注意事项

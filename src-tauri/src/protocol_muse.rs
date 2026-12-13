@@ -1774,14 +1774,16 @@ async fn upload_muse_attachments(
     } else {
       att.mime_type.trim()
     };
-    if mime.starts_with("image/") && raw_bytes.len() <= 4 * 1024 * 1024 {
+    // Inline image items alone are not reliably surfaced to the model;
+    // always also write the file into the workspace and reference it.
+    let inline_image = mime.starts_with("image/") && raw_bytes.len() <= 4 * 1024 * 1024;
+    if inline_image {
       items.push(serde_json::json!({
         "type": "image",
         "mime_type": mime,
         "data_base64": att.data_base64.trim(),
         "filename": att.name,
       }));
-      continue;
     }
 
     let rel_path = build_muse_upload_rel_path(&att.name, idx);

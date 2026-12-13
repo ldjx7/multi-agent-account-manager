@@ -39,6 +39,7 @@ pub fn normalize_external_agent_input(
   args: Vec<String>,
   workdir: Option<&str>,
   provider_preset: &str,
+  api_style: &str,
   supports_vision: bool,
   enable_computer_use: bool,
   created_at_ms: Option<u64>,
@@ -89,6 +90,7 @@ pub fn normalize_external_agent_input(
         workdir: None,
         created_at_ms: created_at_ms.unwrap_or_else(now_ms),
         provider_preset: provider_preset.trim().chars().take(40).collect(),
+        api_style: normalize_api_style(api_style),
         supports_vision,
         enable_computer_use,
         host_device_id: None,
@@ -128,6 +130,7 @@ pub fn normalize_external_agent_input(
         workdir: clean_workdir,
         created_at_ms: created_at_ms.unwrap_or_else(now_ms),
         provider_preset: String::new(),
+        api_style: "chat_completions".to_string(),
         supports_vision: false,
         enable_computer_use: false,
         host_device_id: None,
@@ -151,6 +154,7 @@ pub fn build_openai_models_endpoint(base_url: &str) -> Result<String, String> {
   let clean = parsed.to_string().trim_end_matches('/').to_string();
   let root = clean
     .strip_suffix("/chat/completions")
+    .or_else(|| clean.strip_suffix("/responses"))
     .unwrap_or(&clean)
     .trim_end_matches('/');
   if root.ends_with("/models") {
@@ -217,6 +221,82 @@ pub fn build_openai_endpoint(base_url: &str) -> String {
     clean.to_string()
   } else {
     format!("{clean}/chat/completions")
+  }
+}
+
+pub fn normalize_api_style(raw: &str) -> String {
+  if raw.trim().eq_ignore_ascii_case("responses") {
+    "responses".to_string()
+  } else {
+    "chat_completions".to_string()
+  }
+}
+
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub fn build_responses_endpoint(base_url: &str) -> String {
+  let clean = base_url.trim().trim_end_matches('/');
+  let root = clean
+    .strip_suffix("/chat/completions")
+    .unwrap_or(clean)
+    .trim_end_matches('/');
+  if root.ends_with("/responses") {
+    root.to_string()
+  } else {
+    format!("{root}/responses")
+  }
+}
+
+pub fn extract_responses_sse_delta(line: &str) -> Option<String> {
+  let trimmed = line.trim();
+  let payload = trimmed.strip_prefix("data:")?.trim();
+  if payload.is_empty() || payload == "[DONE]" {
+    return None;
+  }
+  let parsed: Value = serde_json::from_str(payload).ok()?;
+  match parsed.get("type").and_then(|v| v.as_str()) {
+    Some("response.output_text.delta") => parsed
+      .get("delta")
+      .and_then(|v| v.as_str())
+      .filter(|s| !s.is_empty())
+      .map(|s| s.to_string()),
+    Some("response.failed") | Some("error") => None,
+    _ => None,
+  }
+}
+
+pub fn extract_responses_text(parsed: &Value) -> Option<String> {
+  if let Some(text) = parsed
+    .get("output_text")
+    .and_then(|v| v.as_str())
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty())
+  {
+    return Some(text);
+  }
+  let output = parsed.get("output")?.as_array()?;
+  let mut parts: Vec<String> = Vec::new();
+  for item in output {
+    if let Some(content) = item.get("content").and_then(|v| v.as_array()) {
+      for part in content {
+        if matches!(
+          part.get("type").and_then(|v| v.as_str()),
+          Some("output_text") | Some("text")
+        ) {
+          if let Some(text) = part.get("text").and_then(|v| v.as_str()) {
+            if !text.is_empty() {
+              parts.push(text.to_string());
+            }
+          }
+        }
+      }
+    }
+  }
+  let joined = parts.join("");
+  let trimmed = joined.trim().to_string();
+  if trimmed.is_empty() {
+    None
+  } else {
+    Some(trimmed)
   }
 }
 
@@ -374,6 +454,54 @@ fn build_openai_user_content(
   }
 }
 
+fn build_responses_user_content(
+  user_prompt: &str,
+  attachments: &[crate::protocol_client::DirectUploadAttachment],
+) -> Value {
+  let mut parts: Vec<Value> = Vec::new();
+  if !user_prompt.trim().is_empty() {
+    parts.push(serde_json::json!({
+      "type": "input_text",
+      "text": user_prompt
+    }));
+  }
+  for att in attachments {
+    let b64 = att.data_base64.trim();
+    if b64.is_empty() {
+      if let Some(lp) = att
+        .local_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      {
+        parts.push(serde_json::json!({
+          "type": "input_text",
+          "text": format!("[附件路径: {} ({})]", att.name, lp)
+        }));
+      }
+      continue;
+    }
+    let mime = infer_attachment_mime(att);
+    if mime.to_ascii_lowercase().starts_with("image/") {
+      parts.push(serde_json::json!({
+        "type": "input_image",
+        "image_url": format!("data:{mime};base64,{b64}")
+      }));
+    } else {
+      parts.push(serde_json::json!({
+        "type": "input_file",
+        "filename": att.name,
+        "file_data": format!("data:{mime};base64,{b64}")
+      }));
+    }
+  }
+  if parts.is_empty() {
+    Value::String(user_prompt.to_string())
+  } else {
+    Value::Array(parts)
+  }
+}
+
 pub async fn execute_openai_api_turn_with_attachments<F>(
   agent: &ExternalAgentRecord,
   system_prompt: &str,
@@ -384,30 +512,49 @@ pub async fn execute_openai_api_turn_with_attachments<F>(
 where
   F: FnMut(String),
 {
-  let endpoint = build_openai_endpoint(&agent.base_url);
+  let use_responses = normalize_api_style(&agent.api_style) == "responses";
+  let endpoint = if use_responses {
+    build_responses_endpoint(&agent.base_url)
+  } else {
+    build_openai_endpoint(&agent.base_url)
+  };
   let client = crate::platform::new_reqwest_client_builder()
     .connect_timeout(Duration::from_secs(15))
     .timeout(Duration::from_secs(120))
     .build()
     .map_err(|e| format!("初始化 API HTTP 客户端失败: {e}"))?;
 
-  let mut messages = Vec::new();
-  if !system_prompt.trim().is_empty() {
+  let body = if use_responses {
+    let mut body = serde_json::json!({
+      "model": agent.model,
+      "stream": true,
+      "input": [{
+        "role": "user",
+        "content": build_responses_user_content(user_prompt, attachments)
+      }],
+    });
+    if !system_prompt.trim().is_empty() {
+      body["instructions"] = Value::String(system_prompt.trim().to_string());
+    }
+    body
+  } else {
+    let mut messages = Vec::new();
+    if !system_prompt.trim().is_empty() {
+      messages.push(serde_json::json!({
+        "role": "system",
+        "content": system_prompt.trim()
+      }));
+    }
     messages.push(serde_json::json!({
-      "role": "system",
-      "content": system_prompt.trim()
+      "role": "user",
+      "content": build_openai_user_content(user_prompt, attachments)
     }));
-  }
-  messages.push(serde_json::json!({
-    "role": "user",
-    "content": build_openai_user_content(user_prompt, attachments)
-  }));
-
-  let body = serde_json::json!({
-    "model": agent.model,
-    "stream": true,
-    "messages": messages,
-  });
+    serde_json::json!({
+      "model": agent.model,
+      "stream": true,
+      "messages": messages,
+    })
+  };
 
   let body_bytes = serde_json::to_vec(&body).map_err(|e| format!("序列化 API 请求失败: {e}"))?;
   let mut req = client
@@ -452,15 +599,19 @@ where
       .map_err(|e| format!("读取模型响应失败: {e}"))?;
     let parsed: Value =
       serde_json::from_str(&raw_json).map_err(|e| format!("解析模型 JSON 失败: {e}"))?;
-    let reply = parsed
-      .get("choices")
-      .and_then(|c| c.get(0))
-      .and_then(|c0| c0.get("message"))
-      .and_then(|m| m.get("content"))
-      .and_then(|v| v.as_str())
-      .map(|s| s.trim().to_string())
-      .filter(|s| !s.is_empty())
-      .ok_or_else(|| "API 返回的 JSON 中缺少回复内容".to_string())?;
+    let reply = if use_responses {
+      extract_responses_text(&parsed)
+    } else {
+      parsed
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c0| c0.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    }
+    .ok_or_else(|| "API 返回的 JSON 中缺少回复内容".to_string())?;
     return Ok(reply);
   }
 
@@ -484,7 +635,12 @@ where
     while let Some(pos) = line_buf.iter().position(|&b| b == b'\n') {
       let line_bytes: Vec<u8> = line_buf.drain(..=pos).collect();
       let line = String::from_utf8_lossy(&line_bytes);
-      if let Some(delta) = extract_openai_sse_delta(&line) {
+      let delta = if use_responses {
+        extract_responses_sse_delta(&line)
+      } else {
+        extract_openai_sse_delta(&line)
+      };
+      if let Some(delta) = delta {
         accumulated.push_str(&delta);
       }
     }
@@ -496,7 +652,12 @@ where
 
   if !line_buf.is_empty() {
     let line = String::from_utf8_lossy(&line_buf);
-    if let Some(delta) = extract_openai_sse_delta(&line) {
+    let delta = if use_responses {
+      extract_responses_sse_delta(&line)
+    } else {
+      extract_openai_sse_delta(&line)
+    };
+    if let Some(delta) = delta {
       accumulated.push_str(&delta);
     }
   }
@@ -504,7 +665,11 @@ where
   if accumulated.trim().is_empty() && !raw_fallback.is_empty() {
     let text_fallback = String::from_utf8_lossy(&raw_fallback);
     if let Ok(parsed) = serde_json::from_str::<Value>(text_fallback.trim()) {
-      if let Some(content) = parsed
+      if use_responses {
+        if let Some(content) = extract_responses_text(&parsed) {
+          accumulated = content;
+        }
+      } else if let Some(content) = parsed
         .get("choices")
         .and_then(|c| c.get(0))
         .and_then(|c0| c0.get("message"))
@@ -1332,6 +1497,7 @@ mod tests {
       vec![],
       None,
       "custom",
+      "responses",
       false,
       false,
       None,
@@ -1349,12 +1515,36 @@ mod tests {
       vec![],
       None,
       "ollama",
+      "responses",
       true,
       true,
       None,
     )
     .expect("localhost http should succeed");
     assert_eq!(local_ok.base_url, "http://127.0.0.1:11434/v1");
+    assert_eq!(local_ok.api_style, "responses");
+    assert_eq!(
+      super::build_responses_endpoint("https://api.openai.com/v1"),
+      "https://api.openai.com/v1/responses"
+    );
+    assert_eq!(
+      super::build_responses_endpoint("https://api.openai.com/v1/chat/completions"),
+      "https://api.openai.com/v1/responses"
+    );
+    assert_eq!(
+      super::extract_responses_sse_delta(
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}"
+      )
+      .as_deref(),
+      Some("hi")
+    );
+    assert_eq!(
+      super::extract_responses_text(&serde_json::json!({
+        "output": [{"type":"message","content":[{"type":"output_text","text":"done"}]}]
+      }))
+      .as_deref(),
+      Some("done")
+    );
     assert!(local_ok.supports_vision);
     assert!(local_ok.enable_computer_use);
     assert_eq!(
@@ -1376,6 +1566,7 @@ mod tests {
       "claude",
       vec!["-p".into()],
       Some("/tmp"),
+      "",
       "",
       false,
       false,

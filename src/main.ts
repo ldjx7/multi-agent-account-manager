@@ -271,6 +271,7 @@ type ModalMode =
       apiKeyDraft: string;
       modelDraft: string;
       providerPresetDraft: string;
+      apiStyleDraft: "chat_completions" | "responses";
       supportsVisionDraft: boolean;
       fetchedModels: string[];
       fetchingModels?: boolean;
@@ -307,6 +308,7 @@ type ModalMode =
       argsDraft: string;
       workdirDraft: string;
       providerPresetDraft: string;
+      apiStyleDraft: "chat_completions" | "responses";
       supportsVisionDraft: boolean;
       enableComputerUseDraft: boolean;
       fetchedModels: string[];
@@ -7319,6 +7321,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </div>
         ${modelOptionsHtml}
       </div>
+      <div class="setting-field">
+        <label class="modal-desc" for="brain-api-style-select">${tHtml("接口协议")}</label>
+        <select id="brain-api-style-select" class="modal-input" ${saving ? "disabled" : ""}>
+          <option value="chat_completions" ${bModal.apiStyleDraft === "chat_completions" ? "selected" : ""}>Chat Completions（/chat/completions）</option>
+          <option value="responses" ${bModal.apiStyleDraft === "responses" ? "selected" : ""}>Responses API（/responses）</option>
+        </select>
+      </div>
       <label class="modal-check-row ext-cap-check">
         <input id="brain-vision-checkbox" class="setting-checkbox" type="checkbox" ${bModal.supportsVisionDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
         <span>${tHtml("支持视觉识图 (Vision · 控电脑截屏识图必需)")}</span>
@@ -7631,6 +7640,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <button id="ext-agent-fetch-models-btn" class="mini-btn" type="button" ${saving || fetchingModels ? "disabled" : ""}>${fetchingModels ? t("拉取中...") : t("拉取模型")}</button>
           </div>
           ${modelOptionsHtml}
+          <select id="ext-agent-api-style-select" class="modal-input" ${saving ? "disabled" : ""}>
+            <option value="chat_completions" ${eModal.apiStyleDraft === "chat_completions" ? "selected" : ""}>Chat Completions（/chat/completions）</option>
+            <option value="responses" ${eModal.apiStyleDraft === "responses" ? "selected" : ""}>Responses API（/responses）</option>
+          </select>
           <div class="ext-caps-row">
             <label class="modal-check-row ext-cap-check">
               <input id="ext-agent-vision-checkbox" class="setting-checkbox" type="checkbox" ${eModal.supportsVisionDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -10744,6 +10757,7 @@ async function openBrainModal(initialTab: "model" | "computer" | "mcp" = "model"
     apiKeyDraft: brain?.apiKey ?? "",
     modelDraft: brain?.model ?? "",
     providerPresetDraft: brain?.providerPreset ?? "",
+    apiStyleDraft: brain?.apiStyle === "responses" ? "responses" : "chat_completions",
     supportsVisionDraft: brain ? Boolean(brain.supportsVision) : true,
     fetchedModels: [],
     cuEnabledDraft: Boolean(cu?.enabled),
@@ -10801,6 +10815,7 @@ async function openExternalAgentsModal(editAgent?: ExternalAgentRecord): Promise
     argsDraft: editAgent ? editAgent.args.join(" ") : "",
     workdirDraft: editAgent?.workdir ?? "",
     providerPresetDraft: editAgent?.providerPreset ?? "",
+    apiStyleDraft: editAgent?.apiStyle === "responses" ? "responses" : "chat_completions",
     supportsVisionDraft: Boolean(editAgent?.supportsVision),
     enableComputerUseDraft: Boolean(editAgent?.enableComputerUse),
     fetchedModels: [],
@@ -18904,6 +18919,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.apiKeyDraft = found.apiKey;
       modal.modelDraft = found.model;
       modal.providerPresetDraft = found.providerPreset ?? "";
+      modal.apiStyleDraft = found.apiStyle === "responses" ? "responses" : "chat_completions";
       modal.supportsVisionDraft = Boolean(found.supportsVision);
     } else {
       modal.nameDraft = t("本机内置大脑");
@@ -18911,6 +18927,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.apiKeyDraft = "";
       modal.modelDraft = "";
       modal.providerPresetDraft = "";
+      modal.apiStyleDraft = "chat_completions";
       modal.supportsVisionDraft = true;
     }
     modal.fetchedModels = [];
@@ -18971,6 +18988,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelector<HTMLSelectElement>("#brain-api-style-select")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "brain") return;
+    modal.apiStyleDraft = (ev.currentTarget as HTMLSelectElement).value === "responses" ? "responses" : "chat_completions";
+  });
+
   document.querySelector<HTMLInputElement>("#brain-vision-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind !== "brain") return;
     modal.supportsVisionDraft = (ev.currentTarget as HTMLInputElement).checked;
@@ -19023,6 +19045,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           args: [],
           workdir: null,
           providerPreset: cur.providerPresetDraft || null,
+          apiStyle: cur.apiStyleDraft,
           supportsVision: cur.supportsVisionDraft,
           enableComputerUse: isDesktop ? cur.cuEnabledDraft : false,
         });
@@ -19431,6 +19454,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.argsDraft = ext.args.join(" ");
       modal.workdirDraft = ext.workdir ?? "";
       modal.providerPresetDraft = ext.providerPreset ?? "";
+      modal.apiStyleDraft = ext.apiStyle === "responses" ? "responses" : "chat_completions";
       modal.supportsVisionDraft = Boolean(ext.supportsVision);
       modal.enableComputerUseDraft = Boolean(ext.enableComputerUse);
       modal.fetchedModels = [];
@@ -19509,6 +19533,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
+  document.querySelector<HTMLSelectElement>("#ext-agent-api-style-select")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "external-agents") return;
+    modal.apiStyleDraft = (ev.currentTarget as HTMLSelectElement).value === "responses" ? "responses" : "chat_completions";
+  });
+
   document.querySelector("#ext-agent-save-btn")?.addEventListener("click", async () => {
     if (modal.kind !== "external-agents" || modal.saving) return;
     const currentModal = modal;
@@ -19530,6 +19559,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         args,
         workdir: currentModal.workdirDraft.trim() || null,
         providerPreset: currentModal.providerPresetDraft || null,
+        apiStyle: currentModal.apiStyleDraft,
         supportsVision: currentModal.supportsVisionDraft,
         enableComputerUse: currentModal.enableComputerUseDraft,
       });
@@ -19543,6 +19573,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         currentModal.argsDraft = "";
         currentModal.workdirDraft = "";
         currentModal.providerPresetDraft = "";
+        currentModal.apiStyleDraft = "chat_completions";
         currentModal.supportsVisionDraft = false;
         currentModal.enableComputerUseDraft = false;
         currentModal.fetchedModels = [];
@@ -20952,6 +20983,12 @@ async function bootstrap(): Promise<void> {
   await syncNativeLanguage();
   syncViewModeFromSnapshot(snapshot);
   if (isMobilePlatform(snapshot.platform)) {
+    // Keyboard avoidance fallback. Native IME insets are the primary fix on
+    // Android; this covers WebViews (e.g. HarmonyOS Zhuoyitong) where the
+    // keyboard overlays the page and only visualViewport shrinks. Compare
+    // against the tallest layout height seen without an editable focus,
+    // because innerHeight itself may shrink together with visualViewport.
+    let baselineViewportHeight = window.innerHeight;
     const syncIosViewport = () => {
       const vv = window.visualViewport;
       if (!vv) return;
@@ -20962,7 +20999,11 @@ async function bootstrap(): Promise<void> {
             activeEl.tagName === "TEXTAREA" ||
             activeEl.isContentEditable)
       );
-      const keyboardVisible = hasEditableFocus && vv.height < window.innerHeight - 150;
+      if (!hasEditableFocus) {
+        baselineViewportHeight = Math.max(baselineViewportHeight, window.innerHeight);
+      }
+      const keyboardVisible =
+        hasEditableFocus && vv.height < baselineViewportHeight - 150;
       if (keyboardVisible) {
         document.documentElement.classList.add("ios-kb-open");
         document.documentElement.style.setProperty("--ios-vv-height", `${Math.round(vv.height)}px`);
@@ -20991,7 +21032,11 @@ async function bootstrap(): Promise<void> {
       window.setTimeout(handleRotateOrResize, 350);
     });
     document.addEventListener("focusin", () => {
-      window.setTimeout(syncIosViewport, 80);
+      // Some WebViews never fire visualViewport resize for the IME; poll
+      // through the keyboard slide-in animation instead.
+      for (const delay of [80, 250, 500, 900]) {
+        window.setTimeout(syncIosViewport, delay);
+      }
     });
     document.addEventListener("focusout", () => {
       window.setTimeout(handleRotateOrResize, 60);

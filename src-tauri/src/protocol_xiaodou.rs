@@ -1137,11 +1137,434 @@ fn find_assistant_reply_in_recent(
   None
 }
 
+// ── Attachment upload (images + files) ──────────────────────────────
+// Doubao only reads attachments that were uploaded first and referenced
+// from a block_type=10052 attachment block; inline base64 is ignored.
+
+fn cookie_value(cookie_header: &str, key: &str) -> Option<String> {
+  for part in cookie_header.split(';') {
+    if let Some((k, v)) = part.trim().split_once('=') {
+      if k.trim().eq_ignore_ascii_case(key) {
+        let val = v.trim().trim_matches('"').trim();
+        if !val.is_empty() {
+          return Some(val.to_string());
+        }
+      }
+    }
+  }
+  None
+}
+
+fn attachment_ext(name: &str, mime: &str) -> String {
+  if let Some(ext) = name.rsplit('.').next().filter(|e| !e.is_empty() && e.len() <= 8 && *e != name) {
+    return ext.to_ascii_lowercase();
+  }
+  match mime.trim().to_ascii_lowercase().as_str() {
+    "image/png" => "png".into(),
+    "image/jpeg" => "jpg".into(),
+    "image/webp" => "webp".into(),
+    "image/gif" => "gif".into(),
+    "application/pdf" => "pdf".into(),
+    _ => "bin".into(),
+  }
+}
+
+fn decode_attachment(att: &crate::protocol_client::DirectUploadAttachment) -> Result<Vec<u8>, String> {
+  use base64::Engine as _;
+  if att.data_base64.trim().is_empty() {
+    return Err(format!("附件「{}」没有可上传的数据", att.name));
+  }
+  base64::engine::general_purpose::STANDARD
+    .decode(att.data_base64.trim())
+    .map_err(|e| format!("解码附件「{}」失败: {e}", att.name))
+}
+
+async fn upload_xiaodou_image(
+  client: &reqwest::Client,
+  cookie_header: &str,
+  att: &crate::protocol_client::DirectUploadAttachment,
+) -> Result<Value, String> {
+  let bytes = decode_attachment(att)?;
+  let ext = attachment_ext(&att.name, &att.mime_type);
+  let mime = if att.mime_type.trim().is_empty() {
+    format!("image/{ext}")
+  } else {
+    att.mime_type.trim().to_string()
+  };
+  let boundary = format!("----maam{}", Uuid::new_v4().simple());
+  let mut body: Vec<u8> = Vec::with_capacity(bytes.len() + 512);
+  body.extend_from_slice(
+    format!(
+      "--{boundary}\r\nContent-Disposition: form-data; name=\"data\"; filename=\"{}\"\r\nContent-Type: {mime}\r\n\r\n",
+      att.name.replace('"', "")
+    )
+    .as_bytes(),
+  );
+  body.extend_from_slice(&bytes);
+  body.extend_from_slice(
+    format!(
+      "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file_type\"\r\n\r\n{ext}\r\n--{boundary}--\r\n"
+    )
+    .as_bytes(),
+  );
+  let csrf = cookie_value(cookie_header, "passport_csrf_token")
+    .or_else(|| cookie_value(cookie_header, "passport_csrf_token_default"))
+    .unwrap_or_default();
+  let upload_url = format!(
+    "{XIAODOU_WEB_ORIGIN}/samantha/pages/upload_image?aid=497858&device_platform=web&language=zh"
+  );
+  let resp = client
+    .post(upload_url)
+    .header(COOKIE, cookie_header)
+    .header(USER_AGENT, CHROME_UA)
+    .header("Origin", XIAODOU_WEB_ORIGIN)
+    .header("Referer", format!("{XIAODOU_WEB_ORIGIN}/chat"))
+    .header("x-tt-passport-csrf-token", csrf)
+    .header(CONTENT_TYPE, format!("multipart/form-data; boundary={boundary}"))
+    .body(body)
+    .send()
+    .await
+    .map_err(|e| format!("小豆图片上传失败: {e}"))?;
+  let status = resp.status().as_u16();
+  let payload: Value = resp.json().await.unwrap_or(Value::Null);
+  if status >= 400 || payload.get("code").and_then(|v| v.as_i64()) != Some(0) {
+    return Err(format!(
+      "小豆图片上传被拒 (HTTP {status}): {}",
+      payload
+        .get("msg")
+        .and_then(|v| v.as_str())
+        .unwrap_or("未知错误")
+    ));
+  }
+  let uri_short = payload
+    .pointer("/data/uri")
+    .and_then(|v| v.as_str())
+    .ok_or_else(|| "小豆图片上传未返回 uri".to_string())?
+    .to_string();
+
+  let file_url_endpoint = format!(
+    "{XIAODOU_WEB_ORIGIN}/alice/message/get_file_url?aid=497858&device_platform=web&language=zh"
+  );
+  let resp = client
+    .post(file_url_endpoint)
+    .headers(web_headers(cookie_header))
+    .json(&json!({
+      "uris": [uri_short],
+      "type": "image",
+      "format": ext,
+      "expire_second": 3600
+    }))
+    .send()
+    .await
+    .map_err(|e| format!("小豆取图片地址失败: {e}"))?;
+  let payload: Value = resp.json().await.unwrap_or(Value::Null);
+  let info = payload
+    .pointer("/data/file_urls/0")
+    .ok_or_else(|| "小豆取图片地址未返回 file_urls".to_string())?;
+  let uri = info
+    .get("uri")
+    .and_then(|v| v.as_str())
+    .unwrap_or(&uri_short)
+    .to_string();
+  let cdn_url = info
+    .get("main_url")
+    .and_then(|v| v.as_str())
+    .unwrap_or_default()
+    .to_string();
+  Ok(json!({
+    "block_type": 10052,
+    "content": {
+      "attachment_block": {
+        "attachments": [{
+          "type": 1,
+          "identifier": Uuid::new_v4().to_string(),
+          "image": {
+            "name": att.name,
+            "uri": uri,
+            "image_ori": {
+              "url": cdn_url,
+              "width": 64,
+              "height": 64,
+              "format": ext,
+              "url_formats": {}
+            }
+          },
+          "parse_state": 0,
+          "review_state": 0
+        }]
+      },
+      "pc_event_block": ""
+    },
+    "block_id": Uuid::new_v4().to_string(),
+    "parent_id": "",
+    "meta_info": [],
+    "append_fields": [],
+    "is_finish": true,
+    "patch_type": 2
+  }))
+}
+
+fn crc32_hex(data: &[u8]) -> String {
+  let mut crc: u32 = 0xFFFF_FFFF;
+  for &b in data {
+    crc ^= b as u32;
+    for _ in 0..8 {
+      crc = if crc & 1 != 0 {
+        (crc >> 1) ^ 0xEDB8_8320
+      } else {
+        crc >> 1
+      };
+    }
+  }
+  format!("{:08x}", !crc)
+}
+
+fn utc_now_parts() -> (String, String) {
+  let secs = SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .map(|d| d.as_secs() as i64)
+    .unwrap_or(0);
+  let days = secs.div_euclid(86_400);
+  let tod = secs.rem_euclid(86_400);
+  let z = days + 719_468;
+  let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+  let doe = z - era * 146_097;
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+  let y = yoe + era * 400;
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  let mp = (5 * doy + 2) / 153;
+  let d = doy - (153 * mp + 2) / 5 + 1;
+  let m = mp + if mp < 10 { 3 } else { -9 };
+  let year = y + if m <= 2 { 1 } else { 0 };
+  let date = format!("{year:04}{m:02}{d:02}");
+  let amz = format!(
+    "{date}T{:02}{:02}{:02}Z",
+    tod / 3600,
+    (tod % 3600) / 60,
+    tod % 60
+  );
+  (date, amz)
+}
+
+fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
+  use hmac::Mac as _;
+  let mut mac = <hmac::Hmac<Sha256> as hmac::Mac>::new_from_slice(key)
+    .expect("hmac accepts any key length");
+  mac.update(data);
+  mac.finalize().into_bytes().to_vec()
+}
+
+fn aws_sigv4_headers(
+  method: &str,
+  url: &str,
+  body: &[u8],
+  access_key: &str,
+  secret_key: &str,
+  session_token: &str,
+) -> HeaderMap {
+  let parsed = url::Url::parse(url).expect("sigv4 url");
+  let host = parsed.host_str().unwrap_or_default().to_string();
+  let (date_stamp, amz_date) = utc_now_parts();
+  let mut pairs: Vec<(String, String)> = parsed
+    .query_pairs()
+    .map(|(k, v)| (k.into_owned(), v.into_owned()))
+    .collect();
+  pairs.sort();
+  let canonical_qs = pairs
+    .iter()
+    .map(|(k, v)| format!("{k}={v}"))
+    .collect::<Vec<_>>()
+    .join("&");
+  let mut signed = vec![("host".to_string(), host.clone()), ("x-amz-date".to_string(), amz_date.clone())];
+  if !session_token.is_empty() {
+    signed.push(("x-amz-security-token".to_string(), session_token.to_string()));
+  }
+  signed.sort();
+  let signed_headers = signed.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(";");
+  let canonical_headers = signed
+    .iter()
+    .map(|(k, v)| format!("{k}:{v}\n"))
+    .collect::<String>();
+  let payload_hash = format!("{:x}", Sha256::digest(body));
+  let canonical_request = format!(
+    "{method}\n{}\n{canonical_qs}\n{canonical_headers}\n{signed_headers}\n{payload_hash}",
+    parsed.path()
+  );
+  let scope = format!("{date_stamp}/cn-north-1/imagex/aws4_request");
+  let string_to_sign = format!(
+    "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{:x}",
+    Sha256::digest(canonical_request.as_bytes())
+  );
+  let k_date = hmac_sha256(format!("AWS4{secret_key}").as_bytes(), date_stamp.as_bytes());
+  let k_region = hmac_sha256(&k_date, b"cn-north-1");
+  let k_service = hmac_sha256(&k_region, b"imagex");
+  let k_signing = hmac_sha256(&k_service, b"aws4_request");
+  let signature = hex_encode(&hmac_sha256(&k_signing, string_to_sign.as_bytes()));
+  let mut h = HeaderMap::new();
+  let auth = format!(
+    "AWS4-HMAC-SHA256 Credential={access_key}/{scope}, SignedHeaders={signed_headers}, Signature={signature}"
+  );
+  if let Ok(v) = HeaderValue::from_str(&auth) {
+    h.insert(reqwest::header::AUTHORIZATION, v);
+  }
+  if let Ok(v) = HeaderValue::from_str(&amz_date) {
+    h.insert(HeaderName::from_static("x-amz-date"), v);
+  }
+  if !session_token.is_empty() {
+    if let Ok(v) = HeaderValue::from_str(session_token) {
+      h.insert(HeaderName::from_static("x-amz-security-token"), v);
+    }
+  }
+  h
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+  bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+async fn upload_xiaodou_file(
+  client: &reqwest::Client,
+  cookie_header: &str,
+  att: &crate::protocol_client::DirectUploadAttachment,
+) -> Result<Value, String> {
+  let bytes = decode_attachment(att)?;
+  let ext = attachment_ext(&att.name, &att.mime_type);
+  let prepare_url = format!(
+    "{XIAODOU_WEB_ORIGIN}/alice/resource/prepare_upload?aid=497858&device_platform=web&language=zh"
+  );
+  let resp = client
+    .post(prepare_url)
+    .headers(web_headers(cookie_header))
+    .json(&json!({"tenant_id": "5", "scene_id": "5", "resource_type": 1}))
+    .send()
+    .await
+    .map_err(|e| format!("小豆文件上传准备失败: {e}"))?;
+  let payload: Value = resp.json().await.unwrap_or(Value::Null);
+  if payload.get("code").and_then(|v| v.as_i64()) != Some(0) {
+    return Err(format!(
+      "小豆文件上传准备被拒: {}",
+      payload.get("msg").and_then(|v| v.as_str()).unwrap_or("未知错误")
+    ));
+  }
+  let data = payload.get("data").cloned().unwrap_or(Value::Null);
+  let service_id = data
+    .get("service_id")
+    .and_then(|v| v.as_str())
+    .ok_or_else(|| "小豆 prepare_upload 未返回 service_id".to_string())?
+    .to_string();
+  let token = data.get("auth_token").cloned().unwrap_or(Value::Null);
+  let ak = token.get("access_key").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+  let sk = token.get("secret_key").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+  let st = token.get("session_token").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+
+  let apply_url = format!(
+    "{XIAODOU_WEB_ORIGIN}/top/v1?Action=ApplyImageUpload&Version=2018-08-01&ServiceId={service_id}&NeedFallback=true&FileSize={}&FileExtension=.{ext}&s=jdnfglwfkl",
+    bytes.len()
+  );
+  let resp = client
+    .get(&apply_url)
+    .headers(aws_sigv4_headers("GET", &apply_url, b"", &ak, &sk, &st))
+    .header(COOKIE, cookie_header)
+    .send()
+    .await
+    .map_err(|e| format!("小豆 ApplyImageUpload 失败: {e}"))?;
+  let payload: Value = resp.json().await.unwrap_or(Value::Null);
+  let upload_addr = payload
+    .pointer("/Result/UploadAddress")
+    .ok_or_else(|| format!("小豆 ApplyImageUpload 未返回地址: {payload}"))?;
+  let store_info = upload_addr
+    .pointer("/StoreInfos/0")
+    .ok_or_else(|| "小豆 ApplyImageUpload 缺 StoreInfos".to_string())?;
+  let store_uri = store_info
+    .get("StoreUri")
+    .and_then(|v| v.as_str())
+    .ok_or_else(|| "小豆 ApplyImageUpload 缺 StoreUri".to_string())?
+    .to_string();
+  let tos_auth = store_info.get("Auth").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+  let session_key = upload_addr
+    .get("SessionKey")
+    .and_then(|v| v.as_str())
+    .unwrap_or_default()
+    .to_string();
+  let tos_host = upload_addr
+    .pointer("/UploadHosts/0")
+    .and_then(|v| v.as_str())
+    .unwrap_or("tos-mya2lf.vodupload.com")
+    .to_string();
+
+  let upload_url = format!("https://{tos_host}/upload/v1/{store_uri}");
+  let resp = client
+    .post(upload_url)
+    .header(reqwest::header::AUTHORIZATION, tos_auth)
+    .header("Content-CRC32", crc32_hex(&bytes))
+    .body(bytes.clone())
+    .send()
+    .await
+    .map_err(|e| format!("小豆 TOS 上传失败: {e}"))?;
+  let payload: Value = resp.json().await.unwrap_or(Value::Null);
+  if payload.get("code").and_then(|v| v.as_i64()) != Some(2000) {
+    return Err(format!("小豆 TOS 上传被拒: {payload}"));
+  }
+
+  let commit_url = format!(
+    "{XIAODOU_WEB_ORIGIN}/top/v1?Action=CommitImageUpload&Version=2018-08-01&ServiceId={service_id}"
+  );
+  let commit_body = json!({"SessionKey": session_key}).to_string();
+  let mut headers = aws_sigv4_headers("POST", &commit_url, commit_body.as_bytes(), &ak, &sk, &st);
+  headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+  if let Ok(v) = HeaderValue::from_str(cookie_header) {
+    headers.insert(COOKIE, v);
+  }
+  let resp = client
+    .post(&commit_url)
+    .headers(headers)
+    .body(commit_body)
+    .send()
+    .await
+    .map_err(|e| format!("小豆 CommitImageUpload 失败: {e}"))?;
+  let payload: Value = resp.json().await.unwrap_or(Value::Null);
+  if payload.pointer("/Result/Results/0/UriStatus").and_then(|v| v.as_i64()) != Some(2000) {
+    return Err(format!("小豆 CommitImageUpload 被拒: {payload}"));
+  }
+
+  Ok(json!({
+    "block_type": 10052,
+    "content": {
+      "attachment_block": {
+        "attachments": [{
+          "type": 3,
+          "identifier": Uuid::new_v4().to_string(),
+          "file": {
+            "uri": store_uri,
+            "url": "",
+            "file_type": 0,
+            "name": att.name,
+            "size": bytes.len()
+          },
+          "parse_state": 1,
+          "review_state": 1,
+          "upload_status": 1,
+          "progress": 100,
+          "src": ""
+        }]
+      },
+      "pc_event_block": ""
+    },
+    "block_id": Uuid::new_v4().to_string(),
+    "parent_id": "",
+    "meta_info": [],
+    "append_fields": [],
+    "is_finish": true,
+    "patch_type": 2
+  }))
+}
+
 pub async fn send_and_stream_reply(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
   prompt: &str,
   clear_context: bool,
+  attachments: &[crate::protocol_client::DirectUploadAttachment],
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 ) -> ProtocolOutcome<ProtocolReply> {
   if extract_xiaodou_session(cookie_header).is_none() {
@@ -1183,18 +1606,34 @@ pub async fn send_and_stream_reply(
     client_meta.insert("section_id".to_string(), json!(conv.section_id));
   }
 
+  let mut content_blocks: Vec<Value> = Vec::new();
+  for att in attachments {
+    let is_image = att.mime_type.trim().to_ascii_lowercase().starts_with("image/")
+      || matches!(attachment_ext(&att.name, &att.mime_type).as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp");
+    let uploaded = if is_image {
+      upload_xiaodou_image(&client, cookie_header, att).await
+    } else {
+      upload_xiaodou_file(&client, cookie_header, att).await
+    };
+    match uploaded {
+      Ok(block) => content_blocks.push(block),
+      Err(e) => return ProtocolOutcome::FallbackWebView(e),
+    }
+  }
+  content_blocks.push(json!({
+    "block_type": 10000,
+    "content": { "text_block": { "text": prompt } },
+    "block_id": block_id,
+    "parent_id": "",
+    "meta_info": [],
+    "append_fields": []
+  }));
+
   let body = json!({
     "client_meta": Value::Object(client_meta),
     "messages": [{
       "local_message_id": local_msg_id,
-      "content_block": [{
-        "block_type": 10000,
-        "content": { "text_block": { "text": prompt } },
-        "block_id": block_id,
-        "parent_id": "",
-        "meta_info": [],
-        "append_fields": []
-      }],
+      "content_block": content_blocks,
       "message_status": 0
     }],
     "option": {

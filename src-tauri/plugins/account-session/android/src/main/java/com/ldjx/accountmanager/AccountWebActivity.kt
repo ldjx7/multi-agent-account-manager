@@ -96,6 +96,11 @@ class AccountWebActivity : AppCompatActivity() {
     private var popupInputEnabled: Boolean = false
     private var closingFromManager: Boolean = false
     private var capturedIdentityHint: String? = null
+    /** Hosts this session actually visited (main frame + auth popup); used
+     *  to snapshot cookies beyond the provider's allowed-host list in
+     *  legacy isolation mode. */
+    private val visitedHosts = LinkedHashSet<String>()
+    private var lastLegacySnapshotMs: Long = 0L
     private var pendingFilePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var pendingWebPermissionAllowedResources: Array<String>? = null
@@ -1147,6 +1152,9 @@ class AccountWebActivity : AppCompatActivity() {
 
     override fun onPause() {
         stopIdentityProbeLoop()
+        // The process may be killed while backgrounded (common in the
+        // Zhuoyitong container); persist the session before that happens.
+        currentSpec?.let { snapshotLegacyCookies(it, force = true) }
         mainWebView?.onPause()
         popupWebView?.onPause()
         super.onPause()
@@ -1445,14 +1453,56 @@ class AccountWebActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(root)
     }
 
+    /** Whether [view]'s container provably belongs to [spec]'s account. */
+    private fun containerMatchesSpec(view: WebView, spec: AndroidAccountSessionSpec): Boolean {
+        return if (WebViewIsolation.multiProfileSupported) {
+            WebViewIsolation.profileName(view) == spec.uuid
+        } else {
+            LegacyCookieVault.liveOwnerUuid == spec.uuid.trim().lowercase()
+        }
+    }
+
+    private fun recordVisitedHost(url: String?) {
+        val host = url?.let { runCatching { Uri.parse(it).host?.lowercase() }.getOrNull() }
+        if (!host.isNullOrBlank()) visitedHosts.add(host)
+    }
+
+    /** Legacy isolation only: persist the live session into the vault. */
+    private fun snapshotLegacyCookies(
+        spec: AndroidAccountSessionSpec,
+        force: Boolean = false,
+        minIntervalMs: Long = 5_000L,
+    ) {
+        if (WebViewIsolation.multiProfileSupported) return
+        // Only snapshot when the shared container provably holds this
+        // account's session (prepareLiveContainer has completed).
+        if (LegacyCookieVault.liveOwnerUuid != spec.uuid.trim().lowercase()) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - lastLegacySnapshotMs < minIntervalMs) return
+        lastLegacySnapshotMs = now
+        val entryHost = runCatching { Uri.parse(spec.entryUrl).host?.lowercase() }.getOrNull()
+        val hosts = LinkedHashSet<String>().apply {
+            addAll(spec.allowedHosts)
+            entryHost?.let(::add)
+            addAll(visitedHosts)
+        }
+        runCatching { LegacyCookieVault.snapshotFromLive(this, spec.uuid, hosts) }
+    }
+
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     fun bindSessionSpec(spec: AndroidAccountSessionSpec) {
-        releaseSessionViews(keepPage = true)
+        // In legacy mode pages are never parked/reused: a parked page would
+        // keep running with whichever account's cookies are live by then.
+        // releaseSessionViews also snapshots the previous account first.
+        releaseSessionViews(keepPage = WebViewIsolation.multiProfileSupported)
         if (!spec.proxyUrl.isNullOrBlank()) RecentAccountPages.discardAll()
 
         currentSpec = spec
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
+        visitedHosts.clear()
+        lastLegacySnapshotMs = 0L
+        recordVisitedHost(spec.entryUrl)
         backBtn.text = AccountSessionLanguage.text("← 账号", "← Accounts")
         refreshBtn.text = AccountSessionLanguage.text("刷新", "Refresh")
         closePopupBtn.text = AccountSessionLanguage.text("关闭认证", "Close")
@@ -1461,40 +1511,58 @@ class AccountWebActivity : AppCompatActivity() {
         headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…")
         loadingView.visibility = View.VISIBLE
 
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            AccountSessionCoordinator.emitSessionFailed(
-                spec.switchSeq,
-                spec.viewInstanceId,
-                AccountSessionLanguage.text(
-                    "设备系统 WebView 不支持 MULTI_PROFILE",
-                    "System WebView does not support MULTI_PROFILE",
-                ),
-            )
-            closingFromManager = true
-            finish()
+        if (WebViewIsolation.legacyMode) {
+            // No MULTI_PROFILE on this WebView provider (e.g. the
+            // HarmonyOS/Zhuoyitong container): wipe the shared default
+            // profile and restore only this account's vault cookies
+            // before anything loads.
+            LegacyCookieVault.prepareLiveContainer(this, spec.uuid) {
+                if (currentSpec === spec && !isFinishing && !isDestroyed) {
+                    bindPreparedSessionSpec(spec)
+                }
+            }
             return
         }
+        bindPreparedSessionSpec(spec)
+    }
 
-        val cached = RecentAccountPages.take(this, spec)
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    private fun bindPreparedSessionSpec(spec: AndroidAccountSessionSpec) {
+        val cached = if (WebViewIsolation.multiProfileSupported) {
+            RecentAccountPages.take(this, spec)
+        } else {
+            null
+        }
         var wv: WebView? = cached
         try {
             val created = wv ?: WebView(MutableContextWrapper(applicationContext))
             wv = created
-            if (cached == null) WebViewCompat.setProfile(created, spec.uuid)
-            val actualProfile = WebViewCompat.getProfile(created).name
-            if (actualProfile != spec.uuid) {
-                created.destroy()
-                AccountSessionCoordinator.emitSessionFailed(
-                    spec.switchSeq,
-                    spec.viewInstanceId,
-                    AccountSessionLanguage.text(
-                        "Android WebView Profile 核对不匹配，已阻止加载",
-                        "Android WebView profile verification failed",
-                    ),
-                )
-                closingFromManager = true
-                finish()
-                return
+            if (WebViewIsolation.multiProfileSupported) {
+                if (cached == null) WebViewCompat.setProfile(created, spec.uuid)
+                val actualProfile = WebViewCompat.getProfile(created).name
+                if (actualProfile != spec.uuid) {
+                    created.destroy()
+                    AccountSessionCoordinator.emitSessionFailed(
+                        spec.switchSeq,
+                        spec.viewInstanceId,
+                        AccountSessionLanguage.text(
+                            "Android WebView Profile 核对不匹配，已阻止加载",
+                            "Android WebView profile verification failed",
+                        ),
+                    )
+                    closingFromManager = true
+                    finish()
+                    return
+                }
+            } else {
+                // Legacy mode: cookies/storage were already swapped by
+                // prepareLiveContainer; also drop the HTTP cache, history
+                // and form data so nothing from the previous account can
+                // be served or autofilled into this one.
+                runCatching { created.clearCache(true) }
+                runCatching { created.clearHistory() }
+                runCatching { created.clearFormData() }
+                runCatching { created.clearSslPreferences() }
             }
 
             (created.context as MutableContextWrapper).baseContext = this
@@ -1553,13 +1621,8 @@ class AccountWebActivity : AppCompatActivity() {
 
                 override fun onPageCommitVisible(view: WebView, url: String) {
                     if (!ownsMainView(view, spec)) return
-                    val boundName = try {
-                        WebViewCompat.getProfile(view).name
-                    } catch (ignored: Throwable) {
-                        ""
-                    }
                     val uri = Uri.parse(url)
-                    if (boundName != spec.uuid ||
+                    if (!containerMatchesSpec(view, spec) ||
                         !AccountSessionCoordinator.hostMatchesAllowed(uri, spec.allowedHosts)
                     ) {
                         AccountSessionCoordinator.emitSessionFailed(
@@ -1575,6 +1638,8 @@ class AccountWebActivity : AppCompatActivity() {
                     }
 
                     committedAuthority = if (mainLoadFailed) null else uri.encodedAuthority
+                    recordVisitedHost(url)
+                    snapshotLegacyCookies(spec)
                     AccountSessionCoordinator.emitPageCommitVisible(spec, url)
                 }
 
@@ -1800,13 +1865,20 @@ class AccountWebActivity : AppCompatActivity() {
         resultMsg: Message,
     ): Boolean {
         val popup = WebView(this)
-        try {
-            WebViewCompat.setProfile(popup, spec.uuid)
-            if (WebViewCompat.getProfile(popup).name != spec.uuid) {
+        if (WebViewIsolation.multiProfileSupported) {
+            try {
+                WebViewCompat.setProfile(popup, spec.uuid)
+                if (WebViewCompat.getProfile(popup).name != spec.uuid) {
+                    popup.destroy()
+                    return false
+                }
+            } catch (ignored: Throwable) {
                 popup.destroy()
                 return false
             }
-        } catch (ignored: Throwable) {
+        } else if (!containerMatchesSpec(popup, spec)) {
+            // Legacy mode: the popup shares the default profile, which must
+            // currently hold this account's cookies and no one else's.
             popup.destroy()
             return false
         }
@@ -1859,18 +1931,14 @@ class AccountWebActivity : AppCompatActivity() {
                 if (url == "about:blank") {
                     return
                 }
-                val boundName = try {
-                    WebViewCompat.getProfile(view).name
-                } catch (ignored: Throwable) {
-                    ""
-                }
                 val uri = Uri.parse(url)
-                if (boundName != spec.uuid ||
+                if (!containerMatchesSpec(view, spec) ||
                     !AccountSessionCoordinator.hostMatchesAllowed(uri, spec.allowedHosts)
                 ) {
                     destroyPopupWebView()
                     return
                 }
+                recordVisitedHost(url)
                 val host = uri.host ?: ""
                 popupDomainLabel.text = AccountSessionLanguage.text("认证域名 · $host", "Sign-in domain · $host")
                 popupOverlayRoot.visibility = View.VISIBLE
@@ -1996,6 +2064,9 @@ class AccountWebActivity : AppCompatActivity() {
                             consecutiveLoggedOut = 0
                             probeAwaitingConfirm = false
                             loggedOutReported = false
+                            // Keep the vault fresh while logged in so a
+                            // container kill cannot lose the session.
+                            snapshotLegacyCookies(spec, minIntervalMs = 30_000L)
                             val resolved = parsed.email.ifEmpty { capturedIdentityHint.orEmpty() }
                             AccountSessionCoordinator.emitIdentityDetected(
                                 spec,
@@ -2110,7 +2181,11 @@ class AccountWebActivity : AppCompatActivity() {
     private fun releaseSessionViews(keepPage: Boolean = false) {
         val spec = currentSpec
         val view = mainWebView
-        val retain = keepPage && spec?.proxyUrl.isNullOrBlank() && mainInputEnabled &&
+        // Legacy mode: the next account will wipe the shared container, so
+        // this account's session must be in its vault before that happens.
+        if (spec != null) snapshotLegacyCookies(spec, force = true)
+        val retain = keepPage && WebViewIsolation.multiProfileSupported &&
+            spec?.proxyUrl.isNullOrBlank() && mainInputEnabled &&
             popupWebView == null && committedAuthority != null &&
             view?.url?.let(Uri::parse)?.encodedAuthority == committedAuthority
         activeSessionGeneration.incrementAndGet()
@@ -2149,7 +2224,7 @@ class AccountWebActivity : AppCompatActivity() {
         isPopup: Boolean,
     ) {
         runCatching {
-            val cm = WebViewCompat.getProfile(wv).cookieManager
+            val cm = WebViewIsolation.cookieManager(wv)
             cm.setAcceptCookie(true)
             cm.setAcceptThirdPartyCookies(wv, true)
         }
@@ -2351,7 +2426,7 @@ class AccountWebActivity : AppCompatActivity() {
                     ?: runCatching { URLUtil.guessFileName(url, contentDisposition, mimeType) }.getOrNull()
                 val initialName = sanitizeDownloadFilename(guessed, mimeType)
                 val profileCookies = runCatching {
-                    WebViewCompat.getProfile(view).cookieManager
+                    WebViewIsolation.cookieManager(view)
                 }.getOrNull()
                 val refererUrl = view.url?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
                     ?: mainWebView?.url

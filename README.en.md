@@ -30,7 +30,7 @@ A cross-platform (macOS / Windows / Android / iOS) multi-account isolation, quic
   - Independently collapsible **Navigation** and **Account List** panels, plus drag-to-resize auto-collapse on narrow sidebars.
   - Compact **quota progress bars and reset countdowns** on account rows, with a non-blocking hover card showing full quota, extra quota, and Credits details.
   - Built-in toolbar actions: **Smart Switch** (jump to the account with the most remaining quota on the same platform), **Sort by Quota**, **Refresh Quotas**, **Dashboard**, and **+ Custom Site**.
-- **OS-Level Multi-Account Container Isolation**: Separate UUID `WKWebsiteDataStore` on macOS & iOS (iOS 17+), isolated WebView2 `UserDataFolder` on Windows, and isolated WebView `MULTI_PROFILE` on Android.
+- **OS-Level Multi-Account Container Isolation**: Separate UUID `WKWebsiteDataStore` on macOS & iOS (iOS 17+), isolated WebView2 `UserDataFolder` on Windows, and isolated WebView `MULTI_PROFILE` on Android, with an encrypted cookie-vault fallback where the WebView provider lacks MULTI_PROFILE (e.g. the HarmonyOS/Zhuoyitong container).
 - **Native Lightweight Chat & Direct Protocol Channels (All Platforms)**:
   - **Muse**: GraphQL + `Noise_XX_25519_AESGCM_SHA256` encrypted WebSocket + Protobuf channel with automatic WebView fallback when restricted.
   - **Hark**: Native `/api/conversations/main`, `/api/sync/poll`, and `/api/messages/send` messaging with attachment download and PKCE + Loopback OAuth.
@@ -191,7 +191,7 @@ Download installers from [GitHub Releases](https://github.com/ldjx7/multi-agent-
 
 - **macOS**: Drag `叠号.app` into `/Applications` before launching. Since the app is not Apple-notarized, if macOS reports it is damaged or from an unidentified developer, run `xattr -rd com.apple.quarantine /Applications/叠号.app` (or allow it in **System Settings → Privacy & Security**).
 - **Windows**: Click **More info → Run anyway** if SmartScreen prompts. Requires Microsoft Edge WebView2 Runtime (built into Windows 11).
-- **Android**: Allow **Install unknown apps** when prompted; relies on Android System WebView `MULTI_PROFILE`.
+- **Android**: Allow **Install unknown apps** when prompted; uses Android System WebView `MULTI_PROFILE` when available, otherwise an encrypted cookie-vault isolation fallback.
 - **iOS**: Self-sign with Sideloadly / SideStore / AltStore (renew every 7 days for free Apple IDs) and trust the developer profile in **Settings → General → VPN & Device Management**.
 
 ---

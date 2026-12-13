@@ -437,6 +437,7 @@ export interface ExternalAgentRecord {
   workdir: string | null;
   createdAtMs: number;
   providerPreset?: string;
+  apiStyle?: "chat_completions" | "responses";
   supportsVision?: boolean;
   enableComputerUse?: boolean;
   hostDeviceId?: string | null;

@@ -860,6 +860,9 @@ pub struct ExternalAgentRecord {
   pub created_at_ms: u64,
   #[serde(default)]
   pub provider_preset: String,
+  /// "chat_completions" (default) or "responses" (OpenAI Responses API).
+  #[serde(default)]
+  pub api_style: String,
   #[serde(default)]
   pub supports_vision: bool,
   #[serde(default)]
@@ -2205,6 +2208,13 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
+      let api_style = ext_obj
+        .get("apiStyle")
+        .or_else(|| ext_obj.get("api_style"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| s == "responses")
+        .unwrap_or_else(|| "chat_completions".to_string());
       let supports_vision = ext_obj
         .get("supportsVision")
         .or_else(|| ext_obj.get("supports_vision"))
@@ -2241,6 +2251,7 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         workdir,
         created_at_ms: ext_created,
         provider_preset,
+        api_style,
         supports_vision,
         enable_computer_use,
         host_device_id,

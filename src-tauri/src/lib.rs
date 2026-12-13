@@ -2537,6 +2537,7 @@ async fn upsert_external_agent(
   args: Vec<String>,
   workdir: Option<String>,
   provider_preset: Option<String>,
+  api_style: Option<String>,
   supports_vision: Option<bool>,
   enable_computer_use: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
@@ -2555,6 +2556,7 @@ async fn upsert_external_agent(
       args,
       workdir,
       provider_preset,
+      api_style,
       supports_vision,
       enable_computer_use,
     )

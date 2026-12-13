@@ -9725,6 +9725,11 @@ body,
   height: var(--ios-vv-height, 100%);
 }
 
+:root.ios-kb-open .mobile-shell {
+  height: var(--ios-vv-height, 100%);
+  padding-bottom: 0;
+}
+
 :root[data-platform="ios"],
 :root[data-platform="ios"] body,
 :root[data-platform="ios"] #app {

@@ -1377,6 +1377,7 @@ export const english = {
   "例如 http://127.0.0.1:3425/v1 或 https://api.openai.com/v1": "e.g. http://127.0.0.1:3425/v1 or https://api.openai.com/v1",
   "本机 Magpie / Ollama 无鉴权可留空": "Optional for local Magpie / Ollama",
   "模型名称": "Model Name",
+  "接口协议": "API Protocol",
   "例如 gpt-4o / claude-sonnet-4 / qwen2.5vl:7b": "e.g. gpt-4o / claude-sonnet-4 / qwen2.5vl:7b",
   "支持视觉识图 (Vision · 控电脑截屏识图必需)": "Supports Vision (required for screen understanding)",
   "允许叠号中的 AI 助手控制当前电脑（Muse / Hark / Cue / 内置大脑均可用，无需强制配置大脑）": "Allow AI assistants in Diehao to control this computer (Muse / Hark / Cue / Built-in Brain, no Brain required)",

@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.PersistableBundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.View
+import android.view.WindowManager
 import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -18,8 +20,9 @@ import androidx.activity.OnBackPressedCallback
 import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.ProfileStore
-import androidx.webkit.WebViewFeature
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -206,6 +209,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     private var backCallbackInstalled: Boolean = false
 
     override fun load(webView: WebView) {
+        installKeyboardAvoidance()
         if (backCallbackInstalled) return
         val compActivity = activity as? ComponentActivity ?: return
         backCallbackInstalled = true
@@ -238,6 +242,48 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /**
+     * Keyboard avoidance for the main (Tauri) activity.
+     *
+     * Tauri's template enables edge-to-edge, under which
+     * windowSoftInputMode=adjustResize no longer shrinks the window and the
+     * IME simply paints over the WebView, hiding the bottom composer
+     * (keyboard occlusion). Consume the IME inset as bottom padding on the
+     * content view so the WebView itself shrinks above the keyboard.
+     * System-bar insets are left to the frontend's safe-area CSS.
+     */
+    @Volatile
+    private var keyboardAvoidanceInstalled: Boolean = false
+
+    private fun installKeyboardAvoidance() {
+        if (keyboardAvoidanceInstalled) return
+        keyboardAvoidanceInstalled = true
+        activity.runOnUiThread {
+            try {
+                @Suppress("DEPRECATION")
+                activity.window.setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                )
+                val content = activity.findViewById<View>(android.R.id.content)
+                    ?: return@runOnUiThread
+                val baseBottom = content.paddingBottom
+                ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+                    val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+                    view.setPadding(
+                        view.paddingLeft,
+                        view.paddingTop,
+                        view.paddingRight,
+                        baseBottom + imeBottom
+                    )
+                    insets
+                }
+                ViewCompat.requestApplyInsets(content)
+            } catch (_: Throwable) {
+                // Best effort: frontend visualViewport fallback still applies.
+            }
+        }
+    }
+
     @Command
     fun setUiLanguage(invoke: Invoke) {
         AccountSessionLanguage.setEnglish(activity, invoke.parseArgs(UiLanguageArgs::class.java).english)
@@ -255,15 +301,24 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     fun checkCapabilities(invoke: Invoke) {
         activity.runOnUiThread {
             try {
-                val supported = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+                // Isolation is always available: native MULTI_PROFILE when
+                // the WebView provider implements it, otherwise the legacy
+                // cookie-vault fallback (e.g. HarmonyOS/Zhuoyitong, whose
+                // container WebView has no MULTI_PROFILE and cannot be
+                // updated by the user).
                 val profiles = JSArray()
-                if (supported) {
+                if (WebViewIsolation.multiProfileSupported) {
                     for (name in ProfileStore.getInstance().allProfileNames) {
+                        profiles.put(name)
+                    }
+                } else {
+                    for (name in LegacyCookieVault.listProfileUuids(activity)) {
                         profiles.put(name)
                     }
                 }
                 val ret = JSObject().apply {
-                    put("multiProfileSupported", supported)
+                    put("multiProfileSupported", true)
+                    put("isolationMode", WebViewIsolation.isolationMode)
                     put("profileNames", profiles)
                 }
                 invoke.resolve(ret)
@@ -279,13 +334,13 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             val args = invoke.parseArgs(OpenSessionArgs::class.java)
             activity.runOnUiThread {
                 try {
-                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                        invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
-                        return@runOnUiThread
-                    }
                     if (args.isColdStart) {
-                        val allNames = ProfileStore.getInstance().allProfileNames
-                        if (!allNames.contains(args.uuid)) {
+                        val profileExists = if (WebViewIsolation.multiProfileSupported) {
+                            ProfileStore.getInstance().allProfileNames.contains(args.uuid)
+                        } else {
+                            LegacyCookieVault.hasProfile(activity, args.uuid)
+                        }
+                        if (!profileExists) {
                             invoke.reject(AccountSessionLanguage.text("已提交账号的 Profile 不存在", "Account profile does not exist"))
                             return@runOnUiThread
                         }
@@ -357,15 +412,26 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(DeleteProfileArgs::class.java)
         activity.runOnUiThread {
             try {
-                if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    invoke.resolve(JSObject())
-                    return@runOnUiThread
-                }
                 if (AccountSessionCoordinator.isUuidActive(args.uuid)) {
                     invoke.reject(AccountSessionLanguage.text("目标 Profile 视图尚未销毁", "Target profile view is still active"))
                     return@runOnUiThread
                 }
                 RecentAccountPages.discardProfile(args.uuid)
+                if (WebViewIsolation.legacyMode) {
+                    val wasLiveOwner =
+                        LegacyCookieVault.liveOwnerUuid == args.uuid.trim().lowercase()
+                    LegacyCookieVault.deleteProfile(activity, args.uuid)
+                    if (wasLiveOwner) {
+                        // The deleted account's cookies are still sitting in
+                        // the shared default profile; wipe them for real.
+                        LegacyCookieVault.clearLiveContainer {
+                            invoke.resolve(JSObject())
+                        }
+                    } else {
+                        invoke.resolve(JSObject())
+                    }
+                    return@runOnUiThread
+                }
                 val store = ProfileStore.getInstance()
                 if (store.allProfileNames.contains(args.uuid)) {
                     val deleted = store.deleteProfile(args.uuid)
@@ -388,11 +454,12 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 val cookies = if (!args.text.isNullOrEmpty()) {
                     args.text!!
+                } else if (WebViewIsolation.legacyMode) {
+                    legacyCookiesForExport(args.uuid, listOf(args.url), emptyList())
+                        .distinctBy { it.name }
+                        .joinToString("; ") { "${it.name}=${it.value}" }
+                        .takeIf { it.isNotEmpty() }
                 } else {
-                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                        invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
-                        return@runOnUiThread
-                    }
                     ProfileStore.getInstance().getProfile(args.uuid)
                         ?.cookieManager?.getCookie(args.url)
                 }
@@ -424,11 +491,8 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(ImportProfileCookiesArgs::class.java)
         activity.runOnUiThread {
             try {
-                if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
-                    return@runOnUiThread
-                }
-                val cookieManager = ProfileStore.getInstance().getOrCreateProfile(args.uuid).cookieManager
+                val cookieManager = WebViewIsolation.profileCookieManager(args.uuid, create = true)
+                    ?: throw IllegalStateException("Cookie manager unavailable")
                 cookieManager.setAcceptCookie(true)
                 val pairs = ArrayList<Pair<String, String>>()
                 if (args.cookieSpecs.isNotEmpty()) {
@@ -473,6 +537,34 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                     return@runOnUiThread
                 }
                 RecentAccountPages.discardProfile(args.uuid)
+                if (WebViewIsolation.legacyMode) {
+                    // Never write imported cookies straight into the shared
+                    // default profile: it may currently hold another
+                    // account's session. They go to this account's vault
+                    // and are restored when the account is opened; only if
+                    // this account is the live owner do they also apply now.
+                    val fallbackHost = Uri.parse(args.url).host?.lowercase().orEmpty()
+                    val vaultCookies = pairs.mapNotNull { (targetUrl, header) ->
+                        val host = Uri.parse(targetUrl).host?.lowercase() ?: fallbackHost
+                        LegacyCookieVault.parseCookieHeader(header, host)
+                    }
+                    if (vaultCookies.isEmpty()) {
+                        invoke.reject(AccountSessionLanguage.text("未生成可写入 Android 容器的 Cookie，请检查格式", "No valid cookies found for Android profile. Check format."))
+                        return@runOnUiThread
+                    }
+                    if (!LegacyCookieVault.mergeCookies(activity, args.uuid, vaultCookies)) {
+                        invoke.reject(AccountSessionLanguage.text("导入 Cookie 失败，请检查格式后重试", "Failed to import cookies. Check format and retry."))
+                        return@runOnUiThread
+                    }
+                    if (LegacyCookieVault.liveOwnerUuid == args.uuid.trim().lowercase()) {
+                        LegacyCookieVault.applyCookiesToLive(vaultCookies) {
+                            invoke.resolve(JSObject())
+                        }
+                    } else {
+                        invoke.resolve(JSObject())
+                    }
+                    return@runOnUiThread
+                }
                 val remaining = AtomicInteger(pairs.size)
                 for ((targetUrl, header) in pairs) {
                     cookieManager.setCookie(targetUrl, header) {
@@ -502,21 +594,67 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         return fallbackUrl
     }
 
+    /**
+     * Vault cookies for [uuid] that apply to [urls] (and [allowedHosts] when
+     * given). If this account currently owns the shared default profile, a
+     * fresh snapshot is taken first so callers never read stale cookies.
+     */
+    private fun legacyCookiesForExport(
+        uuid: String,
+        urls: List<String>,
+        allowedHosts: Collection<String>,
+    ): List<VaultCookie> {
+        val urlHosts = urls.mapNotNull { raw ->
+            runCatching { Uri.parse(raw.trim()).host?.lowercase() }.getOrNull()
+        }.toSet()
+        val allowed = allowedHosts
+            .map { it.trim().trimStart('.').lowercase() }
+            .filter { it.isNotEmpty() && it != "*" }
+            .toSet()
+        if (LegacyCookieVault.liveOwnerUuid == uuid.trim().lowercase()) {
+            LegacyCookieVault.snapshotFromLive(activity, uuid, allowed + urlHosts)
+        }
+        return LegacyCookieVault.loadCookies(activity, uuid).filter { cookie ->
+            val cookieHost = cookie.host
+            val matchesUrl = urlHosts.isEmpty() || urlHosts.any { host ->
+                host == cookieHost || host.endsWith(".$cookieHost")
+            }
+            val matchesAllowed = allowed.isEmpty() || allowed.any { host ->
+                cookieHost == host || cookieHost.endsWith(".$host") || host.endsWith(".$cookieHost")
+            }
+            matchesUrl && matchesAllowed
+        }
+    }
+
     @Command
     fun exportProfileCookies(invoke: Invoke) {
         val args = invoke.parseArgs(ExportProfileCookiesArgs::class.java)
         activity.runOnUiThread {
             try {
-                if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
-                    return@runOnUiThread
-                }
-                val cookieManager = ProfileStore.getInstance().getProfile(args.uuid)?.cookieManager
                 val arr = JSArray()
                 val allowedSet = args.allowedHosts
                     .map { it.trim().trimStart('.').lowercase() }
-                    .filter { it.isNotEmpty() }
+                    .filter { it.isNotEmpty() && it != "*" }
                     .toSet()
+                if (WebViewIsolation.legacyMode) {
+                    for (cookie in legacyCookiesForExport(args.uuid, args.urls.toList(), allowedSet)) {
+                        arr.put(
+                            JSObject().apply {
+                                put("name", cookie.name)
+                                put("value", cookie.value)
+                                put("domain", cookie.domain)
+                                put("path", cookie.path)
+                                put("secure", cookie.secure)
+                                put("httpOnly", cookie.httpOnly)
+                                cookie.sameSite?.let { put("sameSite", it) }
+                                put("maxAgeSecs", cookie.maxAgeSecs ?: 604800L)
+                            },
+                        )
+                    }
+                    invoke.resolve(JSObject().apply { put("cookies", arr) })
+                    return@runOnUiThread
+                }
+                val cookieManager = ProfileStore.getInstance().getProfile(args.uuid)?.cookieManager
                 if (cookieManager != null) {
                     val seen = HashSet<String>()
                     for (rawUrl in args.urls) {

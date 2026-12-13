@@ -36,7 +36,12 @@ pub struct OpenMobileAccountPayload {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MobileCapabilitiesResponse {
+  /// Account isolation is available (native multi-profile, or the legacy
+  /// cookie-vault fallback on WebViews without MULTI_PROFILE).
   pub multi_profile_supported: bool,
+  /// "multiProfile" | "legacyVault" on Android; absent on iOS.
+  #[serde(default)]
+  pub isolation_mode: Option<String>,
   pub profile_names: Vec<String>,
 }
 
