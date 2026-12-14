@@ -4361,6 +4361,31 @@ function isMobilePlatform(platform: ManagerSnapshot["platform"] | undefined): bo
   return platform === "android" || platform === "ios";
 }
 
+// iPhone Duo 第二层：外屏竖排状态栏形态下 safe-area-inset-right > 0，
+// 此时把底部导航切到右侧玻璃 rail（CSS 据 data-duo-rail 切换）。
+// 普通 iPhone 右 inset 为 0，保持底部栏；内屏展开靠 CSS 宽度断点切换。
+let duoRailProbe: HTMLDivElement | null = null;
+function syncDuoRailMode(platform: ManagerSnapshot["platform"] | undefined): void {
+  const rootEl = document.documentElement;
+  if (platform !== "ios" || !document.body) {
+    delete rootEl.dataset.duoRail;
+    return;
+  }
+  if (!duoRailProbe) {
+    duoRailProbe = document.createElement("div");
+    duoRailProbe.setAttribute("aria-hidden", "true");
+    duoRailProbe.style.cssText =
+      "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-right:env(safe-area-inset-right, 0px);";
+    document.body.appendChild(duoRailProbe);
+  }
+  const insetRight = Number.parseFloat(getComputedStyle(duoRailProbe).paddingRight) || 0;
+  if (insetRight > 0) {
+    rootEl.dataset.duoRail = "1";
+  } else {
+    delete rootEl.dataset.duoRail;
+  }
+}
+
 function syncViewModeFromSnapshot(state: ManagerSnapshot | null): void {
   if (!state) return;
   if (state.activeGroupId) {
@@ -20979,8 +21004,10 @@ async function bootstrap(): Promise<void> {
     const handleRotateOrResize = () => {
       window.scrollTo(0, 0);
       syncIosViewport();
+      syncDuoRailMode(snapshot?.platform);
     };
     syncIosViewport();
+    syncDuoRailMode(snapshot?.platform);
     window.visualViewport?.addEventListener("resize", syncIosViewport);
     window.visualViewport?.addEventListener("scroll", syncIosViewport);
     window.addEventListener("resize", handleRotateOrResize);
