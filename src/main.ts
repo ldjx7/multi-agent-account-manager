@@ -4361,6 +4361,13 @@ function isMobilePlatform(platform: ManagerSnapshot["platform"] | undefined): bo
   return platform === "android" || platform === "ios";
 }
 
+// iPhone Duo 第三层横向双栏门控：与 styles.css 的 860px 断点同值，
+// render 时现读 matchMedia，不缓存，避免与 CSS 断点漂移。
+const DUO_WIDE_BREAKPOINT_PX = 860;
+function isWideMobileViewport(): boolean {
+  return window.matchMedia(`(min-width: ${DUO_WIDE_BREAKPOINT_PX}px)`).matches;
+}
+
 // iPhone Duo 第二层：外屏竖排状态栏形态下 safe-area-inset-right > 0，
 // 此时把底部导航切到右侧玻璃 rail（CSS 据 data-duo-rail 切换）。
 // 普通 iPhone 右 inset 为 0，保持底部栏；内屏展开靠 CSS 宽度断点切换。
@@ -5629,6 +5636,16 @@ async function setModal(
   next: ModalMode,
   opts?: { preserveReturnStack?: boolean }
 ): Promise<void> {
+  // 宽屏双栏：原生单聊内嵌右舞台，不再走全屏 modal；
+  // 一处拦截覆盖全部 cue-auth 入口（调用前均已 switch_account）。
+  if (
+    next.kind === "cue-auth" &&
+    isMobilePlatform(snapshot?.platform) &&
+    isWideMobileViewport()
+  ) {
+    viewMode = "provider";
+    next = { kind: "none" };
+  }
   if (modal.kind === "sync" && next.kind !== "sync" && modal.lanShareInfo) {
     void invoke("stop_lan_sync_share").catch(() => {});
   }
@@ -11680,6 +11697,31 @@ function renderGroupMessagesHtml(
           .join("");
 }
 
+// 宽屏双栏右舞台：群聊复用群舞台，原生协议/API 单聊复用桌面内嵌舞台；
+// 网页隔离账号移动端无让位 API，右栏只作占位，维持后端全屏接管现状。
+function renderMobileWideStage(state: ManagerSnapshot, provider: ProviderInfo): string {
+  if (viewMode === "groups") {
+    return renderGroupRightStage(state);
+  }
+  const active = state.activeAccount;
+  if (active && active.providerId !== "api" && active.providerId !== "cli") {
+    const acc = state.accounts.find(
+      (a) => a.providerId === active.providerId && a.uuid === active.uuid
+    );
+    if (acc && !usesNativeDirectStage(acc)) {
+      return `
+        <main class="right-placeholder">
+          <div class="stage-card">
+            <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+            <div class="placeholder-desc">${tHtml("网页隔离会话在全屏打开，宽屏双栏暂不支持内嵌。")}</div>
+          </div>
+        </main>
+      `;
+    }
+  }
+  return renderRightStage(state, provider);
+}
+
 function renderGroupRightStage(state: ManagerSnapshot): string {
   const activeGroup = state.activeGroupId
     ? state.groupChats.find((g) => g.id === state.activeGroupId)
@@ -12270,14 +12312,40 @@ function render(): void {
     !mobileGroupListOpen &&
     Boolean(snapshot.activeGroupId && snapshot.groupChats.some((g) => g.id === snapshot!.activeGroupId));
 
+  const wideMobileSplit =
+    isMobile && mobileTab === "messages" && isWideMobileViewport();
   duoRailFrontendVisible =
-    isMobile && !showMobileGroupStage && modal.kind === "none";
+    isMobile && modal.kind === "none" && (!showMobileGroupStage || wideMobileSplit);
   duoRailUnread = unreadTotal;
   duoRailWarn = anyGroupNeedsAuth;
   duoRailUpdate = hasAppUpdate;
   if (isMobile) {
     syncDesktopNoticeAutoDismiss(snapshot);
-    if (showMobileGroupStage) {
+    if (wideMobileSplit) {
+      root.innerHTML = `
+        <div class="mobile-shell mobile-im-shell wx-mobile duo-split">
+          <div class="mobile-im-body">${renderMobileMessagesTab(snapshot)}</div>
+          <div class="duo-split-stage">${renderMobileWideStage(snapshot, provider)}</div>
+          <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
+            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
+              <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">${tHtml("消息")}</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
+              <span class="mobile-nav-label">${tHtml("联系人")}</span>
+            </button>
+            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
+              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">${tHtml("我")}</span>
+            </button>
+          </nav>
+          ${renderDesktopNoticeToast(snapshot)}
+          ${renderDownloadToast()}
+          ${renderModal(snapshot, provider)}
+        </div>
+      `;
+    } else if (showMobileGroupStage) {
       root.innerHTML = `
         <div class="mobile-shell wx-mobile">
           ${renderGroupRightStage(snapshot)}
@@ -21133,6 +21201,39 @@ async function bootstrap(): Promise<void> {
     window.visualViewport?.addEventListener("resize", syncIosViewport);
     window.visualViewport?.addEventListener("scroll", syncIosViewport);
     window.addEventListener("resize", handleRotateOrResize);
+    // 跨 860 断点（折叠/旋转）：单聊 modal 与内嵌舞台互转，其余重渲染
+    window
+      .matchMedia(`(min-width: ${DUO_WIDE_BREAKPOINT_PX}px)`)
+      .addEventListener("change", (event) => {
+        if (!isMobilePlatform(snapshot?.platform)) return;
+        if (event.matches && modal.kind === "cue-auth") {
+          viewMode = "provider";
+          void setModal({ kind: "none" });
+          return;
+        }
+        if (
+          !event.matches &&
+          modal.kind === "none" &&
+          mobileTab === "messages" &&
+          viewMode === "provider" &&
+          snapshot?.activeAccount
+        ) {
+          const active = snapshot.activeAccount;
+          const acc = snapshot.accounts.find(
+            (a) => a.providerId === active.providerId && a.uuid === active.uuid
+          );
+          const isExternal = active.providerId === "api" || active.providerId === "cli";
+          if (isExternal || usesNativeDirectStage(acc)) {
+            void setModal({
+              kind: "cue-auth",
+              providerId: active.providerId as ProviderId,
+              uuid: active.uuid,
+            });
+            return;
+          }
+        }
+        rerenderPreservingScroll();
+      });
     window.addEventListener("pageshow", handleRotateOrResize);
     window.addEventListener("orientationchange", () => {
       handleRotateOrResize();

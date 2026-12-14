@@ -12330,3 +12330,42 @@ body.wx-col-resizing * {
 :root[data-duo-occlusion="1"] .wx-mobile .wx-mob-header {
   padding-right: max(16px, calc(100vw - var(--duo-occ-x, 100vw) + 8px));
 }
+
+/* ===== iPhone Duo 第三层 C：横向双栏（>=860，messages tab） =====
+   左列表 300 + 右舞台，shell 右内边距继续给 rail 让位；
+   覆盖第二层限宽居中，靠顺序与 .duo-split 特异性生效，可单独回滚。 */
+@media (min-width: 860px) {
+  .wx-mobile.duo-split {
+    flex-direction: row;
+    align-items: stretch;
+  }
+  .wx-mobile.duo-split .mobile-im-body {
+    width: 300px;
+    flex: none;
+    max-width: none;
+    margin: 0;
+    border-right: 1px solid var(--wx-mob-border, rgba(0, 0, 0, 0.08));
+    min-height: 0;
+  }
+  .wx-mobile.duo-split .duo-split-stage {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .wx-mobile.duo-split .duo-split-stage > .group-chat-stage,
+  .wx-mobile.duo-split .duo-split-stage > .right-placeholder,
+  .wx-mobile.duo-split .duo-split-stage > .cue-direct-stage {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+  }
+  /* 双栏下群聊返回钮无意义，列表常驻左侧 */
+  .wx-mobile.duo-split #mobile-group-back-btn {
+    display: none;
+  }
+}
