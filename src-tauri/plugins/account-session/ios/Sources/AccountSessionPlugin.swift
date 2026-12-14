@@ -155,8 +155,10 @@ private struct ScanQrCodeResult: Encodable {
   let cancelled: Bool
 }
 
+// `public` keeps the symbol global in release builds made with Xcode 27, which
+// otherwise hides it and the app fails to link: Tauri calls it by name.
 @_cdecl("init_plugin_account_session")
-func initPlugin() -> Plugin {
+public func initPlugin() -> Plugin {
   return AccountSessionPlugin()
 }
 
