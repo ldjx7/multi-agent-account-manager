@@ -1911,6 +1911,78 @@ function setKeepAliveDwellSec(v: number): number {
   return sec;
 }
 const KEEPALIVE_STABLE_MS = 2_000;
+// —— 锁定：手动锁定与无操作定时锁定 ——
+const LOCK_HASH_KEY = 'maam_lock_pwd_hash';
+const LOCK_IDLE_KEY = 'maam_lock_idle_min';
+let appLocked = false;
+let lockLastActivityAt = Date.now();
+let lockFailCount = 0;
+let lockBlockedUntil = 0;
+async function hashLockPassword(p: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('maam-lock:' + p));
+  return Array.from(new Uint8Array(buf)).map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+function getLockHash(): string { try { return localStorage.getItem(LOCK_HASH_KEY) || ''; } catch { return ''; } }
+function getLockIdleMin(): number {
+  try { const n = Math.round(Number(localStorage.getItem(LOCK_IDLE_KEY) ?? '0')); return Number.isFinite(n) ? Math.min(240, Math.max(0, n)) : 0; } catch { return 0; }
+}
+async function syncLockWebviews(): Promise<void> {
+  try { snapshot = await invoke<ManagerSnapshot>('set_modal_active', { active: appLocked || modal.kind !== 'none' }); } catch {}
+}
+function lockApp(): boolean {
+  if (appLocked) return true;
+  if (!getLockHash()) return false;
+  appLocked = true;
+  showLockOverlay();
+  void syncLockWebviews();
+  return true;
+}
+function unlockApp(): void {
+  appLocked = false;
+  lockFailCount = 0;
+  document.getElementById('maam-lock-overlay')?.remove();
+  lockLastActivityAt = Date.now();
+  void syncLockWebviews().then(() => rerenderPreservingScroll());
+}
+function showLockOverlay(): void {
+  if (document.getElementById('maam-lock-overlay')) return;
+  const el = document.createElement('div');
+  el.id = 'maam-lock-overlay';
+  el.setAttribute('style', 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(10,14,22,0.97);backdrop-filter:blur(12px);color:#e5e7eb;font-family:inherit');
+  el.innerHTML = `<form id='maam-lock-form' style='display:flex;flex-direction:column;gap:12px;width:280px;text-align:center'>
+    <div style='font-size:40px'>🔒</div>
+    <div style='font-size:18px;font-weight:600'>${tHtml('已锁定')}</div>
+    <input id='maam-lock-input' type='password' autocomplete='off' class='modal-input' placeholder='${tHtml('输入锁定密码解锁')}' />
+    <button type='submit' class='btn primary'>${tHtml('解锁')}</button>
+    <div id='maam-lock-err' style='min-height:18px;font-size:12px;color:#f87171'></div>
+  </form>`;
+  document.body.appendChild(el);
+  const input = el.querySelector<HTMLInputElement>('#maam-lock-input');
+  const err = el.querySelector<HTMLElement>('#maam-lock-err');
+  setTimeout(() => input?.focus(), 50);
+  el.querySelector('#maam-lock-form')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (!input || !err) return;
+    const now = Date.now();
+    if (now < lockBlockedUntil) { err.textContent = t('尝试次数过多，请 {0} 秒后再试', String(Math.ceil((lockBlockedUntil - now) / 1000))); return; }
+    if ((await hashLockPassword(input.value)) === getLockHash()) { unlockApp(); return; }
+    lockFailCount++;
+    input.value = '';
+    if (lockFailCount >= 5) { lockBlockedUntil = Date.now() + 30_000; lockFailCount = 0; err.textContent = t('尝试次数过多，请 {0} 秒后再试', '30'); }
+    else err.textContent = t('密码错误');
+  });
+}
+for (const evName of ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart']) {
+  window.addEventListener(evName, (ev) => {
+    if (!appLocked) { lockLastActivityAt = Date.now(); return; }
+    const ov = document.getElementById('maam-lock-overlay');
+    if (ev.type === 'keydown' && ov && !ov.contains(ev.target as Node)) { ev.stopPropagation(); ev.preventDefault(); }
+  }, true);
+}
+setInterval(() => {
+  const min = getLockIdleMin();
+  if (min > 0 && !appLocked && getLockHash() && Date.now() - lockLastActivityAt > min * 60_000) lockApp();
+}, 5_000);
 const KEEPALIVE_ROUND_PAUSE_MS = 60_000;
 
 async function waitKeepAliveAccountLoaded(
@@ -3305,6 +3377,10 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
         <button id="rail-keepalive-btn" class="wx-rail-btn ${keepAliveRunning ? "active" : ""}" title="${tHtml(keepAliveRunning ? "轮换保活进行中，点击立即停止" : "轮换保活：依次切换并加载所有账号")}" type="button">
           <span class="wx-rail-icon">${ICON_SYNC}</span>
           <span class="wx-rail-label">${keepAliveRunning ? escapeHtml(keepAliveProgress || t("保活中")) : tHtml("保活")}</span>
+        </button>
+        <button id='rail-lock-btn' class='wx-rail-btn' title='${tHtml(getLockHash() ? '立即锁定' : '锁定（请先在设置中设置密码）')}' type='button'>
+          <span class='wx-rail-icon'><svg width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><rect x='4' y='10' width='16' height='11' rx='2'/><path d='M8 10V7a4 4 0 0 1 8 0v3'/></svg></span>
+          <span class='wx-rail-label'>${tHtml('锁定')}</span>
         </button>
       </nav>
       <div class="wx-rail-footer">
@@ -5882,7 +5958,7 @@ async function setModal(
   if (wasActive !== isActive) {
     try {
       snapshot = await invoke<ManagerSnapshot>("set_modal_active", {
-        active: isActive,
+        active: isActive || appLocked,
       });
     } catch (err) {
       if (snapshot) {
@@ -6794,6 +6870,19 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </label>
       <div class="modal-hint">${tHtml("开启后，所有单聊与群聊成员可自动新建/追加/读取笔记；改写或删除整篇笔记前仍需你点击确认。")}</div>
       ${!isMobile ? `
+      <div class='setting-field'>
+        <div class='setting-field-head'><label class='modal-desc' for='modal-lock-pwd-input'>${tHtml('锁定密码')}</label></div>
+        <div style='display:flex;gap:8px'>
+          <input id='modal-lock-pwd-input' class='modal-input' type='password' autocomplete='new-password' placeholder='${tHtml('新密码')}' />
+          <input id='modal-lock-pwd2-input' class='modal-input' type='password' autocomplete='new-password' placeholder='${tHtml('确认密码')}' />
+          <button id='modal-lock-pwd-save-btn' class='btn' type='button'>${tHtml('保存密码')}</button>
+        </div>
+        <div class='modal-hint'>${getLockHash() ? tHtml('已设置锁定密码。两栏都留空再保存可清除密码。') : tHtml('未设置。设置后可点左侧「锁定」手动锁定，或按下方时间无操作自动锁定。')}</div>
+      </div>
+      <div class='setting-field'>
+        <div class='setting-field-head'><label class='modal-desc' for='modal-lock-idle-input'>${tHtml('无操作自动锁定（分钟，0 为关闭）')}</label></div>
+        <input id='modal-lock-idle-input' class='modal-input' type='number' min='0' max='240' step='1' value='${getLockIdleMin()}' />
+      </div>
       <div class="setting-field">
         <div class="setting-field-head">
           <label class="modal-desc" for="modal-keepalive-dwell-input">${tHtml("轮换保活每个账号停留秒数")}</label>
@@ -14164,6 +14253,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
     });
   });
+  document.querySelector('#rail-lock-btn')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (!lockApp()) showInlineNotice(t('请先在 设置 → 智能与保活 中设置锁定密码'));
+  });
   document.querySelector("#rail-brain-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     void openBrainModal("model");
@@ -19021,6 +19114,25 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelector('#modal-lock-pwd-save-btn')?.addEventListener('click', async () => {
+    const p1 = document.querySelector<HTMLInputElement>('#modal-lock-pwd-input')?.value ?? '';
+    const p2 = document.querySelector<HTMLInputElement>('#modal-lock-pwd2-input')?.value ?? '';
+    if (p1 !== p2) { showInlineNotice(t('两次输入的密码不一致')); return; }
+    try {
+      if (!p1) { localStorage.removeItem(LOCK_HASH_KEY); showInlineNotice(t('已清除锁定密码')); }
+      else if (p1.length < 4) { showInlineNotice(t('密码至少 4 位')); return; }
+      else { localStorage.setItem(LOCK_HASH_KEY, await hashLockPassword(p1)); showInlineNotice(t('锁定密码已保存')); }
+    } catch {}
+    rerenderPreservingScroll();
+  });
+  document.querySelector<HTMLInputElement>('#modal-lock-idle-input')?.addEventListener('change', (ev) => {
+    const input = ev.currentTarget as HTMLInputElement;
+    const n = Math.round(Number(input.value));
+    const v = Number.isFinite(n) ? Math.min(240, Math.max(0, n)) : 0;
+    try { localStorage.setItem(LOCK_IDLE_KEY, String(v)); } catch {}
+    input.value = String(v);
+    lockLastActivityAt = Date.now();
+  });
   document.querySelector<HTMLInputElement>("#modal-keepalive-dwell-input")?.addEventListener("change", (ev) => {
     const input = ev.currentTarget as HTMLInputElement;
     input.value = String(setKeepAliveDwellSec(Number(input.value)));
