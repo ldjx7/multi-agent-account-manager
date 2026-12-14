@@ -30,7 +30,7 @@ jobs:
       matrix:
         include:
           - name: macOS
-            runner: xcode-27
+            runner: macos-15
             targets: aarch64-apple-darwin,x86_64-apple-darwin
             build: --target universal-apple-darwin --bundles app
             artifact: macos-universal-dmg
@@ -196,7 +196,7 @@ jobs:
 
   ios:
     name: iOS (Unsigned IPA)
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
