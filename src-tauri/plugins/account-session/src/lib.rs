@@ -40,10 +40,48 @@ pub struct MobileCapabilitiesResponse {
   pub profile_names: Vec<String>,
 }
 
+/// iPhone Duo 第三层状态（铰链 / 保留区域 / 原生 rail），
+/// 由 iOS 插件 DuoBridge 上报；非 Duo / 旧系统 supported=false。
+#[cfg(mobile)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DuoStatePayload {
+  pub kind: String,
+  pub supported: bool,
+  pub hinge_status: String,
+  pub hinge_angle_degrees: f64,
+  pub window_width: f64,
+  pub window_height: f64,
+  pub safe_top: f64,
+  pub safe_left: f64,
+  pub safe_bottom: f64,
+  pub safe_right: f64,
+  pub rail_side: String,
+  pub fold_active: bool,
+  pub fold_orientation: String,
+  pub fold_x: f64,
+  pub fold_y: f64,
+  pub fold_width: f64,
+  pub fold_height: f64,
+  pub occlusion_active: bool,
+  pub occlusion_x: f64,
+  pub occlusion_y: f64,
+  pub occlusion_width: f64,
+  pub occlusion_height: f64,
+  pub native_rail_visible: bool,
+}
+
 #[cfg(mobile)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MobileSessionEvent {
+  #[serde(rename_all = "camelCase")]
+  DuoState {
+    #[serde(flatten)]
+    state: DuoStatePayload,
+  },
+  #[serde(rename_all = "camelCase")]
+  DuoTabSelected { tab: String },
   #[serde(rename_all = "camelCase")]
   PageCommitVisible {
     provider_id: String,
@@ -510,6 +548,16 @@ pub async fn download_and_install_apk(
         "userAgent": user_agent,
       }),
     )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "ios")]
+pub async fn duo_get_state(app: &AppHandle) -> Result<DuoStatePayload, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async("duoGetState", serde_json::json!({}))
     .await
     .map_err(|e| e.to_string())
 }

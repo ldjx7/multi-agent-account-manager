@@ -2087,6 +2087,26 @@ async fn pull_lan_sync_share(
 }
 
 #[tauri::command]
+async fn duo_get_state(
+  app: AppHandle,
+  webview: tauri::Webview,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以读取 Duo 状态".to_string());
+  }
+  #[cfg(target_os = "ios")]
+  {
+    let state = crate::platform::mobile::duo_get_state(&app).await?;
+    serde_json::to_value(state).map_err(|e| e.to_string())
+  }
+  #[cfg(not(target_os = "ios"))]
+  {
+    let _ = app;
+    Err("Duo 状态仅 iOS 可用".to_string())
+  }
+}
+
+#[tauri::command]
 async fn scan_sync_qr_code(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3188,6 +3208,7 @@ pub fn run() {
       stop_lan_sync_share,
       pull_lan_sync_share,
       scan_sync_qr_code,
+      duo_get_state,
       test_webdav_sync,
       push_webdav_sync,
       pull_webdav_sync,

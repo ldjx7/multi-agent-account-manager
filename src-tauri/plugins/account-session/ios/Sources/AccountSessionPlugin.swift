@@ -237,6 +237,8 @@ public class AccountSessionPlugin: Plugin {
         superview.layoutIfNeeded()
         wv.setNeedsLayout()
         wv.layoutIfNeeded()
+        // 折叠/旋转/relayout 后上报最新 Duo 状态（内部去重）
+        DuoBridge.shared.refresh()
       }
 
       if wv.scrollView.contentOffset != .zero {
@@ -275,6 +277,7 @@ public class AccountSessionPlugin: Plugin {
       guard let self = self, let webview = webview else { return }
       self.hostWebView = webview
       self.applyHostWebViewLayout(webview, notifyResize: false)
+      DuoBridge.shared.attach(webview: webview)
 
       if self.orientationObserver == nil {
         self.orientationObserver = NotificationCenter.default.addObserver(
@@ -336,12 +339,19 @@ public class AccountSessionPlugin: Plugin {
     do {
       let args = try invoke.parseArgs(SubscribeEventsArgs.self)
       AccountSessionCoordinator.shared.setEventChannel(args.channel)
+      DuoBridge.shared.setChannel(args.channel)
       invoke.resolve()
     } catch {
       invoke.reject(AccountSessionLanguage.text(
         "订阅事件通道失败: \(error.localizedDescription)",
         "Failed to subscribe to session events: \(error.localizedDescription)"
       ))
+    }
+  }
+
+  @objc public func duoGetState(_ invoke: Invoke) {
+    DispatchQueue.main.async {
+      invoke.resolve(DuoBridge.shared.currentPayload())
     }
   }
 

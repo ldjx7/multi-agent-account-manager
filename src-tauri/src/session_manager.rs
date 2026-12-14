@@ -25185,6 +25185,12 @@ impl SessionManager {
   ) {
     use crate::platform::mobile::MobileSessionEvent;
     match event {
+      MobileSessionEvent::DuoState { state } => {
+        let _ = app.emit("duo-state", state);
+      }
+      MobileSessionEvent::DuoTabSelected { tab } => {
+        let _ = app.emit("duo-tab-selected", tab);
+      }
       MobileSessionEvent::PageCommitVisible {
         provider_id,
         uuid,

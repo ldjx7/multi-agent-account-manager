@@ -4386,6 +4386,74 @@ function syncDuoRailMode(platform: ManagerSnapshot["platform"] | undefined): voi
   }
 }
 
+// iPhone Duo 第三层：原生铰链/保留区域桥上报的状态。
+// 写到 <html> data 属性与 CSS 变量，styles.css 据此半开避折痕、
+// 避相机/状态簇；nativeRailVisible 时隐藏 CSS rail 防双 rail。
+interface DuoStatePayload {
+  supported: boolean;
+  hingeStatus: string;
+  hingeAngleDegrees: number;
+  windowWidth: number;
+  windowHeight: number;
+  safeTop: number;
+  safeLeft: number;
+  safeBottom: number;
+  safeRight: number;
+  railSide: string;
+  foldActive: boolean;
+  foldOrientation: string;
+  foldX: number;
+  foldY: number;
+  foldWidth: number;
+  foldHeight: number;
+  occlusionActive: boolean;
+  occlusionX: number;
+  occlusionY: number;
+  occlusionWidth: number;
+  occlusionHeight: number;
+  nativeRailVisible: boolean;
+}
+
+let duoNativeRailVisible = false;
+function applyDuoState(state: DuoStatePayload | null | undefined): void {
+  if (!state || typeof state !== "object") return;
+  const rootEl = document.documentElement;
+  rootEl.dataset.duoSupported = state.supported ? "1" : "0";
+  rootEl.dataset.duoHinge = state.hingeStatus || "unavailable";
+  if (state.foldActive && state.foldOrientation !== "none") {
+    rootEl.dataset.duoFold = state.foldOrientation;
+    rootEl.style.setProperty("--duo-fold-x", `${Math.round(state.foldX)}px`);
+    rootEl.style.setProperty("--duo-fold-y", `${Math.round(state.foldY)}px`);
+    rootEl.style.setProperty("--duo-fold-w", `${Math.round(state.foldWidth)}px`);
+    rootEl.style.setProperty("--duo-fold-h", `${Math.round(state.foldHeight)}px`);
+  } else {
+    delete rootEl.dataset.duoFold;
+    rootEl.style.removeProperty("--duo-fold-x");
+    rootEl.style.removeProperty("--duo-fold-y");
+    rootEl.style.removeProperty("--duo-fold-w");
+    rootEl.style.removeProperty("--duo-fold-h");
+  }
+  if (state.occlusionActive) {
+    rootEl.dataset.duoOcclusion = "1";
+    rootEl.style.setProperty("--duo-occ-x", `${Math.round(state.occlusionX)}px`);
+    rootEl.style.setProperty("--duo-occ-y", `${Math.round(state.occlusionY)}px`);
+    rootEl.style.setProperty("--duo-occ-w", `${Math.round(state.occlusionWidth)}px`);
+    rootEl.style.setProperty("--duo-occ-h", `${Math.round(state.occlusionHeight)}px`);
+  } else {
+    delete rootEl.dataset.duoOcclusion;
+    rootEl.style.removeProperty("--duo-occ-x");
+    rootEl.style.removeProperty("--duo-occ-y");
+    rootEl.style.removeProperty("--duo-occ-w");
+    rootEl.style.removeProperty("--duo-occ-h");
+  }
+  duoNativeRailVisible = Boolean(state.nativeRailVisible);
+  if (duoNativeRailVisible) {
+    rootEl.dataset.nativeRail = "1";
+  } else {
+    delete rootEl.dataset.nativeRail;
+  }
+}
+
 function syncViewModeFromSnapshot(state: ManagerSnapshot | null): void {
   if (!state) return;
   if (state.activeGroupId) {
@@ -20597,6 +20665,24 @@ async function bootstrap(): Promise<void> {
   };
   document.addEventListener("compositionend", finishComposition, true);
   document.addEventListener("focusout", finishComposition, true);
+
+  await listen<DuoStatePayload>("duo-state", (event) => {
+    applyDuoState(event.payload);
+  });
+  await listen<string>("duo-tab-selected", (event) => {
+    const next = event.payload as MobileTab;
+    if (next !== "messages" && next !== "contacts" && next !== "me") return;
+    if (mobileTab === next && mobileGroupListOpen) return;
+    mobileTab = next;
+    mobileQuickMenuOpen = false;
+    mobileGroupToolsOpen = false;
+    mobileGroupListOpen = true;
+    render();
+  });
+  // 初始状态主动拉一帧（事件通道订阅时原生也会先发一帧，双保险）
+  invoke<DuoStatePayload>("duo_get_state")
+    .then((state) => applyDuoState(state))
+    .catch(() => {});
 
   await listen<ManagerSnapshot>("manager-state-changed", (event) => {
     const prevSnapshot = snapshot;
