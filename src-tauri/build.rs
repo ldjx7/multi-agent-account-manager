@@ -119,6 +119,7 @@ const APP_COMMANDS: &[&str] = &[
   "pull_lan_sync_share",
   "scan_sync_qr_code",
   "duo_get_state",
+  "duo_set_native_rail",
   "test_webdav_sync",
   "push_webdav_sync",
   "pull_webdav_sync",

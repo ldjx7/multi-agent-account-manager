@@ -4454,6 +4454,36 @@ function applyDuoState(state: DuoStatePayload | null | undefined): void {
   }
 }
 
+// 原生真玻璃 rail 同步：tab / 是否可见 / 角标。去重后才 invoke，
+// 避免全量重渲染时频繁跨桥。非 iOS 调用会失败并被吞掉，CSS rail 接管。
+let duoRailSyncSignature = "";
+let duoRailFrontendVisible = false;
+let duoRailUnread = 0;
+let duoRailWarn = false;
+let duoRailUpdate = false;
+function syncDuoNativeRail(): void {
+  if (snapshot?.platform !== "ios") return;
+  const signature = [
+    mobileTab,
+    duoRailFrontendVisible ? "1" : "0",
+    String(duoRailUnread),
+    duoRailWarn ? "1" : "0",
+    duoRailUpdate ? "1" : "0",
+  ].join("|");
+  if (signature === duoRailSyncSignature) return;
+  duoRailSyncSignature = signature;
+  invoke("duo_set_native_rail", {
+    tab: mobileTab,
+    visible: duoRailFrontendVisible,
+    unread: duoRailUnread,
+    warn: duoRailWarn,
+    update: duoRailUpdate,
+  }).catch(() => {
+    // 同步失败时清签名，下次渲染重试；CSS rail 仍在，不会无导航
+    duoRailSyncSignature = "";
+  });
+}
+
 function syncViewModeFromSnapshot(state: ManagerSnapshot | null): void {
   if (!state) return;
   if (state.activeGroupId) {
@@ -12240,6 +12270,11 @@ function render(): void {
     !mobileGroupListOpen &&
     Boolean(snapshot.activeGroupId && snapshot.groupChats.some((g) => g.id === snapshot!.activeGroupId));
 
+  duoRailFrontendVisible =
+    isMobile && !showMobileGroupStage && modal.kind === "none";
+  duoRailUnread = unreadTotal;
+  duoRailWarn = anyGroupNeedsAuth;
+  duoRailUpdate = hasAppUpdate;
   if (isMobile) {
     syncDesktopNoticeAutoDismiss(snapshot);
     if (showMobileGroupStage) {
@@ -12299,6 +12334,7 @@ function render(): void {
   }
 
   bindEvents(snapshot, provider);
+  syncDuoNativeRail();
   hydrateCachedMediaElements();
   if (accountInputSelection) {
     const input = document.getElementById(accountInputSelection.id) as

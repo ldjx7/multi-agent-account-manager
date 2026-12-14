@@ -561,3 +561,30 @@ pub async fn duo_get_state(app: &AppHandle) -> Result<DuoStatePayload, String> {
     .await
     .map_err(|e| e.to_string())
 }
+
+#[cfg(target_os = "ios")]
+pub async fn duo_set_native_rail(
+  app: &AppHandle,
+  tab: &str,
+  visible: bool,
+  unread: u32,
+  warn: bool,
+  update: bool,
+) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "duoSetNativeRail",
+      serde_json::json!({
+        "tab": tab,
+        "visible": visible,
+        "unread": unread,
+        "warn": warn,
+        "update": update,
+      }),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}

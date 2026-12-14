@@ -39,6 +39,14 @@ private struct SubscribeEventsArgs: Decodable {
   let channel: Channel
 }
 
+private struct DuoSetNativeRailArgs: Decodable {
+  let tab: String
+  let visible: Bool
+  let unread: Int
+  let warn: Bool
+  let update: Bool
+}
+
 private struct OpenSessionArgs: Decodable {
   let providerId: String
   let providerName: String
@@ -238,6 +246,7 @@ public class AccountSessionPlugin: Plugin {
         wv.setNeedsLayout()
         wv.layoutIfNeeded()
         // 折叠/旋转/relayout 后上报最新 Duo 状态（内部去重）
+        DuoNativeRail.shared.refreshLayout()
         DuoBridge.shared.refresh()
       }
 
@@ -278,6 +287,7 @@ public class AccountSessionPlugin: Plugin {
       self.hostWebView = webview
       self.applyHostWebViewLayout(webview, notifyResize: false)
       DuoBridge.shared.attach(webview: webview)
+      DuoNativeRail.shared.attach(webview: webview)
 
       if self.orientationObserver == nil {
         self.orientationObserver = NotificationCenter.default.addObserver(
@@ -328,6 +338,7 @@ public class AccountSessionPlugin: Plugin {
       let args = try invoke.parseArgs(UiLanguageArgs.self)
       DispatchQueue.main.async {
         AccountSessionLanguage.setEnglish(args.english)
+        DuoNativeRail.shared.refreshLabels()
         invoke.resolve()
       }
     } catch {
@@ -352,6 +363,21 @@ public class AccountSessionPlugin: Plugin {
   @objc public func duoGetState(_ invoke: Invoke) {
     DispatchQueue.main.async {
       invoke.resolve(DuoBridge.shared.currentPayload())
+    }
+  }
+
+  @objc public func duoSetNativeRail(_ invoke: Invoke) {
+    do {
+      let args = try invoke.parseArgs(DuoSetNativeRailArgs.self)
+      DispatchQueue.main.async {
+        DuoNativeRail.shared.setState(
+          tab: args.tab, visible: args.visible,
+          unread: args.unread, warn: args.warn, update: args.update
+        )
+        invoke.resolve()
+      }
+    } catch {
+      invoke.reject(error.localizedDescription)
     }
   }
 

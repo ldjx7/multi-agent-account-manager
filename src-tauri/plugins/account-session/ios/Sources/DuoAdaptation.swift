@@ -295,3 +295,253 @@ final class DuoMonitorImpl {
   }
 }
 #endif
+
+// MARK: - 原生真液态玻璃 rail（B 层）
+//
+// 只在真玻璃可用（Xcode 26+ SDK 编译 + iOS 26+ 运行）且 Duo 形态
+// （内屏展开宽度 >=560，或外屏/横向右安全区 >0）且前端说可见时显示；
+// 其余情况一律不显示，前端 CSS rail 接管，绝不双 rail / 无导航。
+// 普通 iPhone 右安全区为 0 且宽度 <560，保持底部栏。
+final class DuoNativeRail {
+  static let shared = DuoNativeRail()
+
+  private weak var hostWebView: WKWebView?
+  private var railView: UIVisualEffectView?
+  private var buttons: [String: UIButton] = [:]
+  private var badgeLabel: UILabel?
+  private var warnDot: UIView?
+  private var updateDot: UIView?
+  private var keyboardHeight: CGFloat = 0
+  private var keyboardObservers: [NSObjectProtocol] = []
+
+  private var selectedTab: String = "messages"
+  private var frontendVisible: Bool = false
+  private var unreadCount: Int = 0
+  private var hasAuthWarning: Bool = false
+  private var hasUpdate: Bool = false
+
+  private let tabOrder = ["messages", "contacts", "me"]
+
+  private init() {
+    let center = NotificationCenter.default
+    keyboardObservers.append(center.addObserver(
+      forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+        self?.keyboardHeight = frame.height
+        self?.refreshLayout()
+      }
+    })
+    keyboardObservers.append(center.addObserver(
+      forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      self?.keyboardHeight = 0
+      self?.refreshLayout()
+    })
+  }
+
+  private var glassAvailable: Bool {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      return true
+    }
+    #endif
+    return false
+  }
+
+  func attach(webview: WKWebView) {
+    hostWebView = webview
+    refreshLayout()
+  }
+
+  func setState(tab: String, visible: Bool, unread: Int, warn: Bool, update: Bool) {
+    selectedTab = tab
+    frontendVisible = visible
+    unreadCount = unread
+    hasAuthWarning = warn
+    hasUpdate = update
+    refreshLayout()
+  }
+
+  func refreshLabels() {
+    updateButtonAppearances()
+  }
+
+  private func ensureRailView(in superview: UIView) -> UIVisualEffectView? {
+    if let existing = railView, existing.superview === superview {
+      return existing
+    }
+    railView?.removeFromSuperview()
+    buttons = [:]
+
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+      let glass = UIGlassEffect(style: .regular)
+      glass.isInteractive = true
+      let effectView = UIVisualEffectView(effect: glass)
+      effectView.cornerConfiguration = .capsule()
+      effectView.clipsToBounds = true
+      superview.addSubview(effectView)
+
+      let stack = UIStackView()
+      stack.axis = .vertical
+      stack.spacing = 6
+      stack.alignment = .fill
+      stack.distribution = .fillEqually
+      stack.translatesAutoresizingMaskIntoConstraints = false
+      effectView.contentView.addSubview(stack)
+      NSLayoutConstraint.activate([
+        stack.topAnchor.constraint(equalTo: effectView.contentView.topAnchor, constant: 10),
+        stack.bottomAnchor.constraint(equalTo: effectView.contentView.bottomAnchor, constant: -10),
+        stack.leadingAnchor.constraint(equalTo: effectView.contentView.leadingAnchor, constant: 6),
+        stack.trailingAnchor.constraint(equalTo: effectView.contentView.trailingAnchor, constant: -6),
+      ])
+
+      for tab in tabOrder {
+        let button = UIButton(type: .system)
+        button.tag = tabOrder.firstIndex(of: tab) ?? 0
+        button.addTarget(self, action: #selector(tabTapped(_:)), for: .touchUpInside)
+        stack.addArrangedSubview(button)
+        buttons[tab] = button
+      }
+
+      let badge = UILabel()
+      badge.font = .systemFont(ofSize: 10, weight: .semibold)
+      badge.textColor = .white
+      badge.backgroundColor = .systemRed
+      badge.textAlignment = .center
+      badge.layer.cornerRadius = 8
+      badge.clipsToBounds = true
+      badge.isHidden = true
+      effectView.contentView.addSubview(badge)
+      badgeLabel = badge
+
+      let warn = UIView()
+      warn.backgroundColor = .systemOrange
+      warn.layer.cornerRadius = 4
+      warn.isHidden = true
+      effectView.contentView.addSubview(warn)
+      warnDot = warn
+
+      let dot = UIView()
+      dot.backgroundColor = .systemRed
+      dot.layer.cornerRadius = 4
+      dot.isHidden = true
+      effectView.contentView.addSubview(dot)
+      updateDot = dot
+
+      railView = effectView
+      updateButtonAppearances()
+      return effectView
+    }
+    #endif
+    return nil
+  }
+
+  @objc private func tabTapped(_ sender: UIButton) {
+    guard sender.tag >= 0, sender.tag < tabOrder.count else { return }
+    let tab = tabOrder[sender.tag]
+    selectedTab = tab
+    updateButtonAppearances()
+    DuoBridge.shared.emitNativeTabSelected(tab)
+  }
+
+  private func symbolName(for tab: String, selected: Bool) -> String {
+    switch tab {
+    case "messages":
+      return selected ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right"
+    case "contacts":
+      return selected ? "person.2.fill" : "person.2"
+    default:
+      return selected ? "person.crop.circle.fill" : "person.crop.circle"
+    }
+  }
+
+  private func title(for tab: String) -> String {
+    switch tab {
+    case "messages":
+      return AccountSessionLanguage.text("消息", "Chats")
+    case "contacts":
+      return AccountSessionLanguage.text("联系人", "Contacts")
+    default:
+      return AccountSessionLanguage.text("我", "Me")
+    }
+  }
+
+  private func updateButtonAppearances() {
+    for tab in tabOrder {
+      guard let button = buttons[tab] else { continue }
+      let selected = tab == selectedTab
+      var config = UIButton.Configuration.plain()
+      config.image = UIImage(systemName: symbolName(for: tab, selected: selected))
+      config.imagePlacement = .top
+      config.imagePadding = 3
+      config.title = title(for: tab)
+      config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
+        var attrs = attrs
+        attrs.font = .systemFont(ofSize: 10.5, weight: selected ? .semibold : .regular)
+        return attrs
+      }
+      config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 2, bottom: 8, trailing: 2)
+      config.baseForegroundColor = selected ? .white : .secondaryLabel
+      if selected {
+        config.background.backgroundColor = UIColor(
+          red: 7.0 / 255.0, green: 193.0 / 255.0, blue: 96.0 / 255.0, alpha: 1.0
+        )
+        config.background.cornerRadius = 18
+      } else {
+        config.background.backgroundColor = .clear
+      }
+      button.configuration = config
+    }
+    if let badge = badgeLabel {
+      badge.isHidden = unreadCount <= 0
+      badge.text = unreadCount > 99 ? "99+" : "\(unreadCount)"
+    }
+    warnDot?.isHidden = !(unreadCount <= 0 && hasAuthWarning)
+    updateDot?.isHidden = !hasUpdate
+  }
+
+  /// 折叠/旋转/键盘/relayout 后调用；位置与第二层 CSS rail 一致：
+  /// 右侧安全区带、垂直居中、避右上状态簇，键盘弹出时上移不遮输入框。
+  func refreshLayout() {
+    guard let wv = hostWebView, let superview = wv.superview else {
+      DuoBridge.shared.nativeRailVisible = false
+      return
+    }
+    let bounds = superview.bounds
+    let duoForm = bounds.width >= 560 || wv.safeAreaInsets.right > 0
+    let shouldShow = glassAvailable && frontendVisible && duoForm && bounds.width > 0
+    guard shouldShow, let rail = ensureRailView(in: superview) else {
+      railView?.isHidden = true
+      DuoBridge.shared.nativeRailVisible = false
+      return
+    }
+    superview.bringSubviewToFront(rail)
+    rail.isHidden = false
+
+    let width: CGFloat = bounds.width >= 560 ? 64 : 56
+    let height: CGFloat = 206
+    let x = bounds.width - 10 - width
+    var y = (bounds.height - height) / 2
+    // 避开右上状态簇与 home indicator
+    let minY = wv.safeAreaInsets.top + 64
+    let maxY = bounds.height - wv.safeAreaInsets.bottom - height - 12
+    if keyboardHeight > 0 {
+      y = min(y, bounds.height - keyboardHeight - height - 12)
+    }
+    y = max(minY, min(y, max(minY, maxY)))
+    rail.frame = CGRect(x: x, y: y, width: width, height: height)
+
+    // 角标定位：消息按钮右上 / 我按钮右上
+    if let badge = badgeLabel, !badge.isHidden {
+      let badgeWidth: CGFloat = unreadCount > 9 ? 26 : 16
+      badge.frame = CGRect(x: width - badgeWidth - 4, y: 8, width: badgeWidth, height: 16)
+    }
+    warnDot?.frame = CGRect(x: width - 16, y: 10, width: 8, height: 8)
+    updateDot?.frame = CGRect(x: width - 16, y: height - 62, width: 8, height: 8)
+
+    updateButtonAppearances()
+    DuoBridge.shared.nativeRailVisible = true
+  }
+}

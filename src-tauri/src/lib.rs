@@ -2107,6 +2107,30 @@ async fn duo_get_state(
 }
 
 #[tauri::command]
+async fn duo_set_native_rail(
+  app: AppHandle,
+  webview: tauri::Webview,
+  tab: String,
+  visible: bool,
+  unread: u32,
+  warn: bool,
+  update: bool,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以同步 Duo 原生 rail".to_string());
+  }
+  #[cfg(target_os = "ios")]
+  {
+    crate::platform::mobile::duo_set_native_rail(&app, &tab, visible, unread, warn, update).await
+  }
+  #[cfg(not(target_os = "ios"))]
+  {
+    let _ = (app, tab, visible, unread, warn, update);
+    Err("Duo 原生 rail 仅 iOS 可用".to_string())
+  }
+}
+
+#[tauri::command]
 async fn scan_sync_qr_code(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3209,6 +3233,7 @@ pub fn run() {
       pull_lan_sync_share,
       scan_sync_qr_code,
       duo_get_state,
+      duo_set_native_rail,
       test_webdav_sync,
       push_webdav_sync,
       pull_webdav_sync,
