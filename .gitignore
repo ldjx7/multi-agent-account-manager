@@ -1,4 +1,4 @@
-node_modules
+﻿node_modules
 dist
 dist-ssr
 *.local
@@ -25,3 +25,28 @@ src-tauri/binaries
 qq-support-bot/
 sync-server/target
 sync-server/data
+
+# ==============================================================================
+# Agent Harness local runtime & machine-specific ignores
+# ==============================================================================
+# Claude & Comet local runtime generated artifacts
+.claude/skills/
+.comet/*
+!.comet/config.yaml
+
+# Machine-specific agent hook configurations (comet init / local IDE hooks with absolute paths)
+.codex/hooks.json
+.trae/hooks.json
+.trae-cn/hooks.json
+.devin/hooks.json
+.github/hooks/
+.kiro/hooks/
+
+# Backup files generated during deployment
+*.bak-*
+
+# Local ai-memory project opt-in; never commit a machine/project marker by default
+/.ai-memory.toml
+
+# Temporary logs & scratch
+scratch/

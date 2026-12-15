@@ -1029,6 +1029,30 @@ async fn set_modal_active(
   mgr.set_modal_active(&app, active).await
 }
 
+/// 锁屏无操作检测：主窗口聚焦时返回系统最后输入 tick（覆盖账号子 WebView 内的输入），否则 None。
+#[tauri::command]
+fn get_window_last_input_tick(app: AppHandle) -> Option<u32> {
+  #[cfg(windows)]
+  {
+    use tauri::Manager;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let focused = app.get_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false);
+    if !focused {
+      return None;
+    }
+    let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    if unsafe { GetLastInputInfo(&mut info) }.as_bool() {
+      return Some(info.dwTime);
+    }
+    None
+  }
+  #[cfg(not(windows))]
+  {
+    let _ = app;
+    None
+  }
+}
+
 #[tauri::command]
 async fn set_ui_zoom(
   app: AppHandle,
@@ -3226,6 +3250,7 @@ pub fn run() {
       pick_download_directory,
       switch_account,
       set_modal_active,
+      get_window_last_input_tick,
       set_ui_zoom,
       set_desktop_drawer_open,
       set_desktop_left_pane_width,

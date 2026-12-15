@@ -1979,9 +1979,20 @@ for (const evName of ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'
     if (ev.type === 'keydown' && ov && !ov.contains(ev.target as Node)) { ev.stopPropagation(); ev.preventDefault(); }
   }, true);
 }
-setInterval(() => {
+// 右侧账号 WebView 是独立 WebView，其中的输入不会冒泡到上面的 window 监听；
+// 由后端提供（主窗口聚焦时的）系统最后输入时刻，变化即视为有操作。
+let lockLastInputTick: number | null = null;
+setInterval(async () => {
   const min = getLockIdleMin();
-  if (min > 0 && !appLocked && getLockHash() && Date.now() - lockLastActivityAt > min * 60_000) lockApp();
+  if (!(min > 0 && !appLocked && getLockHash())) return;
+  try {
+    const tick = await invoke<number | null>('get_window_last_input_tick');
+    if (typeof tick === 'number') {
+      if (lockLastInputTick !== null && tick !== lockLastInputTick) lockLastActivityAt = Date.now();
+      lockLastInputTick = tick;
+    }
+  } catch {}
+  if (!appLocked && Date.now() - lockLastActivityAt > min * 60_000) lockApp();
 }, 5_000);
 const KEEPALIVE_ROUND_PAUSE_MS = 60_000;
 
@@ -2406,7 +2417,9 @@ function applyDesktopSidebarDom(animate = false): void {
     desktopLayoutAnimTimer = window.setTimeout(() => {
       shell.classList.remove("wx-layout-animating");
       desktopLayoutAnimTimer = null;
-    }, 180);
+      // 动画结束后按最终布局重新同步右侧 WebView 位置，避免取到过渡中途的宽度
+      syncDesktopLeftPaneWidthToBackend(true);
+    }, 200);
   } else {
     shell.classList.remove("wx-layout-animating");
   }
@@ -13937,8 +13950,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         desktopSidebarLayout.railVisible = !desktopSidebarLayout.railVisible;
       } else if (pane === "list") {
         clearDesktopListHoverTimers();
+        // 悬停已临时展开时点击 = 固定显示，而不是把刚展开的列表又切回隐藏
+        const wasHoverExpanded = desktopListHoverExpanded;
         desktopListHoverExpanded = false;
-        desktopSidebarLayout.listVisible = !desktopSidebarLayout.listVisible;
+        desktopSidebarLayout.listVisible = wasHoverExpanded ? true : !desktopSidebarLayout.listVisible;
       } else {
         return;
       }
