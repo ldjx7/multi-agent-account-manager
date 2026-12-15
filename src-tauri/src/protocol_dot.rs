@@ -1183,13 +1183,18 @@ async fn send_and_receive_via_messaging_room(
       }
     }
 
-    let snap = if group_checkpoint.is_some() {
+    let mut snap = if group_checkpoint.is_some() {
       extract_confirmed_room_reply(&items, &receipt, after_query)
     } else {
       extract_room_dot_reply(
         &items, sent_msg_id.as_deref(), &req_id, &receipt.dot_member_user_ids, &receipt.baseline_msg_ids,
       )
     };
+        if snap.text.is_empty() && group_checkpoint.is_some() {
+            snap = extract_room_dot_reply(
+                &items, sent_msg_id.as_deref(), &req_id, &receipt.dot_member_user_ids, &receipt.baseline_msg_ids,
+            );
+        }
 
     if !snap.text.is_empty() {
       last_remote_ids = snap.messages.iter().map(|m| m.id.clone()).collect();
@@ -2843,7 +2848,8 @@ async fn send_and_stream_via_asb(
   };
   let belongs_to_turn = |turn_id: Option<&str>| {
     turn_id == target_turn_id.as_deref()
-      || (group_checkpoint.is_none() && (target_turn_id.is_none() || turn_id.is_none()))
+      || target_turn_id.is_none()
+      || turn_id.is_none()
   };
 
   loop {
@@ -2919,7 +2925,7 @@ async fn send_and_stream_via_asb(
   }
 
   let mut accumulated = assemble_asb_turn_text(&completed_items, &current_delta);
-  if accumulated.trim().is_empty() && group_checkpoint.is_none() {
+  if accumulated.trim().is_empty() {
     if let ProtocolOutcome::Ok(read_val) = asb_unary_rpc(
       &client,
       session,
