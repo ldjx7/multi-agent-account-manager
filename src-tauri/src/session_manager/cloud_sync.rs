@@ -1,5 +1,21 @@
 use super::*;
 
+/// Android 17 (API 37) blocks LAN sockets for apps targeting SDK 37 until
+/// the ACCESS_LOCAL_NETWORK runtime permission is granted, so ask for it
+/// right before the LAN branches below touch the network. Relay sync goes
+/// over public HTTPS and deliberately does not call this. No-op elsewhere.
+async fn ensure_local_network_permission(app: &AppHandle) -> Result<(), String> {
+  #[cfg(target_os = "android")]
+  {
+    platform::mobile::request_local_network_permission(app).await?;
+  }
+  #[cfg(not(target_os = "android"))]
+  {
+    let _ = app;
+  }
+  Ok(())
+}
+
 impl SessionManager {
   #[allow(dead_code)]
   pub(super) fn collect_provider_cookie_urls(spec: &ProviderSpec) -> Vec<Url> {
@@ -1433,12 +1449,12 @@ impl SessionManager {
     include_proxy: bool,
     account_keys: Option<Vec<String>>,
   ) -> Result<crate::sync_bundle::LanSyncShareInfo, String> {
-    let _ = self.stop_lan_sync_share(app).await;
-
     let pass = match passphrase.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
       Some(p) => crate::sync_bundle::validate_sync_passphrase(p)?,
       None => crate::sync_bundle::generate_lan_pin(),
     };
+    ensure_local_network_permission(app).await?;
+    let _ = self.stop_lan_sync_share(app).await;
 
     let (payload, cookie_account_count) = self
       .build_sync_bundle_payload(app, include_proxy, account_keys.as_deref(), false)
@@ -1543,6 +1559,9 @@ impl SessionManager {
       return self.apply_sync_bundle(app, payload, include_proxy).await;
     }
     let (ip, port, pass) = crate::sync_bundle::parse_lan_target(&address, &passphrase)?;
+    if !ip.is_loopback() {
+      ensure_local_network_permission(app).await?;
+    }
     let encrypted = crate::sync_bundle::fetch_lan_sync_bundle(ip, port, &pass).await?;
     let payload = crate::sync_bundle::decrypt_sync_bundle(&encrypted, &pass)?;
     self.apply_sync_bundle(app, payload, include_proxy).await

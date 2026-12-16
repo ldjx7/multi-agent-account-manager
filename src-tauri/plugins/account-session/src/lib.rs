@@ -514,6 +514,24 @@ pub async fn scan_qr_code(app: &AppHandle) -> Result<MobileScanQrResponse, Strin
     .map_err(|e| e.to_string())
 }
 
+/// Ensure the Android 17 `ACCESS_LOCAL_NETWORK` runtime permission is
+/// granted before opening LAN sockets. Resolves immediately on Android
+/// versions before API 37, where the permission does not exist; rejects
+/// with a user-facing message when the user denies it.
+#[cfg(target_os = "android")]
+pub async fn request_local_network_permission(app: &AppHandle) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "requestLocalNetworkPermission",
+      serde_json::json!({}),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+  Ok(())
+}
+
 #[cfg(target_os = "android")]
 pub async fn save_download(
   app: &AppHandle,

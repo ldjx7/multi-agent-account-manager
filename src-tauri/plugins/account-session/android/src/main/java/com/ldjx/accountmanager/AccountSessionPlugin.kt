@@ -6,6 +6,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
@@ -22,6 +23,8 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
@@ -195,7 +198,17 @@ class DownloadApkArgs {
     var userAgent: String = ""
 }
 
-@TauriPlugin
+// ACCESS_LOCAL_NETWORK was added in API 37, while this library compiles
+// against SDK 36, so reference it by its string value instead of the
+// Manifest.permission constant (which would not resolve at compile time).
+private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+private const val LOCAL_NETWORK_PERMISSION_ALIAS = "localNetwork"
+
+@TauriPlugin(
+    permissions = [
+        Permission(strings = [LOCAL_NETWORK_PERMISSION], alias = LOCAL_NETWORK_PERMISSION_ALIAS)
+    ]
+)
 class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     init {
         AccountSessionLanguage.init(activity)
@@ -1059,6 +1072,86 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             }
         }
     }
+
+    /**
+     * Android 17 (API 37) blocks LAN traffic for apps targeting SDK 37 until
+     * ACCESS_LOCAL_NETWORK is granted at runtime. Older Android versions do
+     * not know the permission and must not be asked for it: checking would
+     * always report denied and requesting would be auto-rejected, which
+     * would break LAN sync for every pre-17 device.
+     */
+    // Tauri keeps a single permission-request callback, so concurrent
+    // requests would overwrite each other and leave the first invoke
+    // unresolved forever. Queue waiters and settle them all together.
+    private val pendingLocalNetworkInvokes = mutableListOf<Invoke>()
+
+    @Command
+    fun requestLocalNetworkPermission(invoke: Invoke) {
+        activity.runOnUiThread {
+            try {
+                // Enforcement needs both an Android 17+ device and an app
+                // targeting SDK 37+; in every other combination LAN access
+                // is already implicit via INTERNET and must not prompt.
+                if (Build.VERSION.SDK_INT < 37 ||
+                    activity.applicationInfo.targetSdkVersion < 37 ||
+                    hasLocalNetworkPermission()
+                ) {
+                    invoke.resolve(JSObject().apply { put("granted", true) })
+                    return@runOnUiThread
+                }
+                val shouldRequest = synchronized(pendingLocalNetworkInvokes) {
+                    val first = pendingLocalNetworkInvokes.isEmpty()
+                    pendingLocalNetworkInvokes.add(invoke)
+                    first
+                }
+                if (shouldRequest) {
+                    requestPermissionForAlias(
+                        LOCAL_NETWORK_PERMISSION_ALIAS,
+                        invoke,
+                        "localNetworkPermissionResult"
+                    )
+                }
+            } catch (t: Throwable) {
+                synchronized(pendingLocalNetworkInvokes) {
+                    pendingLocalNetworkInvokes.remove(invoke)
+                }
+                invoke.reject(
+                    t.message ?: AccountSessionLanguage.text(
+                        "无法申请本地网络权限",
+                        "Could not request the Local Network permission"
+                    )
+                )
+            }
+        }
+    }
+
+    @PermissionCallback
+    fun localNetworkPermissionResult(invoke: Invoke) {
+        val waiting = synchronized(pendingLocalNetworkInvokes) {
+            val drained = pendingLocalNetworkInvokes.toList()
+            pendingLocalNetworkInvokes.clear()
+            drained
+        }
+        val granted = hasLocalNetworkPermission()
+        // The invoke Tauri hands back is normally the first queued waiter;
+        // include it defensively in case the queue was already drained.
+        (waiting + invoke).distinct().forEach { waiter ->
+            if (granted) {
+                waiter.resolve(JSObject().apply { put("granted", true) })
+            } else {
+                waiter.reject(
+                    AccountSessionLanguage.text(
+                        "局域网同步需要「本地网络」权限，请允许后重试；若不再弹框，请在系统设置 → 应用 → 叠号 → 权限 → 附近的设备中允许，或改用加密中转/备份文件同步",
+                        "LAN sync needs the Local Network permission. Allow it and try again; if no prompt appears, enable it in Settings → Apps → Diehao → Permissions → Nearby devices, or use the encrypted relay / backup file instead."
+                    )
+                )
+            }
+        }
+    }
+
+    private fun hasLocalNetworkPermission(): Boolean =
+        activity.checkSelfPermission(LOCAL_NETWORK_PERMISSION) ==
+            PackageManager.PERMISSION_GRANTED
 
     @Command
     fun getDeviceIdentity(invoke: Invoke) {
