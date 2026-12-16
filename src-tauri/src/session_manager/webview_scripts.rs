@@ -2692,24 +2692,25 @@ pub(super) fn build_group_attach_file_js(adapter: &SiteAdapterConfig, attachment
     const dt = new DataTransfer();
     dt.items.add(file);
 
-    const fileInputs = Array.from(document.querySelectorAll('input[type="file"]')).filter((inp) => {
-      if (inp.disabled) return false;
-      const acc = (inp.getAttribute('accept') || '').toLowerCase();
-      if (acc && /(?:image|audio|video)\//.test(acc) && !/(?:\.md|\.txt|text\/|application\/|\*)/.test(acc)) {
-        return false;
-      }
-      return true;
-    });
+    // Only look for file inputs inside the composer bar. Falling back to
+    // arbitrary page-level inputs can target unrelated uploaders (e.g. the
+    // profile avatar input) and deliver the attachment there.
+    const composerBar = composer
+      ? (composer.closest('form') || composer.parentElement?.parentElement || composer.parentElement)
+      : null;
+    const fileInputs = composerBar
+      ? Array.from(composerBar.querySelectorAll('input[type="file"]')).filter((inp) => {
+          if (inp.disabled) return false;
+          const acc = (inp.getAttribute('accept') || '').toLowerCase();
+          if (acc && /(?:image|audio|video)\//.test(acc) && !/(?:\.md|\.txt|text\/|application\/|\*)/.test(acc)) {
+            return false;
+          }
+          return true;
+        })
+      : [];
 
     if (fileInputs.length > 0) {
-      let picked = fileInputs[fileInputs.length - 1];
-      if (composer) {
-        const bar = composer.closest('form') || composer.parentElement?.parentElement || composer.parentElement;
-        if (bar) {
-          const inBar = fileInputs.find((inp) => bar.contains(inp));
-          if (inBar) picked = inBar;
-        }
-      }
+      const picked = fileInputs[0];
       try {
         const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'files');
         if (desc && typeof desc.set === 'function') {
@@ -2837,19 +2838,20 @@ pub(super) fn build_group_attach_binary_files_js(
       return tokens.some((tok) => tok === mimeType || (mimeMajor && tok === (mimeMajor + '/*')) || (ext && tok === ext));
     };
 
-    const allInputs = Array.from(document.querySelectorAll('input[type="file"]')).filter((inp) => !inp.disabled);
+    // Only look for file inputs inside the composer bar. Falling back to
+    // arbitrary page-level inputs can target unrelated uploaders (e.g. the
+    // profile avatar input) and deliver the attachment there.
+    const composerBar = composer
+      ? (composer.closest('form') || composer.parentElement?.parentElement || composer.parentElement)
+      : null;
+    const allInputs = composerBar
+      ? Array.from(composerBar.querySelectorAll('input[type="file"]')).filter((inp) => !inp.disabled)
+      : [];
     const compatibleAll = allInputs.filter((inp) => builtFiles.every((f) => matchesAccept(inp, f)));
     const candidateInputs = compatibleAll.length > 0 ? compatibleAll : allInputs;
 
     if (candidateInputs.length > 0) {
-      let picked = candidateInputs[candidateInputs.length - 1];
-      if (composer) {
-        const bar = composer.closest('form') || composer.parentElement?.parentElement || composer.parentElement;
-        if (bar) {
-          const inBar = candidateInputs.find((inp) => bar.contains(inp));
-          if (inBar) picked = inBar;
-        }
-      }
+      const picked = candidateInputs[0];
       const multiCapable = Boolean(picked.multiple) || builtFiles.length === 1;
       if (multiCapable) {
         const dt = new DataTransfer();
