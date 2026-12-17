@@ -2469,10 +2469,9 @@ impl SessionManager {
     #[cfg(mobile)]
     {
       let _ = (parsed_uuid, profile_dir);
-      let caps = crate::platform::mobile::check_capabilities(app).await?;
-      if !caps.multi_profile_supported {
-        return Err("当前设备系统 WebView 不支持独立会话隔离".to_string());
-      }
+      // Fallback: proceed without MULTI_PROFILE (shared default profile
+      // on the Android side) instead of refusing to open the session.
+      let _caps = crate::platform::mobile::check_capabilities(app).await?;
       let resolved_mobile_proxy = proxy_url
         .as_ref()
         .map(crate::proxy_bridge::resolve_local_http_proxy)
