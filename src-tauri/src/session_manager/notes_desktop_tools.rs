@@ -2923,6 +2923,7 @@ impl SessionManager {
     prevent_sleep: Option<bool>,
     raw_shortcut: &str,
     auto_approve: Option<bool>,
+    auto_approve_always: Option<bool>,
     isolate_same_proxy_keep_alive: Option<bool>,
     max_warm_desktop_views: Option<u8>,
     idle_reclaim_mins: Option<u16>,
@@ -3086,6 +3087,7 @@ impl SessionManager {
       locked.store.settings.prevent_sleep = next_prevent_sleep;
       locked.store.settings.global_shortcut = shortcut;
       locked.store.settings.auto_approve = next_auto_approve;
+      locked.store.settings.auto_approve_always = auto_approve_always.unwrap_or(previous.auto_approve_always);
       locked.store.settings.isolate_same_proxy_keep_alive = next_isolate;
       locked.store.settings.max_warm_desktop_views = next_max_warm;
       locked.store.settings.idle_reclaim_mins = next_idle_reclaim;
