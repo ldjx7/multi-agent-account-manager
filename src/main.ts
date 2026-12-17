@@ -5426,7 +5426,7 @@ function renderDesktopDetailDrawer(
               ${card.stepLabel ? `<span>· ${escapeHtml(card.stepLabel)}</span>` : ""}
               ${card.hopCount > 0 ? `<span>· ${tHtml("{0}跳", card.hopCount)}</span>` : ""}
             </div>
-            ${card.lastError ? `<div class="wx-task-card-err">${escapeHtml(card.lastError)}</div>` : ""}
+            ${card.lastError ? `<div class="wx-task-card-err">${escapeHtml(tBackend(card.lastError))}</div>` : ""}
             ${delivHtml}
             <div class="wx-task-card-ops">
               ${card.rootUserMsgId ? `<button class="mini-btn" data-save-task-template-id="${escapeHtml(card.id)}" type="button" title="${tHtml("将该任务接力链路保存为模板")}">${tHtml("存为模板")}</button>` : ""}
@@ -9800,7 +9800,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               const testBadge = testRes
                 ? testRes.ok
                   ? `<div class="mcp-test-ok">${tHtml("已发现 {0} 个工具：{1}", testRes.tools.length, escapeHtml(testRes.tools.map((x) => x.name).slice(0, 6).join(", ")))}</div>`
-                  : `<div class="mcp-test-err">${escapeHtml(testRes.error || t("连接失败"))}</div>`
+                  : `<div class="mcp-test-err">${escapeHtml(testRes.error ? tBackend(testRes.error) : t("连接失败"))}</div>`
                 : "";
               return `
                 <div class="ext-agent-card mcp-server-row">
@@ -9928,7 +9928,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               const testHtml = testRes
                 ? testRes.ok
                   ? `<div class="mcp-test-ok">${tHtml("连通正常：{0}（{1}ms）· {2}", escapeHtml(testRes.accountLabel || ""), testRes.latencyMs, escapeHtml(testRes.replyPreview || "OK"))}</div>`
-                  : `<div class="mcp-test-err">${escapeHtml(testRes.error || t("测试失败"))}</div>`
+                  : `<div class="mcp-test-err">${escapeHtml(testRes.error ? tBackend(testRes.error) : t("测试失败"))}</div>`
                 : "";
               const membersHtml = pool.accountKeys
                 .map((k) => {
@@ -11895,7 +11895,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       ? lastMsg.role === "user"
         ? t("我: {0}", lastMsg.content)
         : lastMsg.content.trim() ||
-          (lastMsg.status === "error" ? t("[失败] {0}", lastMsg.error ?? t("发送失败")) : t("正在回复…"))
+          (lastMsg.status === "error" ? t("[失败] {0}", lastMsg.error ? tBackend(lastMsg.error) : t("发送失败")) : t("正在回复…"))
       : ext.kind === "openai_api"
         ? ext.model || ext.baseUrl || "OpenAI API"
         : `${ext.command} ${ext.args.join(" ")}`.trim() || t("本地 CLI");
@@ -12781,7 +12781,7 @@ function renderHistory({ owner, before, history }: ReturnType<typeof chatPage>):
       <div class="group-msg-col">
         <div class="group-msg-head">${escapeHtml(name)} · ${escapeHtml(formatChatDividerTime(message.createdAtMs))}</div>
         <div class="group-bubble ${role}">
-          <div class="group-msg-text md-rendered">${renderMessageTextWithMentions(content || message.error || "", [])}</div>
+          <div class="group-msg-text md-rendered">${renderMessageTextWithMentions(content || (message.error ? tBackend(message.error) : ""), [])}</div>
           ${renderMessageMediaHtml(message.media ?? [])}
         </div>
       </div>
@@ -14629,7 +14629,7 @@ function renderGroupTaskSummaryBarHtml(state: ManagerSnapshot, group: GroupChatR
           .map((c) => {
             const nextStatus: GroupTaskCardStatus = c.status === "done" ? "in_progress" : "done";
             const metaText = c.status === "blocked" && c.lastError
-              ? c.lastError
+              ? tBackend(c.lastError)
               : c.stepLabel || (c.currentOwnerName ? `@${c.currentOwnerName}` : "");
             const delivCount = c.deliverables?.length ?? 0;
             return `<div class="group-task-summary-row status-${escapeHtml(c.status)}">
