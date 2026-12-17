@@ -2920,6 +2920,15 @@ impl SessionManager {
   }
 
   #[cfg(desktop)]
+  fn should_keep_desktop_view_offscreen(
+    windows: bool,
+    paint_ready: bool,
+    group_in_flight: bool,
+  ) -> bool {
+    windows && (!paint_ready || group_in_flight)
+  }
+
+  #[cfg(desktop)]
   fn normalized_proxy_group(store: &AccountsStoreFile, account: &AccountRecord) -> (ProviderId, String) {
     if let Some(pool_id) = account.proxy_pool_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
       if let Some(pool) = store.proxy_pools.iter().find(|p| p.id == pool_id) {
@@ -3496,9 +3505,13 @@ impl SessionManager {
         || extra_rects.contains_key(&entry.account_key);
       let keep_group_behind =
         group_work_behind && locked.in_flight_group_members.contains_key(&entry.account_key);
-      let keep_group_offscreen_win = !keep_visible
+      let keep_offscreen_win = !keep_visible
         && group_work_offscreen_win
-        && locked.in_flight_group_members.contains_key(&entry.account_key);
+        && Self::should_keep_desktop_view_offscreen(
+          cfg!(windows),
+          entry.paint_ready,
+          locked.in_flight_group_members.contains_key(&entry.account_key),
+        );
       if keep_group_behind {
         Self::resume_warm_entry_if_needed(app, entry, auto_approve);
         if let Some(wv) = app.get_webview(&entry.webview_label) {
@@ -3508,7 +3521,7 @@ impl SessionManager {
           });
           let _ = wv.show();
         }
-      } else if keep_group_offscreen_win {
+      } else if keep_offscreen_win {
         Self::resume_warm_entry_if_needed(app, entry, auto_approve);
         if let Some(wv) = app.get_webview(&entry.webview_label) {
           let offscreen_x = (phys_size.width.max(3000) + 1200) as i32;

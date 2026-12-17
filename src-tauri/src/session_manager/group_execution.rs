@@ -1080,6 +1080,7 @@ impl SessionManager {
               if let Some(entry) = locked.warm_pool.get_mut(member_key) {
                 entry.last_used_ms = now_ms();
               }
+              Self::evict_excess_muse_webviews(app, &mut locked, None);
               Self::apply_desktop_layout_locked(app, &locked);
             }
             reply

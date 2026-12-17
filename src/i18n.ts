@@ -437,6 +437,8 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^已删除自定义站点「(.+?)」$/, (_, name) => `Deleted custom site "${name}"`],
   [/^已导出对话记录至下载目录：(.+)$/, (_, file) => `Exported chat to Downloads: ${file}`],
   [/^已导出抓包诊断（(\d+)\s*条请求\/帧，(\d+)\s*条脚本线索）：(.+)$/, (_, r, s, p) => `Exported diagnostics (${r} requests/frames, ${s} script hints): ${p}`],
+  [/^(.+?)（WebErrorStatus=(\d+)）$/, (_, msg, status) => `${tBackend(msg)} (WebErrorStatus=${status})`],
+  [/^(.+?)（WebErrorStatus=(\d+)，HTTP=(-?\d+)）$/, (_, msg, status, http) => `${tBackend(msg)} (WebErrorStatus=${status}, HTTP=${http})`],
   [/^Cloudflare 槽位 \[(.+?)\] 连接成功，已检测到云端备份$/, (_, slot) => `Connected to Cloudflare slot [${slot}]; remote backup found`],
   [/^Cloudflare 槽位 \[(.+?)\] 可用（尚无数据，上传后将自动绑定此口令）$/, (_, slot) => `Cloudflare slot [${slot}] ready (empty; first upload binds this token)`],
   [/^GitHub Gist 连接成功，已检测到文件\s*(.+)$/, (_, file) => `Connected to GitHub Gist; found file ${file}`],

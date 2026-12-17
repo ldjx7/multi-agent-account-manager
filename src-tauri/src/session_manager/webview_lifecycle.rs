@@ -1,5 +1,8 @@
 use super::*;
 
+#[cfg(desktop)]
+const MAX_WARM_MUSE_WEBVIEWS: usize = 2;
+
 impl SessionManager {
   #[cfg(desktop)]
   #[cfg_attr(not(has_local_extensions), allow(dead_code))]
@@ -2149,7 +2152,7 @@ impl SessionManager {
         cfg!(target_os = "macos")
           && locked.active_slot.as_ref().is_none_or(|s| !s.committed)
           && in_flight,
-        cfg!(windows) && in_flight,
+        Self::should_keep_desktop_view_offscreen(cfg!(windows), false, in_flight),
       )
     };
     if keep_behind {
@@ -2157,7 +2160,9 @@ impl SessionManager {
       if let Some(mgr_wv) = app.get_webview("manager") {
         platform::raise_macos_webview_to_front(&mgr_wv);
       }
-    } else if !keep_offscreen_win {
+    } else if keep_offscreen_win {
+      let _ = webview.show();
+    } else {
       let _ = webview.hide();
     }
     self.navigate_desktop_account(app, &webview, key, view_instance_id, load_gen).await
@@ -2242,6 +2247,7 @@ impl SessionManager {
       let key = key.clone();
       let load_gen_win = Arc::clone(load_gen);
       platform::on_windows_navigation_completed(webview, move |result| {
+        let event_load_gen = load_gen_win.load(Ordering::SeqCst);
         let mgr = Arc::clone(&mgr);
         let app = app.clone();
         let key = key.clone();
@@ -2261,12 +2267,15 @@ impl SessionManager {
                 )
                 .await;
             }
-            Err(()) => {
+            Err(error) => {
+              if load_gen_cb.load(Ordering::SeqCst) != event_load_gen {
+                return;
+              }
               mgr.fail_initial_proxy_load(
                 &app,
                 key,
                 view_instance_id,
-                "页面加载失败，请检查该账号的代理地址和连接",
+                &error,
               )
               .await;
             }
@@ -2295,11 +2304,22 @@ impl SessionManager {
       let key = key.clone();
       tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        let needs_paint_grace = {
+          let locked = mgr.inner.lock().await;
+          locked.warm_pool.get(&key).is_some_and(|entry| {
+            entry.view_instance_id == view_instance_id
+              && entry.navigation_reached
+              && !entry.paint_ready
+          })
+        };
+        if needs_paint_grace {
+          tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
         mgr.fail_initial_proxy_load(
           &app,
           key,
           view_instance_id,
-          "页面加载超时，请检查该账号的代理地址和连接",
+          "网页加载超时，可重新打开账号重试。代理测速通过后，网页资源和登录服务仍可能连接超时",
         )
         .await;
       });
@@ -2319,13 +2339,70 @@ impl SessionManager {
     if locked
       .warm_pool
       .get(&key)
-      .is_some_and(|entry| entry.paint_ready || entry.navigation_reached)
+      .is_some_and(|entry| entry.paint_ready)
     {
       return;
     }
     if self.discard_desktop_view_locked(app, &mut locked, &key, view_instance_id, notice.to_owned()) {
       locked.prewarm_failed.insert(key);
       self.emit_snapshot(app, &Self::snapshot_from_locked(&locked));
+    }
+  }
+
+  #[cfg(desktop)]
+  pub(super) fn is_warm_entry_protected(
+    locked: &InnerState,
+    key: &AccountKey,
+    protect: Option<&AccountKey>,
+    needs_auth_members: &HashSet<AccountKey>,
+  ) -> bool {
+    Some(key) == protect
+      || locked.active_slot.as_ref().map(|slot| &slot.account_key) == Some(key)
+      || locked.desktop_extra_webviews.iter().any(|(extra_key, ..)| extra_key == key)
+      || locked.in_flight_group_members.get(key).copied().unwrap_or(0) > 0
+      || needs_auth_members.contains(key)
+      || locked
+        .group_member_locks
+        .get(&base_account_key(key))
+        .is_some_and(|lock| lock.try_lock().is_err())
+  }
+
+  #[cfg(desktop)]
+  pub(super) fn evict_excess_muse_webviews(
+    app: &AppHandle,
+    locked: &mut InnerState,
+    protect: Option<&AccountKey>,
+  ) {
+    if !cfg!(windows) {
+      return;
+    }
+    let needs_auth_members = Self::group_needs_auth_members(locked);
+
+    loop {
+      let muse_count = locked
+        .warm_pool
+        .keys()
+        .filter(|key| key.provider_id.is_muse())
+        .count();
+      if muse_count <= MAX_WARM_MUSE_WEBVIEWS {
+        break;
+      }
+
+      let victim_key = locked
+        .warm_pool
+        .iter()
+        .filter(|(key, _)| {
+          key.provider_id.is_muse()
+            && !Self::is_warm_entry_protected(locked, key, protect, &needs_auth_members)
+        })
+        .min_by_key(|(_, entry)| (entry.last_used_ms, entry.view_instance_id))
+        .map(|(key, _)| key.clone());
+      let Some(victim) = victim_key else {
+        break;
+      };
+      if let Some(entry) = locked.warm_pool.remove(&victim) {
+        Self::close_warm_entry(app, entry);
+      }
     }
   }
 
@@ -2398,6 +2475,7 @@ impl SessionManager {
           suspended: Arc::new(AtomicBool::new(false)),
         },
       );
+      Self::evict_excess_muse_webviews(app, &mut locked, Some(&key));
       let max_warm = Self::effective_max_warm_views(&locked.store.settings);
       Self::evict_warm_pool_if_needed(app, &mut locked, Some(&key), max_warm);
       Self::apply_desktop_layout_locked(app, &locked);
@@ -2709,6 +2787,7 @@ impl SessionManager {
           (Some(Self::snapshot_from_locked(&locked)), need_watcher, Some(probe_notify))
         }
       } else {
+        Self::apply_desktop_layout_locked(app, &locked);
         (Some(Self::snapshot_from_locked(&locked)), need_watcher, Some(probe_notify))
       }
     };
@@ -2731,6 +2810,14 @@ impl SessionManager {
       tokio::time::sleep(std::time::Duration::from_millis(350)).await;
       mgr_next.prewarm_next_cold_account(&app_next).await;
     });
+  }
+
+  #[cfg(desktop)]
+  pub(super) fn has_muse_prewarm_capacity(locked: &InnerState, provider_id: &ProviderId) -> bool {
+    !cfg!(windows)
+      || !provider_id.is_muse()
+      || locked.warm_pool.keys().filter(|key| key.provider_id.is_muse()).count()
+        < MAX_WARM_MUSE_WEBVIEWS
   }
 
   #[cfg(desktop)]
@@ -2777,6 +2864,12 @@ impl SessionManager {
       }
       if locked.store.pending_cleanup.contains(&key) {
         return Err("账号资料正在清理".to_string());
+      }
+      if !allow_evict_for_group
+        && (locked.active_slot.as_ref().is_some_and(|slot| !slot.committed)
+          || !Self::has_muse_prewarm_capacity(&locked, &key.provider_id))
+      {
+        return Ok(None);
       }
       if !allow_evict_for_group
         && !ignore_proxy_conflict
@@ -2826,6 +2919,9 @@ impl SessionManager {
       if locked.store.pending_cleanup.contains(&key)
         || locked.warm_pool.len() >= max_warm
         || (!allow_evict_for_group
+          && (locked.active_slot.as_ref().is_some_and(|slot| !slot.committed)
+            || !Self::has_muse_prewarm_capacity(&locked, &key.provider_id)))
+        || (!allow_evict_for_group
           && !ignore_proxy_conflict
           && locked.store.settings.isolate_same_proxy_keep_alive
           && Self::has_warm_proxy_conflict(&locked, &key))
@@ -2857,6 +2953,18 @@ impl SessionManager {
           suspended: Arc::new(AtomicBool::new(false)),
         },
       );
+      Self::evict_excess_muse_webviews(app, &mut locked, Some(&key));
+      let muse_count = locked
+        .warm_pool
+        .keys()
+        .filter(|warm_key| warm_key.provider_id.is_muse())
+        .count();
+      if !allow_evict_for_group && key.provider_id.is_muse() && muse_count > MAX_WARM_MUSE_WEBVIEWS {
+        if let Some(entry) = locked.warm_pool.remove(&key) {
+          Self::close_warm_entry(app, entry);
+        }
+        return Ok(None);
+      }
       ready_rx
     };
 
@@ -2912,6 +3020,8 @@ impl SessionManager {
         let mut locked = self.inner.lock().await;
         if locked.warm_pool.contains_key(&key)
           || locked.store.pending_cleanup.contains(&key)
+          || locked.active_slot.as_ref().is_some_and(|slot| !slot.committed)
+          || !Self::has_muse_prewarm_capacity(&locked, &key.provider_id)
           || (locked.store.settings.isolate_same_proxy_keep_alive
             && Self::has_warm_proxy_conflict(&locked, &key))
         {
@@ -2952,6 +3062,76 @@ impl SessionManager {
   }
 
   #[cfg(desktop)]
+  pub(super) fn next_cold_account_to_prewarm(locked: &InnerState) -> Option<AccountRecord> {
+    let in_flight = locked.warm_pool.values().filter(|e| !e.paint_ready).count();
+    let max_warm = Self::effective_max_warm_views(&locked.store.settings);
+    if locked.active_group_id.is_some()
+      || locked.active_slot.as_ref().is_some_and(|slot| !slot.committed)
+      || locked.warm_pool.len() >= max_warm
+      || in_flight >= MAX_CONCURRENT_PREWARMS
+    {
+      None
+    } else {
+      let isolate_same_proxy = locked.store.settings.isolate_same_proxy_keep_alive;
+      let occupied_proxy_groups: HashSet<(ProviderId, String)> = if isolate_same_proxy {
+        let mut set: HashSet<(ProviderId, String)> = locked
+          .warm_pool
+          .keys()
+          .map(|k| Self::proxy_group_for_key(locked, k))
+          .collect();
+        if let Some(slot) = &locked.active_slot {
+          set.insert(Self::proxy_group_for_key(locked, &slot.account_key));
+        }
+        set
+      } else {
+        HashSet::new()
+      };
+      let is_eligible_cold = |a: &&AccountRecord| {
+        if a.provider_id.is_cue() || a.provider_id.is_xiaodou() || a.provider_id.is_dot() || a.lightweight_chat {
+          return false;
+        }
+        if !resolve_provider(&a.provider_id).is_some_and(|s| s.info.enabled) {
+          return false;
+        }
+        let k = AccountKey {
+          provider_id: a.provider_id.clone(),
+          uuid: a.uuid.clone(),
+        };
+        Self::has_muse_prewarm_capacity(locked, &a.provider_id)
+          && !locked.warm_pool.contains_key(&k)
+          && !locked.store.pending_cleanup.contains(&k)
+          && !locked.prewarm_failed.contains(&k)
+          && (!isolate_same_proxy
+            || !occupied_proxy_groups.contains(&Self::normalized_proxy_group(&locked.store, a)))
+      };
+      locked
+        .store
+        .accounts
+        .iter()
+        .filter(is_eligible_cold)
+        .find(|a| a.auth_state == AuthState::Authenticated && a.provider_id == locked.selected_provider_id)
+        .or_else(|| {
+          locked
+            .store
+            .accounts
+            .iter()
+            .filter(is_eligible_cold)
+            .find(|a| a.auth_state == AuthState::Authenticated)
+        })
+        .or_else(|| {
+          locked
+            .store
+            .accounts
+            .iter()
+            .filter(is_eligible_cold)
+            .find(|a| a.provider_id == locked.selected_provider_id)
+        })
+        .or_else(|| locked.store.accounts.iter().find(is_eligible_cold))
+        .cloned()
+    }
+  }
+
+  #[cfg(desktop)]
   pub fn prewarm_next_cold_account(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -2961,70 +3141,7 @@ impl SessionManager {
     Box::pin(async move {
       let next_cold = {
         let locked = mgr.inner.lock().await;
-        let in_flight = locked.warm_pool.values().filter(|e| !e.paint_ready).count();
-        let max_warm = Self::effective_max_warm_views(&locked.store.settings);
-        if locked.active_group_id.is_some()
-          || locked.warm_pool.len() >= max_warm
-          || in_flight >= MAX_CONCURRENT_PREWARMS
-        {
-          None
-        } else {
-          let isolate_same_proxy = locked.store.settings.isolate_same_proxy_keep_alive;
-          let occupied_proxy_groups: HashSet<(ProviderId, String)> = if isolate_same_proxy {
-            let mut set: HashSet<(ProviderId, String)> = locked
-              .warm_pool
-              .keys()
-              .map(|k| Self::proxy_group_for_key(&locked, k))
-              .collect();
-            if let Some(slot) = &locked.active_slot {
-              set.insert(Self::proxy_group_for_key(&locked, &slot.account_key));
-            }
-            set
-          } else {
-            HashSet::new()
-          };
-          let is_eligible_cold = |a: &&AccountRecord| {
-            if a.provider_id.is_cue() || a.provider_id.is_xiaodou() || a.provider_id.is_dot() || a.lightweight_chat {
-              return false;
-            }
-            if !resolve_provider(&a.provider_id).is_some_and(|s| s.info.enabled) {
-              return false;
-            }
-            let k = AccountKey {
-              provider_id: a.provider_id.clone(),
-              uuid: a.uuid.clone(),
-            };
-            !locked.warm_pool.contains_key(&k)
-              && !locked.store.pending_cleanup.contains(&k)
-              && !locked.prewarm_failed.contains(&k)
-              && (!isolate_same_proxy
-                || !occupied_proxy_groups.contains(&Self::normalized_proxy_group(&locked.store, a)))
-          };
-          locked
-            .store
-            .accounts
-            .iter()
-            .filter(is_eligible_cold)
-            .find(|a| a.auth_state == AuthState::Authenticated && a.provider_id == locked.selected_provider_id)
-            .or_else(|| {
-              locked
-                .store
-                .accounts
-                .iter()
-                .filter(is_eligible_cold)
-                .find(|a| a.auth_state == AuthState::Authenticated)
-            })
-            .or_else(|| {
-              locked
-                .store
-                .accounts
-                .iter()
-                .filter(is_eligible_cold)
-                .find(|a| a.provider_id == locked.selected_provider_id)
-            })
-            .or_else(|| locked.store.accounts.iter().find(is_eligible_cold))
-            .cloned()
-        }
+        Self::next_cold_account_to_prewarm(&locked)
       };
 
       if let Some(account) = next_cold {

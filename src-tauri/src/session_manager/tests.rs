@@ -2284,6 +2284,126 @@
     let _ = std::fs::remove_dir_all(&temp_dir);
   }
 
+  #[cfg(desktop)]
+  #[test]
+  fn unfinished_desktop_views_keep_loading_offscreen_until_paint_ready() {
+    assert!(SessionManager::should_keep_desktop_view_offscreen(true, false, false));
+    assert!(SessionManager::should_keep_desktop_view_offscreen(true, false, true));
+    assert!(SessionManager::should_keep_desktop_view_offscreen(true, true, true));
+    assert!(!SessionManager::should_keep_desktop_view_offscreen(true, true, false));
+    assert!(!SessionManager::should_keep_desktop_view_offscreen(false, false, true));
+  }
+
+  #[cfg(all(desktop, windows))]
+  #[tokio::test]
+  async fn muse_prewarm_stops_at_capacity_and_prioritizes_foreground_loading() {
+    let temp_dir = std::env::temp_dir().join(
+      format!("Codex/maam-muse-prewarm-{}", Uuid::new_v4()),
+    );
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let mgr = SessionManager::new(temp_dir.clone());
+    let mut locked = mgr.inner.lock().await;
+    locked.store.settings.max_warm_desktop_views = 10;
+    locked.store.settings.isolate_same_proxy_keep_alive = false;
+    locked.selected_provider_id = ProviderId::muse();
+    locked.store.accounts = (0..4)
+      .map(|index| make_test_account(ProviderId::muse(), &format!("muse-{index}"), "Muse"))
+      .collect();
+    locked.store.accounts.push(make_test_account(ProviderId::hark(), "hark-0", "Hark"));
+    assert_eq!(SessionManager::next_cold_account_to_prewarm(&locked).unwrap().uuid, "muse-0");
+
+    for index in 0..2 {
+      let key = AccountKey {
+        provider_id: ProviderId::muse(),
+        uuid: format!("muse-{index}"),
+      };
+      locked.warm_pool.insert(key.clone(), WarmDesktopEntry {
+        account_key: key,
+        view_instance_id: index + 1,
+        webview_label: format!("test-view-{index}"),
+        popup_label: None,
+        paint_ready: index == 0,
+        readiness: tokio::sync::watch::channel(Ok(index == 0)).0,
+        staged_painted: index == 0,
+        navigation_reached: index == 0,
+        load_gen: Arc::new(AtomicU64::new(1)),
+        last_url: None,
+        captured_identity_hint: None,
+        watcher_running: false,
+        probe_notify: Arc::new(tokio::sync::Notify::new()),
+        last_used_ms: index,
+        alive_flag: Arc::new(AtomicBool::new(true)),
+        suspended: Arc::new(AtomicBool::new(false)),
+      });
+    }
+    assert!(!SessionManager::has_muse_prewarm_capacity(&locked, &ProviderId::muse()));
+    assert!(SessionManager::has_muse_prewarm_capacity(&locked, &ProviderId::hark()));
+    // A loading entry reserves its slot, even before the page becomes warm.
+    assert_eq!(SessionManager::next_cold_account_to_prewarm(&locked).unwrap().uuid, "hark-0");
+    locked.store.accounts.pop();
+    assert!(SessionManager::next_cold_account_to_prewarm(&locked).is_none());
+
+    let key = AccountKey { provider_id: ProviderId::muse(), uuid: String::from("muse-1") };
+    locked.warm_pool.remove(&key);
+    locked.active_slot = Some(ActiveSessionSlot {
+      account_key: AccountKey { provider_id: ProviderId::muse(), uuid: String::from("muse-0") },
+      view_instance_id: 1,
+      switch_seq: 1,
+      committed: false,
+    });
+    assert!(SessionManager::has_muse_prewarm_capacity(&locked, &ProviderId::muse()));
+    assert!(SessionManager::next_cold_account_to_prewarm(&locked).is_none());
+    locked.active_slot.as_mut().unwrap().committed = true;
+    assert_eq!(SessionManager::next_cold_account_to_prewarm(&locked).unwrap().uuid, "muse-1");
+    drop(locked);
+    drop(mgr);
+    std::fs::remove_dir_all(temp_dir).unwrap();
+  }
+
+  #[cfg(all(desktop, windows))]
+  #[tokio::test]
+  async fn muse_warm_eviction_protects_group_member_in_use() {
+    let temp_dir = std::env::temp_dir().join(
+      format!("Codex/maam-muse-protect-{}", Uuid::new_v4()),
+    );
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let mgr = SessionManager::new(temp_dir.clone());
+    let mut locked = mgr.inner.lock().await;
+    let key = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid: String::from("muse-busy"),
+    };
+    let member_lock = Arc::new(tokio::sync::Mutex::new(()));
+    locked.group_member_locks.insert(key.clone(), Arc::clone(&member_lock));
+    assert!(!SessionManager::is_warm_entry_protected(
+      &locked,
+      &key,
+      None,
+      &HashSet::new(),
+    ));
+
+    locked.desktop_extra_webviews.push((key.clone(), 0.0, 0.0, 400.0, 400.0));
+    assert!(SessionManager::is_warm_entry_protected(
+      &locked,
+      &key,
+      None,
+      &HashSet::new(),
+    ));
+    locked.desktop_extra_webviews.clear();
+
+    let held = member_lock.lock().await;
+    assert!(SessionManager::is_warm_entry_protected(
+      &locked,
+      &key,
+      None,
+      &HashSet::new(),
+    ));
+    drop(held);
+    drop(locked);
+    drop(mgr);
+    std::fs::remove_dir_all(temp_dir).unwrap();
+  }
+
   #[test]
   fn a2a_template_return_rewind_and_deliverable_forwarding() {
     let grok = AccountKey {

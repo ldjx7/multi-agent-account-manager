@@ -254,6 +254,7 @@ type AccountDraft = {
   batchResult?: BatchImportAccountsUiResult | null;
   error?: string;
   saving?: boolean;
+  savingStartedAt?: number;
   proxyTesting?: boolean;
   proxyRotating?: boolean;
   proxyTestResult?: ProxyTestResult | null;
@@ -2294,6 +2295,49 @@ let proLicenseStatus: ProLicenseStatusSnapshot | null = null;
 let proPluginAvailable = false;
 let accountAuthOpSeq = 0;
 let hoverPrewarmTimer: number | null = null;
+let switchingLoadIdentity: string | null = null;
+let switchingLoadStartedAt: number | null = null;
+
+function startSwitchingLoad(key: AccountKey | null): void {
+  switchingLoadIdentity = key ? `${key.providerId}:${key.uuid}` : null;
+  switchingLoadStartedAt = key ? performance.now() : null;
+}
+
+function switchingLoadElapsedMs(state: ManagerSnapshot): number {
+  const key = effectiveSwitchingKey(state);
+  const identity = key ? `${key.providerId}:${key.uuid}` : null;
+  if (identity !== switchingLoadIdentity) startSwitchingLoad(key);
+  return switchingLoadStartedAt === null
+    ? 0
+    : Math.max(0, performance.now() - switchingLoadStartedAt);
+}
+
+function switchingLoadStatusText(elapsedMs: number): string {
+  const seconds = Math.floor(elapsedMs / 1000);
+  return seconds < 10
+    ? t("正在连接网页… 已等待 {0} 秒", seconds)
+    : seconds < 30
+      ? t("页面仍在加载… 已等待 {0} 秒", seconds)
+      : t("页面加载较慢… 已等待 {0} 秒", seconds);
+}
+
+function accountCreationStatusText(startedAt: number | undefined): string {
+  const seconds = startedAt === undefined
+    ? 0
+    : Math.max(0, Math.floor((performance.now() - startedAt) / 1000));
+  return t("正在创建账号… 已等待 {0} 秒", seconds);
+}
+
+window.setInterval(() => {
+  if (!snapshot) return;
+  const elapsedMs = switchingLoadElapsedMs(snapshot);
+  const status = document.querySelector<HTMLElement>("[data-switching-status]");
+  if (status) status.textContent = switchingLoadStatusText(elapsedMs);
+  const creationStatus = document.querySelector<HTMLElement>("[data-account-creation-status]");
+  if (creationStatus && modal.kind === "add" && modal.saving) {
+    creationStatus.textContent = accountCreationStatusText(modal.savingStartedAt);
+  }
+}, 1000);
 
 function sameSyncOrigin(a: string | undefined, b: string | undefined): boolean {
   const cleanA = (a || "").trim().replace(/\/+$/, "").toLowerCase();
@@ -6238,7 +6282,7 @@ function renderMemberAvatarNode(
 }
 
 function effectiveSwitchingKey(state: ManagerSnapshot): AccountKey | null {
-  return state.switchingAccount ?? optimisticSwitching;
+  return optimisticSwitching ?? state.switchingAccount;
 }
 
 function renderProviderLogo(provider: ProviderInfo, extraClass = ""): string {
@@ -7158,6 +7202,7 @@ async function callCommand(
     const myGen = ++navSwitchGen;
     saveScrollPosition();
     if (optimisticTarget) {
+      startSwitchingLoad(optimisticTarget);
       optimisticSwitching = optimisticTarget;
       if (snapshot) {
         snapshot = { ...snapshot, activeAccount: null };
@@ -7204,6 +7249,7 @@ async function callCommand(
   busy = true;
   saveScrollPosition();
   if (optimisticTarget) {
+    startSwitchingLoad(optimisticTarget);
     optimisticSwitching = optimisticTarget;
     if (snapshot) {
       snapshot = { ...snapshot, activeAccount: null };
@@ -8792,6 +8838,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           `}
           ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
           <div class="modal-footer">
+            ${creating && modal.saving ? `<div class="account-creation-status" data-account-creation-status>${escapeHtml(accountCreationStatusText(modal.savingStartedAt))}</div>` : ""}
             ${!creating && currentAcc ? `<div class="modal-footer-left"><button id="modal-clear-data-btn" class="btn danger-outline" type="button" ${saving ? "disabled" : ""}>${modal.confirmClear ? t("确认清空？") : t("清空登录缓存")}</button><button class="btn danger-outline" data-provider-id="${escapeHtml(currentAcc.providerId)}" data-remove-uuid="${escapeHtml(currentAcc.uuid)}" type="button" ${saving ? "disabled" : ""}>${tHtml("移除账号")}</button></div>` : ""}
             <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
             <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${isBatch ? (saving ? t("批量导入中...") : t("开始批量导入 ({0} 个)", String(batchItems.length))) : (saving ? (creating ? t("创建中...") : t("保存中...")) : (creating ? t("创建并打开") : t("保存")))}</button>
@@ -13343,6 +13390,8 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
     : undefined;
 
   if (switchingKey) {
+    const elapsedMs = switchingLoadElapsedMs(state);
+    const animationDelay = `-${Math.round(elapsedMs)}ms`;
     const targetName = switchingAcc
       ? localizeAccountAlias(switchingAcc.alias)
       : localizeProviderShortName(provider);
@@ -13350,12 +13399,13 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
       <main class="right-placeholder">
         <div class="stage-card">
           <div class="stage-logo-orbit">
-            <span class="stage-orbit-ring"></span>
+            <span class="stage-orbit-ring" style="animation-delay:${animationDelay}"></span>
             <div class="stage-logo-tile">${renderProviderLogo(provider)}</div>
           </div>
           <div class="placeholder-title">${tHtml("正在加载「{0}」", escapeHtml(targetName))}</div>
-          <div class="placeholder-desc">${tHtml("首次打开正在渲染 {0} 页面，加载完成后再次切换将瞬间直达…", escapeHtml(localizeProviderShortName(provider)))}</div>
-          <div class="progress-track"><div class="progress-bar"></div></div>
+          <div class="placeholder-desc">${tHtml("正在打开 {0} 页面，请稍候…", escapeHtml(localizeProviderShortName(provider)))}</div>
+          <div class="placeholder-desc" data-switching-status>${escapeHtml(switchingLoadStatusText(elapsedMs))}</div>
+          <div class="progress-track"><div class="progress-bar" style="animation-delay:${animationDelay}"></div></div>
         </div>
       </main>
     `;
@@ -15148,6 +15198,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
 function render(): void {
   const root = document.querySelector<HTMLElement>("#app");
   if (!root || !snapshot) return;
+  switchingLoadElapsedMs(snapshot);
   document.documentElement.dataset.platform = snapshot.platform;
   const sameModal = modal.kind !== "none" && modal.kind === lastRenderedModalKind;
   saveScrollPosition(sameModal);
@@ -24763,6 +24814,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
       currentModal.error = undefined;
       currentModal.saving = true;
+      currentModal.savingStartedAt = performance.now();
       render();
       let saved = false;
       try {
@@ -24812,6 +24864,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         }
       } finally {
         currentModal.saving = false;
+        currentModal.savingStartedAt = undefined;
         if (modal === currentModal && !saved) {
           render();
           document.querySelector("#modal-error-box")?.scrollIntoView({ block: "nearest" });

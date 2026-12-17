@@ -847,15 +847,52 @@ async fn register_windows_browser_exit(
 }
 
 #[cfg(windows)]
-pub async fn on_windows_navigation_completed(
-  webview: &tauri::Webview,
-  on_completed: impl Fn(Result<url::Url, ()>) + Send + 'static,
-) -> Result<(), String> {
+fn windows_navigation_failure_message(
+  success: bool,
+  status: webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS,
+  http_status: i32,
+) -> Option<String> {
   use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2NavigationCompletedEventArgs2, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
-    COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET,
+    COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
+    COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE,
+    COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT,
     COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED,
   };
+
+  let reason = if http_status == 407
+    || status == COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED
+  {
+    "代理认证失败，请检查该账号代理的用户名和密码"
+  } else {
+    // HTTP 错误页仍交给站点展示，取消导航可能是页面重定向的一部分。
+    if success || http_status != 0 || status == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+      return None;
+    }
+    match status {
+      COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => "网页连接超时",
+      COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "网页域名解析失败",
+      COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT
+      | COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE => "无法连接网页服务器",
+      COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
+      | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET
+      | COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => "网页连接中断",
+      _ => "网页加载失败",
+    }
+  };
+  Some(format!("{reason}（WebErrorStatus={}，HTTP={http_status}）", status.0))
+}
+
+#[cfg(windows)]
+pub async fn on_windows_navigation_completed(
+  webview: &tauri::Webview,
+  on_completed: impl Fn(Result<url::Url, String>) + Send + 'static,
+) -> Result<(), String> {
+  use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2NavigationCompletedEventArgs2;
   use webview2_com::{take_pwstr, NavigationCompletedEventHandler};
   use windows::core::{Interface, BOOL, PWSTR};
 
@@ -872,15 +909,13 @@ pub async fn on_windows_navigation_completed(
           let mut status = Default::default();
           args.WebErrorStatus(&mut status)?;
           let mut http_status = 0;
-          if !success.as_bool() {
-            let _ = args
-              .cast::<ICoreWebView2NavigationCompletedEventArgs2>()
-              .and_then(|args| args.HttpStatusCode(&mut http_status));
-          }
-          if http_status == 407
-            || status == COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED
+          let _ = args
+            .cast::<ICoreWebView2NavigationCompletedEventArgs2>()
+            .and_then(|args| args.HttpStatusCode(&mut http_status));
+          if let Some(error) =
+            windows_navigation_failure_message(success.as_bool(), status, http_status)
           {
-            on_completed(Err(()));
+            on_completed(Err(error));
           } else if success.as_bool() || http_status != 0 {
             let mut source = PWSTR::null();
             view.Source(&mut source)?;
@@ -889,11 +924,6 @@ pub async fn on_windows_navigation_completed(
                 on_completed(Ok(url));
               }
             }
-          } else if !matches!(
-            status,
-            COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN | COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
-          ) {
-            on_completed(Err(()));
           }
           Ok(())
         }));
@@ -5083,6 +5113,56 @@ pub use tauri_plugin_account_session as mobile;
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[cfg(windows)]
+  #[test]
+  fn windows_navigation_failures_report_status_without_page_details() {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+      COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
+      COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED,
+    };
+
+    let unknown = windows_navigation_failure_message(false, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, 0)
+      .expect("未知导航失败也应及时反馈");
+    assert_eq!(unknown, "网页加载失败（WebErrorStatus=0，HTTP=0）");
+    let timeout = windows_navigation_failure_message(false, COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT, 0)
+      .expect("导航超时应反馈具体原因");
+    assert_eq!(timeout, format!(
+      "网页连接超时（WebErrorStatus={}，HTTP=0）",
+      COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT.0,
+    ));
+    for (success, status, http_status) in [
+      (false, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, 407),
+      (true, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, 407),
+      (false, COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED, 0),
+    ] {
+      let error = windows_navigation_failure_message(success, status, http_status)
+        .expect("代理认证失败应反馈");
+      assert!(error.starts_with("代理认证失败"));
+      assert!(error.contains(&format!("WebErrorStatus={}", status.0)));
+      assert!(error.contains(&format!("HTTP={http_status}")));
+    }
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn windows_navigation_keeps_http_pages_and_redirect_cancellations() {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+      COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
+    };
+
+    for http_status in [200, 302, 401, 403, 404, 429, 500, 503] {
+      assert!(windows_navigation_failure_message(
+        false, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, http_status,
+      ).is_none(), "HTTP {http_status} 应保留站点页面");
+    }
+    assert!(windows_navigation_failure_message(
+      false, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, 0,
+    ).is_none());
+    assert!(windows_navigation_failure_message(
+      true, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN, 0,
+    ).is_none());
+  }
 
   #[test]
   fn parse_and_format_account_proxy_rules() {

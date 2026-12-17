@@ -1554,6 +1554,13 @@ body,
   margin-top: 2px;
 }
 
+.account-creation-status {
+  flex: 1 1 180px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-sub);
+}
+
 .btn {
   height: 33px;
   padding: 0 14px;
@@ -12861,6 +12868,24 @@ body.wx-col-resizing * {
 :root[data-perf-mode="true"] * {
   transition-duration: 0.001ms !important;
   animation-duration: 0.001ms !important;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-perf-mode="true"]:not([data-reduce-motion="true"]) .stage-orbit-ring {
+    animation-duration: 0.85s !important;
+  }
+
+  :root[data-perf-mode="true"]:not([data-reduce-motion="true"]) .progress-bar {
+    animation-duration: 1.1s !important;
+  }
+
+  :root[data-perf-mode="true"]:not([data-reduce-motion="true"]) .avatar-spinner {
+    animation-duration: 0.75s !important;
+  }
+
+  :root[data-perf-mode="true"]:not([data-reduce-motion="true"]) :is(.ghost-icon-btn, .action-icon-btn).spinning svg {
+    animation-duration: 0.65s !important;
+  }
 }
 
 :root[data-perf-mode="true"] .desktop-shell.wx-desktop {
