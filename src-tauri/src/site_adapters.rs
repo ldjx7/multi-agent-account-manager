@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -506,8 +507,25 @@ fn merge_adapter_layers(
   result
 }
 
+static PLUGIN_ADAPTERS_REGISTRY: OnceLock<RwLock<Vec<SiteAdapterConfig>>> = OnceLock::new();
+
+fn plugin_adapters_registry() -> &'static RwLock<Vec<SiteAdapterConfig>> {
+  PLUGIN_ADAPTERS_REGISTRY.get_or_init(|| RwLock::new(Vec::new()))
+}
+
+pub fn sync_plugin_site_adapters(adapters: Vec<SiteAdapterConfig>) {
+  if let Ok(mut guard) = plugin_adapters_registry().write() {
+    *guard = adapters;
+  }
+}
+
 fn load_effective_adapters_with_key(app_data_dir: &Path, key_b64: &str) -> Vec<SiteAdapterConfig> {
   let mut result = builtin_site_adapters();
+  if let Ok(guard) = plugin_adapters_registry().read() {
+    if !guard.is_empty() {
+      result = merge_adapter_layers(result, guard.clone());
+    }
+  }
   if !key_b64.trim().is_empty() {
     if let Some((_, remote)) = load_remote_cached_adapters_with_key(app_data_dir, key_b64) {
       result = merge_adapter_layers(result, remote);

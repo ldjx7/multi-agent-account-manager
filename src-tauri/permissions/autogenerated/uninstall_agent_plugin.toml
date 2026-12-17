@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-uninstall-agent-plugin"
+description = "Enables the uninstall_agent_plugin command without any pre-configured scope."
+commands.allow = ["uninstall_agent_plugin"]
+
+[[permission]]
+identifier = "deny-uninstall-agent-plugin"
+description = "Denies the uninstall_agent_plugin command without any pre-configured scope."
+commands.deny = ["uninstall_agent_plugin"]

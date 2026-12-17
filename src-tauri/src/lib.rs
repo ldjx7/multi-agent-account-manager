@@ -1,5 +1,6 @@
 #[cfg(desktop)]
 mod browser_bridge;
+mod agent_plugins;
 mod desktop_tools;
 mod doc_extract;
 mod extensions;
@@ -15,7 +16,6 @@ mod platform;
 mod protocol_client;
 mod protocol_cue;
 mod protocol_dot;
-mod protocol_gemini;
 mod protocol_hark;
 mod protocol_muse;
 mod protocol_xiaodou;
@@ -352,32 +352,6 @@ async fn logout_dot_account(
     return Err("仅账号管理页可以退出 ChatGPT Dot 账号".to_string());
   }
   mgr.logout_dot_account(&app, &uuid).await
-}
-
-#[tauri::command]
-async fn start_gemini_browser_login(
-  app: AppHandle,
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-  uuid: String,
-) -> Result<ManagerSnapshot, String> {
-  if webview.label() != "manager" {
-    return Err("仅账号管理页可以发起 Gemini 外部浏览器登录".to_string());
-  }
-  mgr.start_gemini_browser_login(&app, &uuid).await
-}
-
-#[tauri::command]
-async fn cancel_gemini_browser_login(
-  app: AppHandle,
-  mgr: State<'_, Arc<SessionManager>>,
-  webview: tauri::Webview,
-  uuid: String,
-) -> Result<ManagerSnapshot, String> {
-  if webview.label() != "manager" {
-    return Err("仅账号管理页可以取消 Gemini 登录等待".to_string());
-  }
-  mgr.cancel_gemini_browser_login(&app, &uuid).await
 }
 
 #[tauri::command]
@@ -3037,6 +3011,147 @@ async fn get_special_thanks(force: Option<bool>) -> Result<updater::SpecialThank
 }
 
 #[tauri::command]
+async fn get_agent_plugins_snapshot(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<agent_plugins::AgentPluginsSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以查看插件列表".to_string());
+  }
+  Ok(mgr.get_agent_plugins_snapshot().await)
+}
+
+#[tauri::command]
+async fn fetch_plugin_market_index(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  source_url: Option<String>,
+  force: Option<bool>,
+) -> Result<agent_plugins::PluginMarketIndexSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以刷新插件市场".to_string());
+  }
+  mgr
+    .fetch_plugin_market_index(&app, source_url, force.unwrap_or(false))
+    .await
+}
+
+#[tauri::command]
+async fn install_agent_plugin_from_market(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  plugin_id: String,
+  source_url: Option<String>,
+  granted: Option<agent_plugins::GrantedPluginPermissions>,
+) -> Result<agent_plugins::AgentPluginsSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以安装插件".to_string());
+  }
+  mgr
+    .install_agent_plugin_from_market(&app, &plugin_id, source_url, granted.unwrap_or_default())
+    .await
+}
+
+#[tauri::command]
+async fn import_agent_plugin_package(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  file_path: String,
+  granted: Option<agent_plugins::GrantedPluginPermissions>,
+) -> Result<agent_plugins::AgentPluginsSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以导入本地插件".to_string());
+  }
+  mgr
+    .import_agent_plugin_package(&app, &file_path, granted.unwrap_or_default())
+    .await
+}
+
+#[tauri::command]
+async fn mount_dev_agent_plugin(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  dir_path: String,
+  granted: Option<agent_plugins::GrantedPluginPermissions>,
+) -> Result<agent_plugins::AgentPluginsSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以挂载开发插件".to_string());
+  }
+  mgr
+    .mount_dev_agent_plugin(&app, &dir_path, granted.unwrap_or_default())
+    .await
+}
+
+#[tauri::command]
+async fn reload_dev_agent_plugin(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  plugin_id: String,
+) -> Result<agent_plugins::AgentPluginsSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以重载开发插件".to_string());
+  }
+  mgr.reload_dev_agent_plugin(&app, &plugin_id).await
+}
+
+#[tauri::command]
+async fn set_agent_plugin_enabled(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  plugin_id: String,
+  enabled: bool,
+) -> Result<agent_plugins::AgentPluginsSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以启停插件".to_string());
+  }
+  mgr.set_agent_plugin_enabled(&app, &plugin_id, enabled).await
+}
+
+#[tauri::command]
+async fn uninstall_agent_plugin(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  plugin_id: String,
+) -> Result<agent_plugins::AgentPluginsSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以卸载插件".to_string());
+  }
+  mgr.uninstall_agent_plugin(&app, &plugin_id).await
+}
+
+#[tauri::command]
+async fn upsert_third_party_plugin_source(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  name: String,
+  url: String,
+) -> Result<agent_plugins::AgentPluginsSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以管理插件源".to_string());
+  }
+  mgr.upsert_third_party_plugin_source(&name, &url).await
+}
+
+#[tauri::command]
+async fn remove_third_party_plugin_source(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  source_id: String,
+) -> Result<agent_plugins::AgentPluginsSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以移除插件源".to_string());
+  }
+  mgr.remove_third_party_plugin_source(&source_id).await
+}
+
+#[tauri::command]
 async fn window_control(
   app: AppHandle,
   webview: tauri::Webview,
@@ -3446,8 +3561,6 @@ pub fn run() {
       cancel_dot_browser_login,
       complete_dot_oauth_callback,
       logout_dot_account,
-      start_gemini_browser_login,
-      cancel_gemini_browser_login,
       send_xiaodou_sms_code,
       login_xiaodou_sms_code,
       open_xiaodou_sso_login,
@@ -3584,6 +3697,16 @@ pub fn run() {
       build_diagnostic_preview,
       export_diagnostic_bundle,
       submit_diagnostic_report,
+      get_agent_plugins_snapshot,
+      fetch_plugin_market_index,
+      install_agent_plugin_from_market,
+      import_agent_plugin_package,
+      mount_dev_agent_plugin,
+      reload_dev_agent_plugin,
+      set_agent_plugin_enabled,
+      uninstall_agent_plugin,
+      upsert_third_party_plugin_source,
+      remove_third_party_plugin_source,
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")

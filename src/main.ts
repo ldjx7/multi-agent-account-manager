@@ -73,6 +73,7 @@ import {
 import type {
   AccountKey,
   AccountRecord,
+  AgentPluginsSnapshot,
   AiReplyNotificationPayload,
   AppearanceConfig,
   AppearanceDensity,
@@ -94,6 +95,7 @@ import type {
   ExternalAgentKind,
   ExternalAgentRecord,
   ExportSyncBundleResponse,
+  GrantedPluginPermissions,
   GroupAutomationConfig,
   GroupChatMessage,
   GroupChatRecord,
@@ -132,6 +134,7 @@ import type {
   McpToolTestResult,
   McpTransportKind,
   PickedLocalAttachment,
+  PluginMarketIndexSnapshot,
   ProLicenseStatusSnapshot,
   ProviderId,
   ProviderInfo,
@@ -692,6 +695,39 @@ type ModalMode =
   | { kind: "update" }
   | { kind: "community"; loading: boolean; data: CommunityQrInfo | null; error?: string }
   | { kind: "thanks"; loading: boolean; data: SpecialThanksInfo | null; error?: string }
+  | {
+      kind: "plugins";
+      tab: "installed" | "market" | "import";
+      loading: boolean;
+      busy: boolean;
+      snapshot: AgentPluginsSnapshot | null;
+      market: PluginMarketIndexSnapshot | null;
+      selectedSourceUrl: string;
+      searchQuery: string;
+      importPathDraft: string;
+      devDirDraft: string;
+      sourceNameDraft: string;
+      sourceUrlDraft: string;
+      pendingConfirm?: {
+        action: "market" | "import" | "dev";
+        pluginId?: string;
+        sourceUrl?: string;
+        filePath?: string;
+        dirPath?: string;
+        name: string;
+        version: string;
+        trustLevel: "official" | "verified" | "unverified";
+        mode: string;
+        allowedHosts: string[];
+        cookieHosts: string[];
+        readableCookieNames: string[];
+        allowLocalBridge: boolean;
+        grantedCookies: string[];
+        grantedLocalBridge: boolean;
+      } | null;
+      error?: string;
+      notice?: string;
+    }
   | { kind: "sponsor" }
   | { kind: "cue-auth"; providerId?: ProviderId; uuid: string }
   | {
@@ -1556,8 +1592,8 @@ let cueShowTokenPaste = false;
 let cueDirectSending = false;
 let dotCallbackDraft = "";
 let dotShowManualPaste = false;
-let geminiCookieDraft = "";
-let geminiShowCookiePaste = false;
+let pluginCookieDraft = "";
+let pluginShowCookiePaste = false;
 type XiaodouQrState = {
   uuid: string;
   token: string;
@@ -1727,10 +1763,9 @@ const PROVIDER_LOGOS: Record<string, ProviderLogoSpec> = {
   cue: { src: "/logos/cue.png", fullBleed: true },
   xiaodou: { src: "/logos/xiaodou.png", fullBleed: true },
   dot: { src: "/logos/dot.png", fullBleed: false },
-  gemini: { src: "/logos/gemini.svg", fullBleed: true },
 };
 
-const UNSUPPORTED_BUILTIN_PROVIDER_IDS = new Set(["grok", "instinct", "gemini"]);
+const UNSUPPORTED_BUILTIN_PROVIDER_IDS = new Set(["grok", "instinct"]);
 
 function isUnsupportedProvider(provider?: ProviderInfo | null): boolean {
   if (!provider) return false;
@@ -4093,9 +4128,7 @@ function renderGroupAvatarGrid(
                 ? "xiaodou"
                 : pid === "dot"
                   ? "dot"
-                  : pid === "gemini"
-                    ? "cue"
-                    : pid === "api" || pid === "cli"
+                  : pid === "api" || pid === "cli"
                   ? "ext"
                   : "default";
       return `<span class="wx-gg-cell ${tone}">${escapeHtml(ch.toUpperCase())}</span>`;
@@ -4145,6 +4178,48 @@ async function openSpecialThanksModal(force = false): Promise<void> {
           source: "fallback"
         }
       };
+      rerenderPreservingScroll();
+    }
+  }
+}
+
+async function openPluginsModal(initialTab: "installed" | "market" | "import" = "installed", forceMarket = false): Promise<void> {
+  await setModal({
+    kind: "plugins",
+    tab: initialTab,
+    loading: true,
+    busy: false,
+    snapshot: null,
+    market: null,
+    selectedSourceUrl: "",
+    searchQuery: "",
+    importPathDraft: "",
+    devDirDraft: "",
+    sourceNameDraft: "",
+    sourceUrlDraft: "",
+    pendingConfirm: null,
+  });
+  try {
+    const plgSnap = await invoke<AgentPluginsSnapshot>("get_agent_plugins_snapshot");
+    let mkt: PluginMarketIndexSnapshot | null = null;
+    try {
+      mkt = await invoke<PluginMarketIndexSnapshot>("fetch_plugin_market_index", {
+        sourceUrl: null,
+        force: forceMarket,
+      });
+    } catch {
+      mkt = null;
+    }
+    if (modal.kind === "plugins") {
+      modal.snapshot = plgSnap;
+      modal.market = mkt;
+      modal.loading = false;
+      rerenderPreservingScroll();
+    }
+  } catch (err) {
+    if (modal.kind === "plugins") {
+      modal.loading = false;
+      modal.error = String(err);
       rerenderPreservingScroll();
     }
   }
@@ -4522,6 +4597,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           <button class="lg-topbar-chip ${desktopTab === "pools" ? "active" : ""}" data-desktop-tab="pools" type="button">${tHtml("代理池")}</button>
           <button class="lg-topbar-chip ${desktopTab === "notes" ? "active" : ""}" data-desktop-tab="notes" type="button">${tHtml("笔记本")}</button>
           ${extTabsHtml}
+          <button id="topbar-plugins-btn" class="lg-topbar-chip ${modal.kind === "plugins" ? "active" : ""}" title="${tHtml("Agent 插件市场与适配器管理")}" type="button">🧩 ${tHtml("插件")}</button>
           <button id="topbar-thanks-btn" class="lg-topbar-chip thanks-chip ${modal.kind === "thanks" ? "active" : ""}" title="${tHtml("特别感谢 · 赞赏支持名单")}" type="button">♥ ${tHtml("特别感谢")}</button>
           ${splitModeControlHtml}
         </div>
@@ -5242,6 +5318,7 @@ function renderDesktopContactsTab(
       <button id="sort-quota-btn" class="wx-tool-chip" title="${tHtml("按剩余额度降序排列 {0}", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_SORT}<span>${tHtml("额度排序")}</span></button>
       <button id="sync-all-btn" class="wx-tool-chip" title="${tHtml("刷新全平台可用额度")}" type="button">${ICON_REFRESH}<span>${tHtml("刷额度")}</span></button>
       <button id="open-dashboard-btn" class="wx-tool-chip ${alertCount > 0 ? "has-alert" : ""}" title="${tHtml("额度与登录态总览看板")}" type="button"><span>${tHtml("总览")}</span>${alertCount > 0 ? `<span class="wx-tool-alert-dot">${alertCount > 99 ? "99+" : alertCount}</span>` : ""}</button>
+      <button class="wx-tool-chip" data-desktop-quick-action="plugins" title="${tHtml("Agent 插件市场与适配器")}" type="button"><span>🧩 ${tHtml("插件")}</span></button>
       <button class="wx-tool-chip" data-desktop-quick-action="custom-provider" title="${tHtml("添加自定义隔离网页站点")}" type="button">${ICON_PLUS}<span>${tHtml("自定义站点")}</span></button>
     </div>
     <div class="wx-contacts-scroll-body">
@@ -5719,7 +5796,7 @@ function renderDesktopDetailDrawer(
             <span class="wx-drawer-name" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
             <span class="wx-brand-tag">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
           </div>
-          <div class="wx-drawer-kv"><span>${tHtml("运行模式")}</span><strong>${acc.providerId === "cue" || acc.providerId === "dot" || acc.providerId === "gemini" ? t("⚡ 纯原生协议") : lightweight ? t("⚡ 轻量原生协议") : t("网页隔离模式")}</strong></div>
+          <div class="wx-drawer-kv"><span>${tHtml("运行模式")}</span><strong>${acc.providerId === "cue" || acc.providerId === "dot" ? t("⚡ 纯原生协议") : prov?.isPlugin && (prov.pluginMode === "protocol" || prov.pluginMode === "local_bridge") ? t("⚡ 插件原生协议") : lightweight ? t("⚡ 轻量原生协议") : t("网页隔离模式")}</strong></div>
           <div class="wx-drawer-kv"><span>${tHtml("账号状态")}</span><strong class="${presence.state === "offline" || presence.state === "limited" ? "text-warn" : ""}" title="${escapeHtml(`${presence.label}${presence.resetText ? ` (${presence.resetText})` : ""}`)}">${escapeHtml(presence.label)}${presence.resetText ? ` (${escapeHtml(presence.resetText)})` : ""}</strong></div>
           ${cookieExp ? `<div class="wx-drawer-kv"><span>Cookie</span><strong class="${cookieExp.tone === "critical" || cookieExp.tone === "expired" ? "text-warn" : ""}" title="${escapeHtml(cookieExp.tooltip)}">${escapeHtml(cookieExp.shortText)}</strong></div>` : ""}
         </div>
@@ -5777,10 +5854,9 @@ function renderDesktopDetailDrawer(
               : ""
           }
           ${
-            acc.providerId === "gemini"
-              ? `<button id="gemini-open-browser-btn" class="wx-drawer-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("在外部浏览器打开")}</button>
-                 <button id="gemini-toggle-paste-btn" class="wx-drawer-btn" type="button">${tHtml("导入 / 更新 Cookie")}</button>
-                 <button id="gemini-logout-btn" class="wx-drawer-btn danger" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出当前账号")}</button>`
+            prov?.isPlugin && (prov.pluginMode === "protocol" || prov.pluginMode === "local_bridge")
+              ? `<button id="plugin-toggle-paste-btn" class="wx-drawer-btn" type="button">${tHtml("导入 / 更新凭证")}</button>
+                 <button id="plugin-logout-btn" class="wx-drawer-btn danger" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出当前账号")}</button>`
               : ""
           }
           <button class="wx-drawer-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button>
@@ -6093,7 +6169,6 @@ const BRAIN_PROTOCOL_PROVIDERS: ReadonlySet<ProviderId> = new Set([
   "cue",
   "xiaodou",
   "dot",
-  "gemini",
 ]);
 
 function getBrainProviderShortLabel(providerId: ProviderId, state?: ManagerSnapshot): string {
@@ -6102,7 +6177,6 @@ function getBrainProviderShortLabel(providerId: ProviderId, state?: ManagerSnaps
   if (providerId === "cue") return "Cue";
   if (providerId === "xiaodou") return t("小豆");
   if (providerId === "dot") return "Dot";
-  if (providerId === "gemini") return "Gemini";
   const prov = state?.providers.find((p) => p.id === providerId);
   return prov ? localizeProviderShortName(prov) : providerId;
 }
@@ -6691,6 +6765,10 @@ function effectiveSwitchingKey(state: ManagerSnapshot): AccountKey | null {
 
 function renderProviderLogo(provider: ProviderInfo, extraClass = ""): string {
   const unsupportedCls = isUnsupportedProvider(provider) ? "icon-unsupported" : "";
+  if (provider.iconDataUrl) {
+    const cls = `${extraClass} full-bleed ${unsupportedCls}`.trim();
+    return `<img src="${escapeHtml(provider.iconDataUrl)}" alt="${escapeHtml(provider.shortName)}" class="${cls}" draggable="false" />`;
+  }
   const cfg = PROVIDER_LOGOS[provider.id];
   if (cfg) {
     const cls = `${extraClass} ${cfg.fullBleed ? "full-bleed" : ""} ${cfg.monoDark ? "mono-dark-logo" : ""} ${unsupportedCls}`.trim();
@@ -7451,6 +7529,7 @@ function isModalCloseBlocked(m: ModalMode): boolean {
   ) {
     return Boolean(m.saving);
   }
+  if (m.kind === "plugins") return Boolean(m.busy);
   if (m.kind === "settings") {
     return Boolean(m.saving || m.bridgeSaving || m.imSaving);
   }
@@ -7918,6 +7997,281 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
     `;
   }
+  if (modal.kind === "plugins") {
+    const pModal = modal;
+    const snap = pModal.snapshot;
+    const allowUnverified = snap?.allowUnverifiedPlugins ?? true;
+    const activeTab = !allowUnverified && pModal.tab === "import" ? "installed" : pModal.tab;
+    const installedList = snap?.installed ?? [];
+    const installedMap = new Map(installedList.map((p) => [p.id, p]));
+    const sourcesList = snap?.sources ?? [];
+    const marketList = pModal.market?.plugins ?? [];
+    const revokedMap = new Map((pModal.market?.revokedIds ?? []).map((r) => [r.id.toLowerCase(), r]));
+    const q = pModal.searchQuery.trim().toLowerCase();
+    const busyOrLoading = pModal.loading || pModal.busy;
+
+    const trustBadge = (trust: "official" | "verified" | "unverified") => {
+      if (trust === "official") return `<span class="plugin-trust-badge official">${tHtml("官方签名")}</span>`;
+      if (trust === "verified") return `<span class="plugin-trust-badge verified">${tHtml("官方精选")}</span>`;
+      return `<span class="plugin-trust-badge unverified">${tHtml("未验证")}</span>`;
+    };
+    const modeLabel = (mode: string) =>
+      mode === "protocol" ? t("原生协议") : mode === "local_bridge" ? t("本地桥") : t("网页隔离");
+
+    let bodyHtml = "";
+    if (pModal.loading) {
+      bodyHtml = `<div class="community-qr-placeholder"><div class="community-spinner"></div><span>${tHtml("正在加载插件列表…")}</span></div>`;
+    } else if (pModal.pendingConfirm) {
+      const pc = pModal.pendingConfirm;
+      bodyHtml = `
+        <div class="plugin-perm-box">
+          <div style="font-weight:600;font-size:14px">${tHtml("权限审查确认：{0}", escapeHtml(pc.name))} <span class="plugin-card-ver">v${escapeHtml(pc.version)}</span> ${trustBadge(pc.trustLevel)}</div>
+          <div>${tHtml("模式：{0}。安装前请核对以下域名与数据权限：", escapeHtml(modeLabel(pc.mode)))}</div>
+          <div><strong>${tHtml("允许访问域名 (allowedHosts)：")}</strong></div>
+          <div class="plugin-perm-hosts">
+            ${pc.allowedHosts.map((h) => `<span class="plugin-perm-host-chip">${escapeHtml(h)}</span>`).join("")}
+          </div>
+          ${
+            pc.cookieHosts.length > 0
+              ? `<div><strong>${tHtml("自动附带隔离 Cookie 域名 (cookieHosts)：")}</strong></div>
+                 <div class="plugin-perm-hosts">${pc.cookieHosts.map((h) => `<span class="plugin-perm-host-chip">${escapeHtml(h)}</span>`).join("")}</div>`
+              : `<div class="modal-hint">${tHtml("该插件不自动携带账号 Cookie，且无法读取全量 Cookie。")}</div>`
+          }
+          ${
+            pc.readableCookieNames.length > 0
+              ? `<div><strong>${tHtml("请求读取特定 Cookie（仅在需要 CSRF Header 时勾选）：")}</strong></div>
+                 <div style="display:flex;flex-wrap:wrap;gap:10px">
+                   ${pc.readableCookieNames
+                     .map(
+                       (ck) => `
+                     <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+                       <input type="checkbox" data-plugin-grant-cookie="${escapeHtml(ck)}" ${pc.grantedCookies.includes(ck) ? "checked" : ""} ${pModal.busy ? "disabled" : ""} />
+                       <code>${escapeHtml(ck)}</code>
+                     </label>`
+                     )
+                     .join("")}
+                 </div>`
+              : ""
+          }
+          ${
+            pc.allowLocalBridge
+              ? `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
+                   <input type="checkbox" id="plugin-grant-bridge-chk" ${pc.grantedLocalBridge ? "checked" : ""} ${pModal.busy ? "disabled" : ""} />
+                   <span>${tHtml("允许该插件请求本机回环协议桥（127.0.0.1 / localhost）")}</span>
+                 </label>`
+              : ""
+          }
+          ${
+            pc.trustLevel === "unverified"
+              ? `<div class="modal-hint" style="color:#b45309">${tHtml("未验证来源插件未经过官方签名审查，请仅安装来自可信作者的插件包。")}</div>`
+              : ""
+          }
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px">
+            <button id="plugin-confirm-cancel-btn" class="btn" type="button" ${pModal.busy ? "disabled" : ""}>${tHtml("返回")}</button>
+            <button id="plugin-confirm-install-btn" class="btn primary" type="button" ${pModal.busy ? "disabled" : ""}>${pModal.busy ? t("安装中...") : t("确认授权并安装")}</button>
+          </div>
+        </div>
+      `;
+    } else if (activeTab === "installed") {
+      const filtered = q
+        ? installedList.filter(
+            (p) =>
+              p.manifest.name.toLowerCase().includes(q) ||
+              p.id.toLowerCase().includes(q) ||
+              p.manifest.description.toLowerCase().includes(q)
+          )
+        : installedList;
+      bodyHtml =
+        filtered.length === 0
+          ? `<div class="modal-hint">${tHtml("暂未安装任何 Agent 插件，可切到「插件市场」浏览或从本地导入。")}</div>`
+          : `<div class="plugins-scroll-list">
+              ${filtered
+                .map((p) => {
+                  const hostsText = (p.manifest.permissions.allowedHosts ?? []).join(", ");
+                  return `
+                    <div class="plugin-card ${p.revoked ? "is-revoked" : ""}">
+                      <div class="plugin-card-top">
+                        <div>
+                          <div class="plugin-card-title-row">
+                            <span class="plugin-card-name">${escapeHtml(p.manifest.name)}</span>
+                            <span class="plugin-card-ver">v${escapeHtml(p.version)}</span>
+                            ${trustBadge(p.trustLevel)}
+                            <span class="plugin-card-ver">${escapeHtml(modeLabel(p.manifest.mode))}</span>
+                            ${p.revoked ? `<span class="plugin-trust-badge revoked">${tHtml("已吊销下架")}</span>` : ""}
+                            ${!p.platformSupported ? `<span class="plugin-trust-badge unverified">${tHtml("当前平台不支持")}</span>` : ""}
+                          </div>
+                          <div class="plugin-card-desc">${escapeHtml(p.manifest.description || p.manifest.entryUrl)}</div>
+                        </div>
+                        <div class="plugin-card-actions">
+                          ${
+                            p.sourceKind === "dev_dir"
+                              ? `<button class="mini-btn" data-plugin-reload="${escapeHtml(p.id)}" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("热重载")}</button>`
+                              : ""
+                          }
+                          ${
+                            !p.revoked
+                              ? `<button class="mini-btn ${p.enabled ? "" : "primary"}" data-plugin-toggle="${escapeHtml(p.id)}" data-plugin-next="${p.enabled ? "0" : "1"}" type="button" ${busyOrLoading ? "disabled" : ""}>${p.enabled ? t("停用") : t("启用")}</button>`
+                              : ""
+                          }
+                          <button class="mini-btn danger" data-plugin-uninstall="${escapeHtml(p.id)}" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("卸载")}</button>
+                        </div>
+                      </div>
+                      <div class="plugin-card-meta">
+                        <span>ID: <code>${escapeHtml(p.id)}</code></span>
+                        <span>${tHtml("域名：")}${escapeHtml(hostsText || "-")}</span>
+                      </div>
+                      ${
+                        p.revoked
+                          ? `<div class="update-error-box" style="margin:0">${tHtml("已被远程熔断停用：{0}，请立即卸载。", escapeHtml(p.revokeReason || "安全风险"))}</div>`
+                          : ""
+                      }
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>`;
+    } else if (activeTab === "market") {
+      const sourceSelectHtml = allowUnverified
+        ? `
+          <select id="plugin-market-source-select" class="modal-input" style="max-width:220px" ${busyOrLoading ? "disabled" : ""}>
+            <option value="" ${!pModal.selectedSourceUrl ? "selected" : ""}>${tHtml("官方签名市场")}</option>
+            ${sourcesList
+              .filter((s) => s.enabled)
+              .map(
+                (s) =>
+                  `<option value="${escapeHtml(s.url)}" ${pModal.selectedSourceUrl === s.url ? "selected" : ""}>${escapeHtml(s.name)} (${t("第三方")})</option>`
+              )
+              .join("")}
+          </select>
+        `
+        : "";
+      const filteredMarket = q
+        ? marketList.filter(
+            (m) =>
+              m.name.toLowerCase().includes(q) ||
+              m.id.toLowerCase().includes(q) ||
+              m.description.toLowerCase().includes(q)
+          )
+        : marketList;
+      bodyHtml = `
+        <div class="sync-inline-row">
+          ${sourceSelectHtml}
+          <input id="plugin-market-search" class="modal-input" placeholder="${tHtml("搜索插件名称或 ID...")}" value="${escapeHtml(pModal.searchQuery)}" />
+          <button id="plugin-market-refresh-btn" class="btn" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("刷新")}</button>
+        </div>
+        ${
+          !pModal.selectedSourceUrl && snap && !snap.officialMarketConfigured
+            ? `<div class="modal-hint">${tHtml("当前构建未配置官方市场服务地址，可在「导入与开发」中导入本地插件包或订阅源。")}</div>`
+            : filteredMarket.length === 0
+              ? `<div class="modal-hint">${tHtml("当前源暂无可安装插件，欢迎向官方插件仓库提交 PR 上架。")}</div>`
+              : `<div class="plugins-scroll-list">
+                  ${filteredMarket
+                    .map((item) => {
+                      const inst = installedMap.get(item.id);
+                      const isRevoked = revokedMap.has(item.id.toLowerCase());
+                      const btnLabel = isRevoked
+                        ? t("已下架")
+                        : !item.platformSupported
+                          ? t("不支持当前平台")
+                          : inst
+                            ? inst.version === item.version
+                              ? t("重新安装")
+                              : t("升级至 v{0}", item.version)
+                            : t("安装");
+                      return `
+                        <div class="plugin-card ${isRevoked ? "is-revoked" : ""}">
+                          <div class="plugin-card-top">
+                            <div>
+                              <div class="plugin-card-title-row">
+                                <span class="plugin-card-name">${escapeHtml(item.name)}</span>
+                                <span class="plugin-card-ver">v${escapeHtml(item.version)}</span>
+                                ${trustBadge(item.trustLevel)}
+                                <span class="plugin-card-ver">${escapeHtml(modeLabel(item.mode))}</span>
+                              </div>
+                              <div class="plugin-card-desc">${escapeHtml(item.description || item.entryUrl)}</div>
+                            </div>
+                            <div class="plugin-card-actions">
+                              <button class="btn primary" data-plugin-market-install="${escapeHtml(item.id)}" type="button" ${busyOrLoading || !item.platformSupported || isRevoked ? "disabled" : ""}>${escapeHtml(btnLabel)}</button>
+                            </div>
+                          </div>
+                          <div class="plugin-card-meta">
+                            <span>${tHtml("作者：")}${escapeHtml(item.author.name || "-")}</span>
+                            <span>${tHtml("白名单：")}${escapeHtml((item.permissions.allowedHosts ?? []).join(", "))}</span>
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join("")}
+                </div>`
+        }
+      `;
+    } else {
+      bodyHtml = `
+        <div class="skill-editor-box">
+          <div style="font-weight:600;font-size:13px">${tHtml("1. 导入本地插件包（.dhpkg / .json）")}</div>
+          <div class="sync-inline-row">
+            <input id="plugin-import-path" class="modal-input" placeholder="${tHtml("输入本地 .dhpkg 或单文件 .json 绝对路径...")}" value="${escapeHtml(pModal.importPathDraft)}" ${busyOrLoading ? "disabled" : ""} />
+            <button id="plugin-import-btn" class="btn primary" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("导入")}</button>
+          </div>
+          ${
+            !isMobilePlatform(state.platform)
+              ? `
+                <div style="font-weight:600;font-size:13px;margin-top:6px">${tHtml("2. 挂载本地开发目录（热重载调试）")}</div>
+                <div class="sync-inline-row">
+                  <input id="plugin-dev-dir" class="modal-input" placeholder="${tHtml("包含 manifest.json 的开发目录路径...")}" value="${escapeHtml(pModal.devDirDraft)}" ${busyOrLoading ? "disabled" : ""} />
+                  <button id="plugin-dev-mount-btn" class="btn" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("挂载目录")}</button>
+                </div>
+              `
+              : ""
+          }
+          <div style="font-weight:600;font-size:13px;margin-top:6px">${tHtml("3. 订阅第三方插件源（HTTPS index.json，标为未验证）")}</div>
+          <div class="sync-inline-row">
+            <input id="plugin-source-name" class="modal-input" style="max-width:160px" placeholder="${tHtml("源名称")}" value="${escapeHtml(pModal.sourceNameDraft)}" ${busyOrLoading ? "disabled" : ""} />
+            <input id="plugin-source-url" class="modal-input" placeholder="${tHtml("https://.../index.json")}" value="${escapeHtml(pModal.sourceUrlDraft)}" ${busyOrLoading ? "disabled" : ""} />
+            <button id="plugin-source-add-btn" class="btn" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("添加源")}</button>
+          </div>
+          ${
+            sourcesList.length > 0
+              ? `<div class="ext-agent-list" style="margin-top:6px">
+                  ${sourcesList
+                    .map(
+                      (s) => `
+                    <div class="ext-agent-item">
+                      <div class="ext-agent-main">
+                        <div class="ext-agent-title"><span>${escapeHtml(s.name)}</span></div>
+                        <div class="ext-agent-sub">${escapeHtml(s.url)}</div>
+                      </div>
+                      <button class="mini-btn danger" data-plugin-source-remove="${escapeHtml(s.id)}" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("移除")}</button>
+                    </div>`
+                    )
+                    .join("")}
+                </div>`
+              : ""
+          }
+        </div>
+      `;
+    }
+
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card plugins-modal-card">
+          <div class="modal-title">🧩 ${tHtml("Agent 插件系统")}</div>
+          <div class="modal-desc">${tHtml("通过安装官方精选或社区插件扩展新 AI 平台，内置代理池、账号隔离、群聊与 Pro 画布/网关自动兼容。")}</div>
+          <div class="plugins-tabs-bar">
+            <button class="lg-topbar-chip ${activeTab === "installed" ? "active" : ""}" data-plugins-tab="installed" type="button">${tHtml("已安装 ({0})", installedList.length)}</button>
+            <button class="lg-topbar-chip ${activeTab === "market" ? "active" : ""}" data-plugins-tab="market" type="button">${tHtml("插件市场")}</button>
+            ${allowUnverified ? `<button class="lg-topbar-chip ${activeTab === "import" ? "active" : ""}" data-plugins-tab="import" type="button">${tHtml("导入与开发")}</button>` : ""}
+          </div>
+          ${bodyHtml}
+          ${pModal.notice ? `<div class="modal-hint" style="color:#059669">${escapeHtml(pModal.notice)}</div>` : ""}
+          ${pModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(pModal.error))}</div>` : ""}
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn primary" type="button" ${pModal.busy ? "disabled" : ""}>${tHtml("关闭")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
   if (modal.kind === "sponsor") {
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
@@ -8078,9 +8432,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                               ? t("小豆")
                               : acc.providerId === "dot"
                                 ? "Dot"
-                                : acc.providerId === "gemini"
-                                  ? "Gemini"
-                                  : acc.providerId;
+                                : acc.providerId;
                     const isCustom = isCustomProviderId(acc.providerId);
                     const authLabel = isCustom
                       ? t("免校验")
@@ -8672,14 +9024,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         ${(() => {
           if (modal.translationEngine !== "muse_side_chat") return "";
           const selectedUuids = modal.translationMuseUuids;
-          const protoProviders = new Set(["muse", "hark", "cue", "xiaodou", "dot", "gemini"]);
+          const protoProviders = new Set(["muse", "hark", "cue", "xiaodou", "dot"]);
           const providerTagMap: Record<string, string> = {
             muse: "Muse",
             hark: "Hark",
             cue: "Cue",
             xiaodou: t("小豆"),
             dot: "Dot",
-            gemini: "Gemini",
           };
           const items: Array<{ id: string; tag: string; label: string }> = [];
           for (const a of state.accounts) {
@@ -12688,6 +13039,15 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             <span class="me-cell-val">${(state.customProviders ?? []).length}</span>
             <span class="me-cell-arrow">›</span>
           </button>
+          <button id="open-plugins-btn" class="me-cell" type="button">
+            <span class="me-cell-icon">🧩</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("Agent 插件 / 适配器")}</span>
+              <span class="me-cell-sub">${tHtml("安装官方或社区 AI 适配包，扩展新平台与协议")}</span>
+            </span>
+            <span class="me-cell-val">${(state.providers ?? []).filter((p) => p.isPlugin).length}</span>
+            <span class="me-cell-arrow">›</span>
+          </button>
           <button id="open-notes-mobile-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_NOTEBOOK_SM}</span>
             <span class="me-cell-main">
@@ -12862,7 +13222,11 @@ function renderDesktopControlFloatingBar(): string {
 
 function usesNativeDirectStage(acc: AccountRecord | undefined): boolean {
   if (!acc) return false;
-  if (acc.providerId === "cue" || acc.providerId === "dot" || acc.providerId === "gemini") return true;
+  if (acc.providerId === "cue" || acc.providerId === "dot") return true;
+  if (acc.providerId.startsWith("plugin.")) {
+    const prov = snapshot?.providers.find((p) => p.id === acc.providerId);
+    if (prov && (prov.pluginMode === "protocol" || prov.pluginMode === "local_bridge")) return true;
+  }
   if (acc.providerId === "xiaodou") {
     return Boolean(acc.lightweightChat) || isMobilePlatform(snapshot?.platform);
   }
@@ -13584,8 +13948,10 @@ function renderNativeDirectStageCard(
   const isCue = acc.providerId === "cue";
   const isXiaodou = acc.providerId === "xiaodou";
   const isDot = acc.providerId === "dot";
-  const isGemini = acc.providerId === "gemini";
-  const isPureNative = isCue || isXiaodou || isDot || isGemini;
+  const isPluginProto = Boolean(
+    provider.isPlugin && (provider.pluginMode === "protocol" || provider.pluginMode === "local_bridge")
+  );
+  const isPureNative = isCue || isXiaodou || isDot || isPluginProto;
   const canSwitchWebView = !isPureNative || (isXiaodou && !isMobilePlatform(state.platform));
   const supportsNativeSheet =
     state.platform === "macos" ||
@@ -13641,17 +14007,17 @@ function renderNativeDirectStageCard(
       `
       : "";
 
-  const geminiPasteSection =
-    isGemini && geminiShowCookiePaste
+  const pluginPasteSection =
+    isPluginProto && pluginShowCookiePaste
       ? `
         <div class="cue-token-box">
           <div class="cue-token-head">
-            <span>${tHtml("导入 / 更新 Gemini Cookie")}</span>
-            <button id="gemini-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("收起")}</button>
+            <span>${tHtml("导入 / 更新插件账号 Cookie")}</span>
+            <button id="plugin-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("收起")}</button>
           </div>
-          <textarea id="gemini-cookie-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴包含 __Secure-1PSID / __Secure-1PSIDTS 的 Cookie（Header / Netscape / JSON）")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(geminiCookieDraft)}</textarea>
+          <textarea id="plugin-cookie-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴 Cookie Header、Netscape cookies.txt 或 JSON 数组...")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(pluginCookieDraft)}</textarea>
           <div class="cue-token-actions">
-            <button id="gemini-import-cookie-btn" class="btn mini-test-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("验证并更新")}</button>
+            <button id="plugin-import-cookie-btn" class="btn mini-test-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("验证并更新")}</button>
           </div>
         </div>
       `
@@ -13822,8 +14188,8 @@ function renderNativeDirectStageCard(
           ? `<div class="cue-direct-drawer">${pasteSection}</div>`
           : isDot && dotShowManualPaste
             ? `<div class="cue-direct-drawer">${dotPasteSection}</div>`
-            : isGemini && geminiShowCookiePaste
-              ? `<div class="cue-direct-drawer">${geminiPasteSection}</div>`
+            : isPluginProto && pluginShowCookiePaste
+              ? `<div class="cue-direct-drawer">${pluginPasteSection}</div>`
               : "",
       emptyTitle: isPureNative
         ? t("{0} 原生单聊已就绪", localizeProviderShortName(provider))
@@ -13834,8 +14200,8 @@ function renderNativeDirectStageCard(
           ? t("已直连小豆 App 原生协议，支持实时流式单聊与多 Agent 群聊协作；无需打开任何网页。")
           : isDot
             ? t("已通过 OpenAI 官方 OAuth 授权直连 ChatGPT Dot，支持实时流式单聊与多 AI 群聊协同；无需打开网页。")
-            : isGemini
-              ? t("已接入 Gemini 原生协议（无内置 WebView 避免封控），支持流式对话、附件上传、多图生成与群聊协同。")
+            : isPluginProto
+              ? t("已接入 {0} 插件原生协议通道，代理池与 Cookie 隔离已自动生效，可直接单聊或加入群聊。", localizeProviderShortName(provider))
               : t("当前已关闭右侧网页视图以节省内存并避免跳转遮挡；涉及授权确认或复杂网页操作时，可随时点击右上角「切回网页端」。"),
       isModal,
       canSwitchWebView,
@@ -13847,74 +14213,33 @@ function renderNativeDirectStageCard(
             ? `<button id="xiaodou-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
             : isDot
               ? `<button id="dot-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
-              : isGemini
-                ? `<button id="gemini-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
+              : isPluginProto
+                ? `<button id="plugin-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
                 : "",
     });
   }
 
-  if (isGemini) {
-    const isWaiting = state.geminiBrowserWaitingUuid === acc.uuid;
-    const isMobile = isMobilePlatform(state.platform);
-    const geminiManualBoxHtml =
-      geminiShowCookiePaste || isMobile
-        ? `
-          <div class="cue-token-box">
-            <div class="cue-token-head">
-              <span>${tHtml("导入 Cookie（需含 __Secure-1PSID / __Secure-1PSIDTS）")}</span>
-              ${!isMobile ? `<button id="gemini-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("收起")}</button>` : ""}
-            </div>
-            <textarea id="gemini-cookie-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴 Cookie 请求头（__Secure-1PSID=...; __Secure-1PSIDTS=...）、Netscape cookies.txt 或 JSON 数组...")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(geminiCookieDraft)}</textarea>
-            <div class="cue-stage-actions">
-              <button id="gemini-import-cookie-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("导入 Cookie 并验证")}</button>
-              ${isMobile ? `<button id="gemini-open-browser-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("在外部浏览器打开 Gemini")}</button>` : ""}
-            </div>
-          </div>
-        `
-        : "";
+  if (isPluginProto) {
     return `
-      <div class="${isModal ? "modal-card cue-stage-modal" : "stage-card cue-stage-card"}" data-gemini-uuid="${escapeHtml(acc.uuid)}">
-        ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${tHtml("Gemini · 原生协议账号")}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("关闭")}">✕</button></div>` : ""}
-        ${
-          isWaiting
-            ? `<div class="stage-logo-orbit"><span class="stage-orbit-ring"></span>${avatarHtml}</div>`
-            : avatarHtml
-        }
+      <div class="${isModal ? "modal-card cue-stage-modal" : "stage-card cue-stage-card"}">
+        ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${escapeHtml(localizeProviderName(provider))}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("关闭")}">✕</button></div>` : ""}
+        ${avatarHtml}
         <div class="cue-stage-heading">
           <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
           ${authBadge}
         </div>
-        <div class="placeholder-desc">
-          ${
-            isMobile
-              ? t("为防止内置 WebView 触发 Google 风控封号，Gemini 采用纯原生协议直连。请在系统浏览器登录 gemini.google.com 后导入 Cookie 接入，建议固定代理线路使用。")
-              : isWaiting
-                ? t("已在系统默认浏览器打开 Google 账号选择页，选择已登录账号进入 Gemini 后将自动回填 Cookie。")
-                : t("为防止内置 WebView 触发 Google 风控封号，Gemini 采用纯原生协议直连。点击下方按钮将在系统默认浏览器打开 Google 账号选择页，可直接选择已登录账号并自动回填 Cookie。")
-          }
-        </div>
-        ${isWaiting ? `<div class="progress-track"><div class="progress-bar"></div></div>` : ""}
+        <div class="placeholder-desc">${tHtml("该账号运行在 {0} 插件原生协议沙箱中；请先导入登录 Cookie 完成授权，或在其他已登录设备上通过云同步自动下发登录态。", escapeHtml(localizeProviderShortName(provider)))}</div>
         <div class="cue-meta-rows">
           ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
         </div>
         ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
-        ${
-          !isMobile
-            ? `
-              <div class="cue-stage-actions">
-                ${
-                  isWaiting
-                    ? `<button id="gemini-start-browser-login-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重新打开登录页")}</button>
-                       <button id="gemini-cancel-browser-login-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("取消等待")}</button>`
-                    : `<button id="gemini-start-browser-login-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("正在启动登录浏览器...") : t("在外部浏览器登录 Gemini")}</button>
-                       <button id="gemini-toggle-paste-btn" class="btn" type="button">${tHtml("手动粘贴 Cookie")}</button>`
-                }
-              </div>
-              ${isWaiting && !geminiShowCookiePaste ? `<div class="cue-stage-actions"><button id="gemini-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("无法自动吸取？手动粘贴 Cookie")}</button></div>` : ""}
-            `
-            : ""
-        }
-        ${geminiManualBoxHtml}
+        <div class="cue-token-box">
+          <div class="cue-token-head"><span>${tHtml("导入 Cookie 完成授权")}</span></div>
+          <textarea id="plugin-cookie-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴 Cookie Header、Netscape cookies.txt 或 JSON 数组...")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(pluginCookieDraft)}</textarea>
+          <div class="cue-stage-actions">
+            <button id="plugin-import-cookie-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("导入 Cookie 并验证")}</button>
+          </div>
+        </div>
         <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button></div>
       </div>
     `;
@@ -14241,31 +14566,22 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
     }
   }
 
-  if (provider.id === "gemini" && state.activeAccount?.providerId === "gemini") {
-    const activeGemini = state.accounts.find(
-      (a) => a.providerId === "gemini" && a.uuid === state.activeAccount?.uuid
-    );
-    if (activeGemini && usesNativeDirectStage(activeGemini)) {
-      if (activeGemini.authState === "authenticated") {
-        return renderNativeDirectStageCard(state, provider, activeGemini, false);
-      }
-      return `
-        <main class="right-placeholder">
-          ${renderNativeDirectStageCard(state, provider, activeGemini, false)}
-        </main>
-      `;
-    }
-  }
-
   if (
-    (provider.id === "hark" || provider.id === "muse") &&
+    (provider.id === "hark" || provider.id === "muse" || provider.isPlugin) &&
     state.activeAccount?.providerId === provider.id
   ) {
     const activeAcc = state.accounts.find(
       (a) => a.providerId === provider.id && a.uuid === state.activeAccount?.uuid
     );
     if (usesNativeDirectStage(activeAcc)) {
-      return renderNativeDirectStageCard(state, provider, activeAcc!, false);
+      if (activeAcc?.authState === "authenticated") {
+        return renderNativeDirectStageCard(state, provider, activeAcc, false);
+      }
+      return `
+        <main class="right-placeholder">
+          ${renderNativeDirectStageCard(state, provider, activeAcc!, false)}
+        </main>
+      `;
     }
   }
 
@@ -14479,7 +14795,6 @@ function memberProviderTag(providerId: string): string {
   if (providerId === "cue") return "Cue";
   if (providerId === "xiaodou") return t("小豆");
   if (providerId === "dot") return "Dot";
-  if (providerId === "gemini") return "Gemini";
   if (providerId === "api") return "API";
   if (providerId === "cli") return "CLI";
   return providerId;
@@ -16006,7 +16321,12 @@ function render(): void {
     "cue-direct-input",
     "direct-search-input",
     "cue-token-input",
-    "gemini-cookie-input",
+    "plugin-cookie-input",
+    "plugin-market-search",
+    "plugin-import-path",
+    "plugin-dev-dir",
+    "plugin-source-name",
+    "plugin-source-url",
     "mobile-messages-search",
     "mobile-contact-search",
     "desktop-search-input",
@@ -17630,6 +17950,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           entryUrlDraft: "",
           allowedHostsDraft: "",
         });
+      } else if (action === "plugins") {
+        await openPluginsModal("installed");
       } else if (action === "external") {
         await openExternalAgentsModal();
       } else if (action === "proxy-pool-create") {
@@ -18194,6 +18516,375 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#topbar-thanks-btn")?.addEventListener("click", () => {
     if (modal.kind !== "none") return;
     void openSpecialThanksModal(false);
+  });
+
+  document.querySelector("#topbar-plugins-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "none") return;
+    void openPluginsModal("installed");
+  });
+
+  document.querySelector("#open-plugins-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "none") return;
+    void openPluginsModal("installed");
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-plugins-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "plugins" || modal.loading || modal.busy) return;
+      const tab = btn.dataset.pluginsTab as "installed" | "market" | "import" | undefined;
+      if (!tab) return;
+      modal.tab = tab;
+      modal.pendingConfirm = null;
+      modal.error = undefined;
+      render();
+    });
+  });
+
+  document.querySelector<HTMLInputElement>("#plugin-market-search")?.addEventListener("input", (ev) => {
+    if (modal.kind === "plugins") {
+      modal.searchQuery = (ev.currentTarget as HTMLInputElement).value;
+      render();
+    }
+  });
+  document.querySelector<HTMLInputElement>("#plugin-import-path")?.addEventListener("input", (ev) => {
+    if (modal.kind === "plugins") modal.importPathDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector<HTMLInputElement>("#plugin-dev-dir")?.addEventListener("input", (ev) => {
+    if (modal.kind === "plugins") modal.devDirDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector<HTMLInputElement>("#plugin-source-name")?.addEventListener("input", (ev) => {
+    if (modal.kind === "plugins") modal.sourceNameDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+  document.querySelector<HTMLInputElement>("#plugin-source-url")?.addEventListener("input", (ev) => {
+    if (modal.kind === "plugins") modal.sourceUrlDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+
+  const refreshPluginsMarket = async (force: boolean) => {
+    if (modal.kind !== "plugins" || modal.busy) return;
+    modal.loading = true;
+    modal.error = undefined;
+    render();
+    try {
+      const mkt = await invoke<PluginMarketIndexSnapshot>("fetch_plugin_market_index", {
+        sourceUrl: modal.selectedSourceUrl || null,
+        force,
+      });
+      const snap = await invoke<AgentPluginsSnapshot>("get_agent_plugins_snapshot");
+      if (modal.kind === "plugins") {
+        modal.market = mkt;
+        modal.snapshot = snap;
+      }
+    } catch (err) {
+      if (modal.kind === "plugins") modal.error = String(err);
+    } finally {
+      if (modal.kind === "plugins") {
+        modal.loading = false;
+        render();
+      }
+    }
+  };
+
+  document.querySelector<HTMLSelectElement>("#plugin-market-source-select")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "plugins") return;
+    modal.selectedSourceUrl = (ev.currentTarget as HTMLSelectElement).value;
+    void refreshPluginsMarket(true);
+  });
+  document.querySelector("#plugin-market-refresh-btn")?.addEventListener("click", () => {
+    void refreshPluginsMarket(true);
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-plugin-toggle]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "plugins" || modal.busy) return;
+      const pluginId = btn.dataset.pluginToggle;
+      const nextEnabled = btn.dataset.pluginNext === "1";
+      if (!pluginId) return;
+      modal.busy = true;
+      modal.error = undefined;
+      render();
+      try {
+        const nextSnap = await invoke<AgentPluginsSnapshot>("set_agent_plugin_enabled", {
+          pluginId,
+          enabled: nextEnabled,
+        });
+        if (modal.kind === "plugins") {
+          modal.snapshot = nextSnap;
+          modal.notice = nextEnabled ? t("插件已启用") : t("插件已停用");
+        }
+      } catch (err) {
+        if (modal.kind === "plugins") modal.error = String(err);
+      } finally {
+        if (modal.kind === "plugins") {
+          modal.busy = false;
+          render();
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-plugin-reload]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "plugins" || modal.busy) return;
+      const pluginId = btn.dataset.pluginReload;
+      if (!pluginId) return;
+      modal.busy = true;
+      modal.error = undefined;
+      render();
+      try {
+        const nextSnap = await invoke<AgentPluginsSnapshot>("reload_dev_agent_plugin", { pluginId });
+        if (modal.kind === "plugins") {
+          modal.snapshot = nextSnap;
+          modal.notice = t("开发插件已热重载");
+        }
+      } catch (err) {
+        if (modal.kind === "plugins") modal.error = String(err);
+      } finally {
+        if (modal.kind === "plugins") {
+          modal.busy = false;
+          render();
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-plugin-uninstall]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "plugins" || modal.busy) return;
+      const pluginId = btn.dataset.pluginUninstall;
+      if (!pluginId) return;
+      modal.busy = true;
+      modal.error = undefined;
+      render();
+      try {
+        const nextSnap = await invoke<AgentPluginsSnapshot>("uninstall_agent_plugin", { pluginId });
+        if (modal.kind === "plugins") {
+          modal.snapshot = nextSnap;
+          modal.notice = t("插件已卸载");
+        }
+      } catch (err) {
+        if (modal.kind === "plugins") modal.error = String(err);
+      } finally {
+        if (modal.kind === "plugins") {
+          modal.busy = false;
+          render();
+        }
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-plugin-market-install]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "plugins" || modal.busy || !modal.market) return;
+      const pid = btn.dataset.pluginMarketInstall;
+      const item = modal.market.plugins.find((p) => p.id === pid);
+      if (!item) return;
+      modal.pendingConfirm = {
+        action: "market",
+        pluginId: item.id,
+        sourceUrl: modal.selectedSourceUrl || undefined,
+        name: item.name,
+        version: item.version,
+        trustLevel: item.trustLevel,
+        mode: item.mode,
+        allowedHosts: item.permissions.allowedHosts ?? [],
+        cookieHosts: item.permissions.cookieHosts ?? [],
+        readableCookieNames: item.auth.readableCookieNames ?? [],
+        allowLocalBridge: Boolean(item.permissions.allowLocalBridge),
+        grantedCookies: [],
+        grantedLocalBridge: false,
+      };
+      modal.error = undefined;
+      render();
+    });
+  });
+
+  document.querySelectorAll<HTMLInputElement>("[data-plugin-grant-cookie]").forEach((chk) => {
+    chk.addEventListener("change", () => {
+      if (modal.kind !== "plugins" || !modal.pendingConfirm) return;
+      const ck = chk.dataset.pluginGrantCookie ?? "";
+      if (!ck) return;
+      const set = new Set(modal.pendingConfirm.grantedCookies);
+      if (chk.checked) set.add(ck);
+      else set.delete(ck);
+      modal.pendingConfirm.grantedCookies = Array.from(set);
+    });
+  });
+  document.querySelector<HTMLInputElement>("#plugin-grant-bridge-chk")?.addEventListener("change", (ev) => {
+    if (modal.kind === "plugins" && modal.pendingConfirm) {
+      modal.pendingConfirm.grantedLocalBridge = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
+  document.querySelector("#plugin-confirm-cancel-btn")?.addEventListener("click", () => {
+    if (modal.kind === "plugins" && !modal.busy) {
+      modal.pendingConfirm = null;
+      render();
+    }
+  });
+  document.querySelector("#plugin-confirm-install-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "plugins" || modal.busy || !modal.pendingConfirm) return;
+    const pc = modal.pendingConfirm;
+    const granted: GrantedPluginPermissions = {
+      readableCookies: pc.grantedCookies,
+      allowLocalBridge: pc.grantedLocalBridge,
+    };
+    modal.busy = true;
+    modal.error = undefined;
+    render();
+    try {
+      let nextSnap: AgentPluginsSnapshot;
+      if (pc.action === "market") {
+        nextSnap = await invoke<AgentPluginsSnapshot>("install_agent_plugin_from_market", {
+          pluginId: pc.pluginId,
+          sourceUrl: pc.sourceUrl ?? null,
+          granted,
+        });
+      } else if (pc.action === "import") {
+        nextSnap = await invoke<AgentPluginsSnapshot>("import_agent_plugin_package", {
+          filePath: pc.filePath,
+          granted,
+        });
+      } else {
+        nextSnap = await invoke<AgentPluginsSnapshot>("mount_dev_agent_plugin", {
+          dirPath: pc.dirPath,
+          granted,
+        });
+      }
+      if (modal.kind === "plugins") {
+        modal.snapshot = nextSnap;
+        modal.pendingConfirm = null;
+        modal.tab = "installed";
+        modal.notice = t("插件「{0}」安装成功", pc.name);
+      }
+    } catch (err) {
+      if (modal.kind === "plugins") modal.error = String(err);
+    } finally {
+      if (modal.kind === "plugins") {
+        modal.busy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#plugin-import-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "plugins" || modal.busy) return;
+    const fp = modal.importPathDraft.trim();
+    if (!fp) {
+      modal.error = t("请先输入插件包文件路径");
+      render();
+      return;
+    }
+    modal.busy = true;
+    modal.error = undefined;
+    render();
+    try {
+      const nextSnap = await invoke<AgentPluginsSnapshot>("import_agent_plugin_package", {
+        filePath: fp,
+        granted: { readableCookies: [], allowLocalBridge: false },
+      });
+      if (modal.kind === "plugins") {
+        modal.snapshot = nextSnap;
+        modal.importPathDraft = "";
+        modal.tab = "installed";
+        modal.notice = t("已导入本地插件包（高敏权限默认关闭）");
+      }
+    } catch (err) {
+      if (modal.kind === "plugins") modal.error = String(err);
+    } finally {
+      if (modal.kind === "plugins") {
+        modal.busy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#plugin-dev-mount-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "plugins" || modal.busy) return;
+    const dp = modal.devDirDraft.trim();
+    if (!dp) {
+      modal.error = t("请先输入开发目录路径");
+      render();
+      return;
+    }
+    modal.busy = true;
+    modal.error = undefined;
+    render();
+    try {
+      const nextSnap = await invoke<AgentPluginsSnapshot>("mount_dev_agent_plugin", {
+        dirPath: dp,
+        granted: { readableCookies: [], allowLocalBridge: false },
+      });
+      if (modal.kind === "plugins") {
+        modal.snapshot = nextSnap;
+        modal.devDirDraft = "";
+        modal.tab = "installed";
+        modal.notice = t("已挂载本地开发目录");
+      }
+    } catch (err) {
+      if (modal.kind === "plugins") modal.error = String(err);
+    } finally {
+      if (modal.kind === "plugins") {
+        modal.busy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelector("#plugin-source-add-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "plugins" || modal.busy) return;
+    const name = modal.sourceNameDraft.trim();
+    const url = modal.sourceUrlDraft.trim();
+    if (!name || !url) {
+      modal.error = t("请输入源名称和 HTTPS 地址");
+      render();
+      return;
+    }
+    modal.busy = true;
+    modal.error = undefined;
+    render();
+    try {
+      const nextSnap = await invoke<AgentPluginsSnapshot>("upsert_third_party_plugin_source", { name, url });
+      if (modal.kind === "plugins") {
+        modal.snapshot = nextSnap;
+        modal.sourceNameDraft = "";
+        modal.sourceUrlDraft = "";
+        modal.notice = t("已添加第三方插件源");
+      }
+    } catch (err) {
+      if (modal.kind === "plugins") modal.error = String(err);
+    } finally {
+      if (modal.kind === "plugins") {
+        modal.busy = false;
+        render();
+      }
+    }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-plugin-source-remove]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "plugins" || modal.busy) return;
+      const sourceId = btn.dataset.pluginSourceRemove;
+      if (!sourceId) return;
+      modal.busy = true;
+      modal.error = undefined;
+      render();
+      try {
+        const nextSnap = await invoke<AgentPluginsSnapshot>("remove_third_party_plugin_source", { sourceId });
+        if (modal.kind === "plugins") {
+          modal.snapshot = nextSnap;
+          const curSourceUrl = modal.selectedSourceUrl;
+          if (curSourceUrl && !nextSnap.sources.some((s) => s.url === curSourceUrl)) {
+            modal.selectedSourceUrl = "";
+          }
+        }
+      } catch (err) {
+        if (modal.kind === "plugins") modal.error = String(err);
+      } finally {
+        if (modal.kind === "plugins") {
+          modal.busy = false;
+          render();
+        }
+      }
+    });
   });
 
   document.querySelector("#thanks-refresh-btn")?.addEventListener("click", () => {
@@ -22615,65 +23306,42 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
-    document.querySelector("#gemini-start-browser-login-btn")?.addEventListener("click", () => {
-      void runCueStageAction(async () => {
-        snapshot = await invoke<ManagerSnapshot>("start_gemini_browser_login", {
-          uuid: activeCueUuid,
-        });
-      });
-    });
-
-    document.querySelector("#gemini-cancel-browser-login-btn")?.addEventListener("click", () => {
-      void runCueStageAction(async () => {
-        snapshot = await invoke<ManagerSnapshot>("cancel_gemini_browser_login", {
-          uuid: activeCueUuid,
-        });
-      });
-    });
-
-    document.querySelector("#gemini-open-browser-btn")?.addEventListener("click", () => {
-      void invoke("open_external_url", { url: "https://gemini.google.com/app" }).catch((err) => {
-        cueStageError = String(err);
-        rerenderPreservingScroll();
-      });
-    });
-
-    document.querySelector("#gemini-toggle-paste-btn")?.addEventListener("click", () => {
-      geminiShowCookiePaste = !geminiShowCookiePaste;
+    document.querySelector("#plugin-toggle-paste-btn")?.addEventListener("click", () => {
+      pluginShowCookiePaste = !pluginShowCookiePaste;
       cueStageError = "";
       rerenderPreservingScroll();
     });
 
-    const geminiCookieInput = document.querySelector<HTMLTextAreaElement>("#gemini-cookie-input");
-    geminiCookieInput?.addEventListener("input", () => {
-      geminiCookieDraft = geminiCookieInput.value;
+    const pluginCookieInput = document.querySelector<HTMLTextAreaElement>("#plugin-cookie-input");
+    pluginCookieInput?.addEventListener("input", () => {
+      pluginCookieDraft = pluginCookieInput.value;
       cueStageError = "";
     });
 
-    document.querySelector("#gemini-import-cookie-btn")?.addEventListener("click", () => {
-      const raw = geminiCookieDraft.trim();
+    document.querySelector("#plugin-import-cookie-btn")?.addEventListener("click", () => {
+      const raw = pluginCookieDraft.trim();
       if (!raw) {
-        cueStageError = t("请先粘贴包含 __Secure-1PSID 的 Gemini Cookie");
+        cueStageError = t("请先粘贴登录 Cookie");
         rerenderPreservingScroll();
         return;
       }
       void runCueStageAction(async () => {
         snapshot = await invoke<ManagerSnapshot>("import_account_cookies", {
-          providerId: "gemini",
+          providerId: activeDirectPid,
           uuid: activeCueUuid,
           rawCookies: raw,
         });
-        geminiCookieDraft = "";
-        geminiShowCookiePaste = false;
+        pluginCookieDraft = "";
+        pluginShowCookiePaste = false;
       });
     });
 
-    document.querySelector("#gemini-logout-btn")?.addEventListener("click", () => {
+    document.querySelector("#plugin-logout-btn")?.addEventListener("click", () => {
       void runCueStageAction(async () => {
-        geminiCookieDraft = "";
-        geminiShowCookiePaste = false;
+        pluginCookieDraft = "";
+        pluginShowCookiePaste = false;
         snapshot = await invoke<ManagerSnapshot>("clear_account_data", {
-          providerId: "gemini",
+          providerId: activeDirectPid,
           uuid: activeCueUuid,
         });
       });
@@ -27105,6 +27773,7 @@ const INPUT_FORM_MODAL_KINDS: ReadonlySet<ModalMode["kind"]> = new Set([
   "rename",
   "settings",
   "custom-provider",
+  "plugins",
   "prompt-templates",
   "proxy-pool",
   "group-knowledge",

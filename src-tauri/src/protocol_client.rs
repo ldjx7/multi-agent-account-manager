@@ -663,7 +663,6 @@ pub fn is_provider_first_party_media_url(
     "cue" => &["manus.im", "cue.ai", "cue.im"],
     "hark" => &["hark.com", "hark.ai"],
     "dot" => &["openai.com", "chatgpt.com"],
-    "gemini" => &["gemini.google.com", "google.com", "googleusercontent.com", "lh3.googleusercontent.com"],
     "xiaodou" => &["doubao.com", "bytedance.com", "byteimg.com"],
     _ => &[],
   };

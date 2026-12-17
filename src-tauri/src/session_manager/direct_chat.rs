@@ -169,9 +169,12 @@ impl SessionManager {
     attachments: &[crate::protocol_client::DirectUploadAttachment],
     progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
   ) -> crate::protocol_client::ProtocolOutcome<crate::protocol_client::ProtocolReply> {
-    let dot_profile_dir = {
+    let (app_data_dir, dot_profile_dir) = {
       let locked = self.inner.lock().await;
-      locked.app_data_dir.join("profiles").join(&target_key.uuid)
+      (
+        locked.app_data_dir.clone(),
+        locked.app_data_dir.join("profiles").join(&target_key.uuid),
+      )
     };
     let cookie_header = match self.read_protocol_cookie_header_for_key(app, target_key).await {
       Ok(c) => c,
@@ -241,18 +244,6 @@ impl SessionManager {
         None,
       )
       .await
-    } else if target_key.provider_id.is_gemini() {
-      crate::protocol_gemini::send_and_stream_reply(
-        &dot_profile_dir,
-        &target_key.uuid,
-        proxy_url.as_ref(),
-        &cookie_header,
-        prompt,
-        attachments,
-        None,
-        progress_tx.clone(),
-      )
-      .await
     } else if target_key.provider_id.is_dot() {
       match crate::protocol_dot::send_and_stream_reply_with_meta(
         &dot_profile_dir,
@@ -285,9 +276,24 @@ impl SessionManager {
           approval,
         },
       }
+    } else if target_key.provider_id.is_plugin()
+      && crate::agent_plugins::is_protocol_capable(&target_key.provider_id)
+    {
+      crate::agent_plugins::send_plugin_protocol_reply(
+        &app_data_dir,
+        &target_key.provider_id,
+        &target_key.uuid,
+        proxy_url.as_ref(),
+        &cookie_header,
+        prompt,
+        attachments,
+        None,
+        progress_tx.clone(),
+      )
+      .await
     } else {
       crate::protocol_client::ProtocolOutcome::FallbackWebView(
-        "本地网关仅支持协议账号（Muse / Hark / Cue / 小豆 / Dot）".to_string(),
+        "本地网关仅支持协议账号（Muse / Hark / Cue / 小豆 / Dot / 协议插件）".to_string(),
       )
     };
 
@@ -310,7 +316,7 @@ impl SessionManager {
   pub(super) fn uses_native_direct_stage(acc: &AccountRecord) -> bool {
     acc.provider_id.is_cue()
       || acc.provider_id.is_dot()
-      || acc.provider_id.is_gemini()
+      || (acc.provider_id.is_plugin() && crate::agent_plugins::is_protocol_capable(&acc.provider_id))
       || (acc.provider_id.is_xiaodou() && (!cfg!(desktop) || acc.lightweight_chat))
       || (acc.auth_state == AuthState::Authenticated
         && (acc.provider_id.is_hark() || acc.provider_id.is_muse())
@@ -488,8 +494,8 @@ impl SessionManager {
     let Ok(u) = Url::parse(raw_url.trim()) else {
       return false;
     };
-    if provider_id.is_gemini() {
-      return u.scheme() == "gemini" && u.host_str().is_some();
+    if provider_id.is_plugin() {
+      return !raw_url.trim().is_empty();
     }
     if u.scheme() != "https" {
       return false;
@@ -769,62 +775,29 @@ impl SessionManager {
         }
         crate::protocol_client::ProtocolOutcome::NeedsApproval { .. } => Ok(self.get_snapshot().await),
       }
-    } else if key.provider_id.is_gemini() {
-      match crate::protocol_gemini::resolve_session_info(
-        &profile_dir,
-        &key.uuid,
-        proxy_url.as_ref(),
-        &cookie_header,
-        true,
-      )
-      .await
-      {
-        crate::protocol_client::ProtocolOutcome::Ok(st) => {
-          let resolved_id = st.email.or(st.display_name);
-          let _ = self
-            .apply_detected_metadata(
-              app,
-              key.clone(),
-              0,
-              resolved_id,
-              None,
-              st.avatar_url,
-              None,
-              None,
-              None,
-            )
-            .await;
-          let mut locked = self.inner.lock().await;
-          if emit_notice {
-            locked.notice = Some("已验证 Gemini 登录 Cookie 并同步账号状态".to_string());
-          }
-          let snap = Self::snapshot_from_locked(&locked);
-          drop(locked);
-          self.emit_snapshot(app, &snap);
-          Ok(snap)
+    } else if key.provider_id.is_plugin() && crate::agent_plugins::is_protocol_capable(&key.provider_id) {
+      if cookie_header.trim().is_empty() {
+        self.apply_logged_out_state(app, key, 0).await;
+        let mut locked = self.inner.lock().await;
+        if emit_notice {
+          locked.notice = Some("未检测到有效登录 Cookie，请先完成登录或导入 Cookie".to_string());
         }
-        crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
-          self.apply_logged_out_state(app, key, 0).await;
-          let mut locked = self.inner.lock().await;
-          if emit_notice {
-            locked.notice = Some(msg);
-          }
-          let snap = Self::snapshot_from_locked(&locked);
-          drop(locked);
-          self.emit_snapshot(app, &snap);
-          Ok(snap)
+        let snap = Self::snapshot_from_locked(&locked);
+        drop(locked);
+        self.emit_snapshot(app, &snap);
+        Ok(snap)
+      } else {
+        let _ = self
+          .apply_detected_metadata(app, key.clone(), 0, None, None, None, None, None, None)
+          .await;
+        let mut locked = self.inner.lock().await;
+        if emit_notice {
+          locked.notice = Some("已验证插件协议 Cookie 并同步账号状态".to_string());
         }
-        crate::protocol_client::ProtocolOutcome::FallbackWebView(err) => {
-          let mut locked = self.inner.lock().await;
-          if emit_notice {
-            locked.notice = Some(err);
-          }
-          let snap = Self::snapshot_from_locked(&locked);
-          drop(locked);
-          self.emit_snapshot(app, &snap);
-          Ok(snap)
-        }
-        crate::protocol_client::ProtocolOutcome::NeedsApproval { .. } => Ok(self.get_snapshot().await),
+        let snap = Self::snapshot_from_locked(&locked);
+        drop(locked);
+        self.emit_snapshot(app, &snap);
+        Ok(snap)
       }
     } else if key.provider_id.is_dot() {
       match crate::protocol_dot::resolve_session_info(
@@ -905,19 +878,18 @@ impl SessionManager {
   ) -> Result<ManagerSnapshot, String> {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    if provider_id.is_plugin() {
+      return Err("插件运行模式由插件包 manifest.mode 决定".to_string());
+    }
     if !provider_id.is_hark()
       && !provider_id.is_muse()
       && !provider_id.is_xiaodou()
       && !provider_id.is_dot()
-      && !provider_id.is_gemini()
     {
-      return Err("仅 Hark、Muse、Gemini 与小豆账号支持切换模式".to_string());
+      return Err("仅 Hark、Muse 与小豆账号支持切换模式".to_string());
     }
     if provider_id.is_dot() && !enabled {
       return Err("Dot 仅支持原生协议模式".to_string());
-    }
-    if provider_id.is_gemini() && !enabled {
-      return Err("Gemini 仅支持原生协议模式（避免 Google WebView 风控）".to_string());
     }
     if provider_id.is_xiaodou() && !enabled && !cfg!(desktop) {
       return Err("小豆网页模式仅支持桌面端".to_string());
@@ -1954,9 +1926,12 @@ impl SessionManager {
     use_muse_side_chat: bool,
     prog_tx: tokio::sync::mpsc::UnboundedSender<String>,
   ) -> DirectOutcomeData {
-    let dot_profile_dir = {
+    let (app_data_dir, dot_profile_dir) = {
       let locked = mgr.inner.lock().await;
-      locked.app_data_dir.join("profiles").join(&target_key.uuid)
+      (
+        locked.app_data_dir.clone(),
+        locked.app_data_dir.join("profiles").join(&target_key.uuid),
+      )
     };
     let cookie_header = match mgr
       .read_protocol_cookie_header_for_key(app_handle, target_key)
@@ -2061,9 +2036,12 @@ impl SessionManager {
         None,
       )
       .await
-    } else if target_key.provider_id.is_gemini() {
-      crate::protocol_gemini::send_and_stream_reply(
-        &dot_profile_dir,
+    } else if target_key.provider_id.is_plugin()
+      && crate::agent_plugins::is_protocol_capable(&target_key.provider_id)
+    {
+      crate::agent_plugins::send_plugin_protocol_reply(
+        &app_data_dir,
+        &target_key.provider_id,
         &target_key.uuid,
         proxy_url.as_ref(),
         &cookie_header,
@@ -2678,9 +2656,12 @@ impl SessionManager {
         return;
       }
 
-      let dot_profile_dir = {
+      let (app_data_dir, dot_profile_dir) = {
         let locked = mgr.inner.lock().await;
-        locked.app_data_dir.join("profiles").join(&key.uuid)
+        (
+          locked.app_data_dir.clone(),
+          locked.app_data_dir.join("profiles").join(&key.uuid),
+        )
       };
       let cookie_header = mgr
         .read_protocol_cookie_header_for_key(&app_handle, &key)
@@ -2697,8 +2678,6 @@ impl SessionManager {
             && crate::protocol_cue::extract_cue_token(&cookie_header).is_none())
           || (key.provider_id.is_xiaodou()
             && crate::protocol_xiaodou::extract_xiaodou_session(&cookie_header).is_none())
-          || (key.provider_id.is_gemini()
-            && !crate::protocol_gemini::has_gemini_auth_cookie(&cookie_header))
       };
       if missing_auth {
         if let Ok(mut map) = mgr.direct_inflight_cancels.lock() {
@@ -2710,8 +2689,6 @@ impl SessionManager {
           "请点击「打开系统浏览器登录」完成 OpenAI 授权".to_string()
         } else if key.provider_id.is_xiaodou() {
           "缺少小豆（豆包）登录 Cookie，请切回网页登录或导入 Cookie".to_string()
-        } else if key.provider_id.is_gemini() {
-          "缺少 Gemini 登录 Cookie（需包含 __Secure-1PSID），请导入 Cookie".to_string()
         } else {
           "未读取到登录 Cookie，请切回网页端刷新或重新登录".to_string()
         };
@@ -2835,14 +2812,17 @@ impl SessionManager {
               None,
             )
             .await
-          } else if key.provider_id.is_gemini() {
-            let g_prompt = context_prompt.as_deref().unwrap_or(&content);
-            crate::protocol_gemini::send_and_stream_reply(
-              &dot_profile_dir,
+          } else if key.provider_id.is_plugin()
+            && crate::agent_plugins::is_protocol_capable(&key.provider_id)
+          {
+            let plg_prompt = context_prompt.as_deref().unwrap_or(&content);
+            crate::agent_plugins::send_plugin_protocol_reply(
+              &app_data_dir,
+              &key.provider_id,
               &key.uuid,
               proxy_url.as_ref(),
               &cookie_header,
-              g_prompt,
+              plg_prompt,
               &attachments,
               bound_thread_url.as_deref(),
               Some(prog_tx.clone()),

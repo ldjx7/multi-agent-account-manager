@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-fetch-plugin-market-index"
+description = "Enables the fetch_plugin_market_index command without any pre-configured scope."
+commands.allow = ["fetch_plugin_market_index"]
+
+[[permission]]
+identifier = "deny-fetch-plugin-market-index"
+description = "Denies the fetch_plugin_market_index command without any pre-configured scope."
+commands.deny = ["fetch_plugin_market_index"]

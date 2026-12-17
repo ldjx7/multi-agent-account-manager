@@ -502,7 +502,7 @@ pub fn normalize_local_brain_agent_keys(raw: &[String]) -> Vec<String> {
     if clean_id.is_empty()
       || (!matches!(
         clean_prefix,
-        "muse" | "hark" | "cue" | "xiaodou" | "dot" | "gemini" | "api" | "cli"
+        "muse" | "hark" | "cue" | "xiaodou" | "dot" | "api" | "cli"
       ) && crate::providers::ProviderId::parse(clean_prefix).is_none())
     {
       continue;
@@ -926,6 +926,21 @@ pub struct ProxyPool {
   pub dynamic_rotating: bool,
   #[serde(default)]
   pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncedPluginRef {
+  pub id: String,
+  pub version: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub source_url: Option<String>,
+  #[serde(default = "default_synced_plugin_enabled")]
+  pub enabled: bool,
+}
+
+fn default_synced_plugin_enabled() -> bool {
+  true
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2005,7 +2020,9 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
           let s = v.as_str().ok_or_else(|| "providerId 非法".to_string())?;
           match ProviderId::parse(s) {
             Some(pid) => pid,
-            None if s.trim().to_ascii_lowercase().starts_with("custom-") => {
+            None if s.trim().eq_ignore_ascii_case("gemini")
+              || s.trim().to_ascii_lowercase().starts_with("custom-") =>
+            {
               dirty = true;
               continue;
             }
@@ -2015,7 +2032,7 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         None if is_legacy => ProviderId::muse(),
         None => return Err("新版配置账号缺少 providerId".to_string()),
       };
-      if !provider_id.is_builtin() && !valid_custom_ids.contains(provider_id.as_str()) {
+      if !provider_id.is_builtin() && !provider_id.is_plugin() && !valid_custom_ids.contains(provider_id.as_str()) {
         dirty = true;
         continue;
       }
@@ -2089,9 +2106,10 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         .or_else(|| item_obj.get("cookie_session_only"))
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-      let lightweight_chat = if provider_id.is_dot() || provider_id.is_gemini() {
-        true
-      } else {
+      let lightweight_chat =
+        if provider_id.is_dot() || crate::agent_plugins::is_protocol_capable(&provider_id) {
+          true
+        } else {
         item_obj
           .get("lightweightChat")
           .or_else(|| item_obj.get("lightweight_chat"))

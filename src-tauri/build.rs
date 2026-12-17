@@ -28,8 +28,6 @@ const APP_COMMANDS: &[&str] = &[
   "cancel_dot_browser_login",
   "complete_dot_oauth_callback",
   "logout_dot_account",
-  "start_gemini_browser_login",
-  "cancel_gemini_browser_login",
   "send_xiaodou_sms_code",
   "login_xiaodou_sms_code",
   "open_xiaodou_sso_login",
@@ -160,6 +158,16 @@ const APP_COMMANDS: &[&str] = &[
   "test_mcp_server",
   "pick_local_attachment_files",
   "stop_group_relay",
+  "get_agent_plugins_snapshot",
+  "fetch_plugin_market_index",
+  "install_agent_plugin_from_market",
+  "import_agent_plugin_package",
+  "mount_dev_agent_plugin",
+  "reload_dev_agent_plugin",
+  "set_agent_plugin_enabled",
+  "uninstall_agent_plugin",
+  "upsert_third_party_plugin_source",
+  "remove_third_party_plugin_source",
 ];
 
 fn inject_local_build_env() {

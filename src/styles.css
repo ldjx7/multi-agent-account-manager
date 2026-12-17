@@ -15414,3 +15414,169 @@ body.wx-split-dragging {
   gap: 8px;
   font-size: 12px;
 }
+
+/* Agent 插件市场与管理弹窗 */
+.plugins-modal-card {
+  width: min(720px, calc(100vw - 32px));
+  max-height: min(86vh, 760px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.plugins-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.plugins-scroll-list {
+  flex: 1;
+  min-height: 160px;
+  max-height: 440px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+
+.plugin-card {
+  border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.25));
+  background: var(--bg-soft, rgba(255, 255, 255, 0.55));
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plugin-card.is-revoked {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.plugin-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plugin-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.plugin-card-name {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text-main);
+}
+
+.plugin-card-ver {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.plugin-trust-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  line-height: 1.4;
+}
+
+.plugin-trust-badge.official {
+  background: rgba(37, 99, 235, 0.14);
+  color: #1d4ed8;
+}
+
+.plugin-trust-badge.verified {
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+}
+
+.plugin-trust-badge.unverified {
+  background: rgba(148, 163, 184, 0.2);
+  color: #475569;
+}
+
+.plugin-trust-badge.revoked {
+  background: rgba(239, 68, 68, 0.18);
+  color: #dc2626;
+}
+
+:root[data-theme="dark"] .plugin-card {
+  background: rgba(30, 41, 59, 0.65);
+}
+
+:root[data-theme="dark"] .plugin-trust-badge.official {
+  color: #60a5fa;
+}
+
+:root[data-theme="dark"] .plugin-trust-badge.verified {
+  color: #34d399;
+}
+
+:root[data-theme="dark"] .plugin-trust-badge.unverified {
+  color: #cbd5e1;
+}
+
+:root[data-theme="dark"] .plugin-trust-badge.revoked {
+  color: #f87171;
+}
+
+.plugin-card-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.plugin-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.plugin-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.plugin-perm-box {
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.08);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.plugin-perm-hosts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.plugin-perm-host-chip {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.08);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root[data-theme="dark"] .plugin-perm-host-chip {
+  background: rgba(255, 255, 255, 0.1);
+}

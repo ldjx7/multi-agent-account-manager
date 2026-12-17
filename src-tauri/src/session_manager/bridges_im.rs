@@ -96,7 +96,7 @@ impl SessionManager {
       uuid: uuid.clone(),
     };
 
-    let (proxy_url, timezone, external_agent, active_cue_agent, dot_profile_dir) = {
+    let (proxy_url, timezone, external_agent, active_cue_agent, app_data_dir, dot_profile_dir) = {
       let locked = self.inner.lock().await;
       if provider_id.is_external() {
         let ext = locked
@@ -106,7 +106,14 @@ impl SessionManager {
           .find(|e| e.account_key() == key)
           .ok_or_else(|| "未找到对应的 API / CLI 成员配置".to_string())?
           .clone();
-        (None, None, Some(ext), None, locked.app_data_dir.clone())
+        (
+          None,
+          None,
+          Some(ext),
+          None,
+          locked.app_data_dir.clone(),
+          locked.app_data_dir.clone(),
+        )
       } else {
         let spec =
           resolve_provider(provider_id).ok_or_else(|| "未找到对应的服务配置".to_string())?;
@@ -142,7 +149,7 @@ impl SessionManager {
           None
         };
         let dot_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
-        (proxy_url, timezone, None, cue_prof, dot_dir)
+        (proxy_url, timezone, None, cue_prof, locked.app_data_dir.clone(), dot_dir)
       }
     };
 
@@ -192,8 +199,6 @@ impl SessionManager {
         || (key.provider_id.is_cue() && crate::protocol_cue::extract_cue_token(&cookie_header).is_none())
         || (key.provider_id.is_xiaodou()
           && crate::protocol_xiaodou::extract_xiaodou_session(&cookie_header).is_none())
-        || (key.provider_id.is_gemini()
-          && !crate::protocol_gemini::has_gemini_auth_cookie(&cookie_header))
     };
     if missing_auth {
       return Err("该账号登录态缺失或已过期，请先在叠号中重新登录".to_string());
@@ -252,24 +257,25 @@ impl SessionManager {
             None,
           )
           .await
-        } else if key.provider_id.is_gemini() {
-          crate::protocol_gemini::send_and_stream_reply(
-            &dot_profile_dir,
-            &key.uuid,
-            proxy_url.as_ref(),
-            &cookie_header,
-            prompt,
-            attachments,
-            None,
-            progress_tx.clone(),
-          )
-          .await
         } else if key.provider_id.is_dot() {
           crate::protocol_dot::send_and_stream_reply_with_profile(
             &dot_profile_dir,
             proxy_url.as_ref(),
             &cookie_header,
             prompt,
+            None,
+            progress_tx.clone(),
+          )
+          .await
+        } else if key.provider_id.is_plugin() && crate::agent_plugins::is_protocol_capable(&key.provider_id) {
+          crate::agent_plugins::send_plugin_protocol_reply(
+            &app_data_dir,
+            &key.provider_id,
+            &key.uuid,
+            proxy_url.as_ref(),
+            &cookie_header,
+            prompt,
+            attachments,
             None,
             progress_tx.clone(),
           )

@@ -34,7 +34,8 @@ impl SessionManager {
             && !member_key.provider_id.is_cue()
             && !member_key.provider_id.is_xiaodou()
             && !member_key.provider_id.is_muse()
-            && !member_key.provider_id.is_gemini()
+            && !(member_key.provider_id.is_plugin()
+              && crate::agent_plugins::is_protocol_capable(&member_key.provider_id))
           {
             Err(if cfg!(not(desktop)) {
               SetupAbort::MobileError(
@@ -218,9 +219,12 @@ impl SessionManager {
     };
     let _ = &url;
 
-    let dot_profile_dir = {
+    let (app_data_dir, dot_profile_dir) = {
       let locked = self.inner.lock().await;
-      locked.app_data_dir.join("profiles").join(&base_key.uuid)
+      (
+        locked.app_data_dir.clone(),
+        locked.app_data_dir.join("profiles").join(&base_key.uuid),
+      )
     };
     let cookie_res = self.read_protocol_cookie_header_for_key(app, &base_key).await;
     let has_dot_oauth =
@@ -234,8 +238,9 @@ impl SessionManager {
           || member_key.provider_id.is_cue()
           || member_key.provider_id.is_xiaodou()
           || member_key.provider_id.is_dot()
-          || member_key.provider_id.is_gemini()
           || member_key.provider_id.is_muse()
+          || (member_key.provider_id.is_plugin()
+            && crate::agent_plugins::is_protocol_capable(&member_key.provider_id))
         {
           self
             .update_group_message_state(
@@ -263,23 +268,20 @@ impl SessionManager {
       cookie_header.trim().is_empty()
         || (member_key.provider_id.is_xiaodou()
           && crate::protocol_xiaodou::extract_xiaodou_session(&cookie_header).is_none())
-        || (member_key.provider_id.is_gemini()
-          && !crate::protocol_gemini::has_gemini_auth_cookie(&cookie_header))
     };
     if missing_member_auth {
       if cfg!(not(desktop))
         || member_key.provider_id.is_cue()
         || member_key.provider_id.is_xiaodou()
         || member_key.provider_id.is_dot()
-        || member_key.provider_id.is_gemini()
         || member_key.provider_id.is_muse()
+        || (member_key.provider_id.is_plugin()
+          && crate::agent_plugins::is_protocol_capable(&member_key.provider_id))
       {
         let msg = if member_key.provider_id.is_cue() {
           "未读取到 Cue 登录凭据，请重新授权"
         } else if member_key.provider_id.is_dot() {
           "请先在 Dot 账号页完成系统浏览器 OpenAI 授权"
-        } else if member_key.provider_id.is_gemini() {
-          "缺少 Gemini 登录 Cookie（需包含 __Secure-1PSID），请在账号页导入 Cookie"
         } else if member_key.provider_id.is_xiaodou() {
           "未读取到小豆登录 Cookie，请重新登录或导入 Cookie"
         } else if member_key.provider_id.is_muse() {
@@ -405,9 +407,12 @@ impl SessionManager {
         Some(&checkpoint),
       )
       .await
-    } else if member_key.provider_id.is_gemini() {
-      crate::protocol_gemini::send_and_stream_reply(
-        &dot_profile_dir,
+    } else if member_key.provider_id.is_plugin()
+      && crate::agent_plugins::is_protocol_capable(&member_key.provider_id)
+    {
+      crate::agent_plugins::send_plugin_protocol_reply(
+        &app_data_dir,
+        &member_key.provider_id,
         &base_key.uuid,
         proxy_url.as_ref(),
         &cookie_header,
@@ -712,7 +717,8 @@ impl SessionManager {
           || member_key.provider_id.is_cue()
           || member_key.provider_id.is_xiaodou()
           || member_key.provider_id.is_dot()
-          || member_key.provider_id.is_gemini()
+          || (member_key.provider_id.is_plugin()
+            && crate::agent_plugins::is_protocol_capable(&member_key.provider_id))
           || (member_key.provider_id.is_muse() && !reason.contains("CVM"))
         {
           self
@@ -1032,7 +1038,8 @@ impl SessionManager {
           || member_key.provider_id.is_cue()
           || member_key.provider_id.is_xiaodou()
           || member_key.provider_id.is_dot()
-          || member_key.provider_id.is_gemini()
+          || (member_key.provider_id.is_plugin()
+            && crate::agent_plugins::is_protocol_capable(&member_key.provider_id))
         {
           proto_done = self
             .try_protocol_member_turn(
@@ -1051,12 +1058,11 @@ impl SessionManager {
           if proto_done.is_none()
             && (member_key.provider_id.is_cue()
               || member_key.provider_id.is_xiaodou()
-              || member_key.provider_id.is_gemini())
+              || (member_key.provider_id.is_plugin()
+                && crate::agent_plugins::is_protocol_capable(&member_key.provider_id)))
           {
             let msg = if member_key.provider_id.is_cue() {
               "Cue 原生协议调用未能启动，请检查账号凭据后重试"
-            } else if member_key.provider_id.is_gemini() {
-              "Gemini 原生协议调用未能启动，请检查 Cookie 后重试"
             } else {
               "小豆原生协议调用未能启动，请检查账号 Cookie 后重试"
             };

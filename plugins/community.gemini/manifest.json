@@ -1,0 +1,34 @@
+{
+  "schema": "dap/1",
+  "id": "community.gemini",
+  "version": "1.0.0",
+  "name": "Gemini · Google",
+  "shortName": "Gemini",
+  "description": "Google Gemini 网页隔离适配插件，支持桌面端与移动端",
+  "author": {
+    "name": "community"
+  },
+  "mode": "web",
+  "platforms": ["desktop", "android", "ios"],
+  "entryUrl": "https://gemini.google.com/app",
+  "icon": "icon.svg",
+  "permissions": {
+    "allowedHosts": [
+      "gemini.google.com",
+      "google.com",
+      "accounts.google.com",
+      "googleusercontent.com",
+      "lh3.googleusercontent.com",
+      "content-push.googleapis.com"
+    ],
+    "cookieHosts": [
+      "gemini.google.com",
+      "google.com"
+    ],
+    "mediaDownloadHosts": [
+      "googleusercontent.com",
+      "lh3.googleusercontent.com"
+    ],
+    "allowLocalBridge": false
+  }
+}

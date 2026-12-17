@@ -230,7 +230,9 @@ impl SessionManager {
         },
         cookie_expires_at_ms: None,
         cookie_session_only: false,
-        lightweight_chat: provider_id.is_xiaodou() || provider_id.is_dot(),
+        lightweight_chat: provider_id.is_xiaodou()
+          || provider_id.is_dot()
+          || crate::agent_plugins::is_protocol_capable(&provider_id),
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
       };
@@ -312,7 +314,10 @@ impl SessionManager {
 
       if created_key.provider_id.is_cue() {
         let _ = self.refresh_cue_account_status(app, &created_key.uuid).await;
-      } else if created_key.provider_id.is_xiaodou() || created_key.provider_id.is_dot() {
+      } else if created_key.provider_id.is_xiaodou()
+        || created_key.provider_id.is_dot()
+        || crate::agent_plugins::is_protocol_capable(&created_key.provider_id)
+      {
         let _ = self
           .refresh_lightweight_account_status(app, created_key.clone(), false)
           .await;
@@ -2170,9 +2175,6 @@ impl SessionManager {
     if provider_id.is_muse() {
       crate::protocol_muse::invalidate_account_caches(&uuid);
     }
-    if provider_id.is_gemini() {
-      crate::protocol_gemini::clear_persisted_state(&profile_dir, &uuid);
-    }
     if provider_id.is_hark() {
       self.clear_pending_hark_login(&uuid);
     }
@@ -2183,9 +2185,6 @@ impl SessionManager {
         let mut locked = self.inner.lock().await;
         if provider_id.is_hark() && locked.hark_browser_waiting_uuid.as_deref() == Some(uuid.as_str()) {
           locked.hark_browser_waiting_uuid = None;
-        }
-        if provider_id.is_gemini() && locked.gemini_browser_waiting_uuid.as_deref() == Some(uuid.as_str()) {
-          locked.gemini_browser_waiting_uuid = None;
         }
         locked.account_page_errors.remove(&key);
         locked.prewarm_failed.remove(&key);
@@ -2201,7 +2200,8 @@ impl SessionManager {
           .iter_mut()
           .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
         {
-          dot_protocol_mode = target.provider_id.is_dot() || target.provider_id.is_gemini();
+          dot_protocol_mode = target.provider_id.is_dot()
+            || crate::agent_plugins::is_protocol_capable(&target.provider_id);
           xiaodou_protocol_mode = target.provider_id.is_xiaodou() && target.lightweight_chat;
           target.auth_state = if provider_id.is_custom() {
             AuthState::Authenticated
@@ -2271,7 +2271,10 @@ impl SessionManager {
         self.schedule_auth_cloud_push(app);
         return Ok(snap);
       }
-      if provider_id.is_xiaodou() || provider_id.is_dot() {
+      if provider_id.is_xiaodou()
+        || provider_id.is_dot()
+        || crate::agent_plugins::is_protocol_capable(&provider_id)
+      {
         let snap = self.refresh_lightweight_account_status(app, key, true).await?;
         self.schedule_auth_cloud_push(app);
         return Ok(snap);
@@ -2404,10 +2407,6 @@ impl SessionManager {
       if locked.dot_browser_waiting_uuid.as_deref() == Some(uuid.as_str()) {
         locked.dot_browser_waiting_uuid = None;
         locked.dot_oauth_authorize_url = None;
-      }
-      if provider_id.is_gemini() && locked.gemini_browser_waiting_uuid.as_deref() == Some(uuid.as_str()) {
-        self.cancel_pending_gemini_browser_login_for_uuid(&uuid);
-        locked.gemini_browser_waiting_uuid = None;
       }
       let active_matches = locked
         .active_slot

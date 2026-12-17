@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remove-third-party-plugin-source"
+description = "Enables the remove_third_party_plugin_source command without any pre-configured scope."
+commands.allow = ["remove_third_party_plugin_source"]
+
+[[permission]]
+identifier = "deny-remove-third-party-plugin-source"
+description = "Denies the remove_third_party_plugin_source command without any pre-configured scope."
+commands.deny = ["remove_third_party_plugin_source"]

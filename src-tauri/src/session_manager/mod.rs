@@ -134,8 +134,6 @@ pub struct ManagerSnapshot {
   pub dot_browser_waiting_uuid: Option<String>,
   #[serde(default)]
   pub dot_oauth_authorize_url: Option<String>,
-  #[serde(default)]
-  pub gemini_browser_waiting_uuid: Option<String>,
   pub official_relay_url: Option<String>,
   pub official_server_url: Option<String>,
   #[serde(default)]
@@ -493,7 +491,6 @@ pub(crate) struct InnerState {
   hark_browser_waiting_uuid: Option<String>,
   dot_browser_waiting_uuid: Option<String>,
   dot_oauth_authorize_url: Option<String>,
-  gemini_browser_waiting_uuid: Option<String>,
   xiaodou_pending_clear: HashSet<AccountKey>,
   xiaodou_sms_pre_cookies: HashMap<String, Vec<platform::ImportedCookieSpec>>,
   pub(crate) notice: Option<String>,
@@ -671,11 +668,6 @@ struct DotOAuthPending {
   redirect_uri: String,
   #[allow(dead_code)]
   auth_url: String,
-  cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
-}
-
-struct GeminiBrowserLoginPending {
-  uuid: String,
   cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
@@ -1095,7 +1087,6 @@ pub struct SessionManager {
   cue_login_state: std::sync::Mutex<PendingCueLoginState>,
   hark_login_state: std::sync::Mutex<PendingHarkLoginState>,
   dot_oauth_pending: std::sync::Mutex<Option<DotOAuthPending>>,
-  gemini_browser_pending: std::sync::Mutex<Option<GeminiBrowserLoginPending>>,
   direct_inflight_cancels:
     std::sync::Mutex<HashMap<(ProviderId, String, String), tokio::sync::oneshot::Sender<()>>>,
   cue_listeners: std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
@@ -1152,8 +1143,11 @@ impl SessionManager {
       }
     }
     crate::providers::sync_custom_providers(&loaded.store.custom_providers);
+    let _ = crate::agent_plugins::reload_and_sync_plugins(&app_data_dir);
     for acc in &mut loaded.store.accounts {
-      if acc.provider_id.is_dot() && !acc.lightweight_chat {
+      if (acc.provider_id.is_dot() || crate::agent_plugins::is_protocol_capable(&acc.provider_id))
+        && !acc.lightweight_chat
+      {
         acc.lightweight_chat = true;
         startup_store_dirty = true;
       }
@@ -1245,7 +1239,6 @@ impl SessionManager {
       cue_login_state: std::sync::Mutex::new(PendingCueLoginState::default()),
       hark_login_state: std::sync::Mutex::new(PendingHarkLoginState::default()),
       dot_oauth_pending: std::sync::Mutex::new(None),
-      gemini_browser_pending: std::sync::Mutex::new(None),
       direct_inflight_cancels: std::sync::Mutex::new(HashMap::new()),
       cue_listeners: std::sync::Mutex::new(HashMap::new()),
       cue_account_turn_locks: std::sync::Mutex::new(HashMap::new()),
@@ -1293,7 +1286,6 @@ impl SessionManager {
         hark_browser_waiting_uuid: None,
         dot_browser_waiting_uuid: None,
         dot_oauth_authorize_url: None,
-        gemini_browser_waiting_uuid: None,
         xiaodou_pending_clear: HashSet::new(),
         xiaodou_sms_pre_cookies: HashMap::new(),
         notice: loaded.startup_notice,
@@ -2319,7 +2311,6 @@ impl SessionManager {
       hark_browser_waiting_uuid: locked.hark_browser_waiting_uuid.clone(),
       dot_browser_waiting_uuid: locked.dot_browser_waiting_uuid.clone(),
       dot_oauth_authorize_url: locked.dot_oauth_authorize_url.clone(),
-      gemini_browser_waiting_uuid: locked.gemini_browser_waiting_uuid.clone(),
       official_relay_url: crate::sync_bundle::official_relay_url(),
       official_server_url: crate::self_hosted_sync::official_server_url(),
       protocol_capture_enabled: locked.protocol_capture_enabled,
@@ -2824,6 +2815,23 @@ impl SessionManager {
       }
       self.start_webview_reply_notify_watcher(app.clone());
     }
+    {
+      let plugins_dir = self.app_data_dir().await;
+      let mgr_plg = Arc::clone(self);
+      let app_plg = app.clone();
+      tauri::async_runtime::spawn(async move {
+        if let Ok(idx) = crate::agent_plugins::fetch_market_index(&plugins_dir, None, false).await {
+          if !idx.revoked_ids.is_empty() {
+            let changed =
+              crate::agent_plugins::apply_revocations_to_store(&plugins_dir, &idx.revoked_ids);
+            if changed > 0 {
+              let snap = mgr_plg.get_snapshot().await;
+              mgr_plg.emit_snapshot(&app_plg, &snap);
+            }
+          }
+        }
+      });
+    }
 
     #[cfg(mobile)]
     {
@@ -2925,7 +2933,10 @@ impl SessionManager {
           .filter(|a| {
             a.auth_state == AuthState::Authenticated
               && (a.provider_id.is_cue()
-                || ((a.provider_id.is_xiaodou() || a.provider_id.is_dot()) && a.lightweight_chat))
+                || ((a.provider_id.is_xiaodou()
+                  || a.provider_id.is_dot()
+                  || crate::agent_plugins::is_protocol_capable(&a.provider_id))
+                  && a.lightweight_chat))
           })
           .map(|a| AccountKey {
             provider_id: a.provider_id.clone(),
@@ -2959,19 +2970,6 @@ impl SessionManager {
           .await;
       }
     });
-
-    {
-      let mgr_gemini = Arc::clone(self);
-      let app_gemini = app.clone();
-      tauri::async_runtime::spawn(async move {
-        let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(540));
-        interval.tick().await;
-        loop {
-          interval.tick().await;
-          mgr_gemini.run_gemini_keepalive_tick(&app_gemini).await;
-        }
-      });
-    }
 
     #[cfg(desktop)]
     {
@@ -3898,53 +3896,126 @@ impl SessionManager {
     Self::apply_desktop_layout_locked(app, &locked);
   }
 
-  pub(super) async fn run_gemini_keepalive_tick(self: &Arc<Self>, app: &AppHandle) {
-    let targets: Vec<(AccountKey, Option<Url>, PathBuf)> = {
-      let locked = self.inner.lock().await;
-      locked
-        .store
-        .accounts
-        .iter()
-        .filter(|a| {
-          a.provider_id.is_gemini()
-            && a.auth_state == AuthState::Authenticated
-            && !crate::protocol_gemini::is_keepalive_paused(&a.uuid)
-        })
-        .filter_map(|a| {
-          let key = AccountKey {
-            provider_id: a.provider_id.clone(),
-            uuid: a.uuid.clone(),
-          };
-          if locked.store.pending_cleanup.contains(&key) {
-            return None;
-          }
-          let proxy = Self::resolve_account_effective_proxy(&locked.store, a)
-            .ok()
-            .flatten();
-          let pdir = locked.app_data_dir.join("profiles").join(&a.uuid);
-          Some((key, proxy, pdir))
-        })
-        .collect()
+  async fn broadcast_after_plugin_change(&self, app: &AppHandle) {
+    let snap = {
+      let mut locked = self.inner.lock().await;
+      if let Some(ref key) = locked.active_slot.as_ref().map(|s| s.account_key.clone()) {
+        if key.provider_id.is_plugin() && resolve_provider(&key.provider_id).is_none() {
+          locked.active_slot = None;
+        }
+      }
+      if !resolve_provider(&locked.selected_provider_id).is_some_and(|s| s.info.enabled) {
+        locked.selected_provider_id = ProviderId::muse();
+      }
+      Self::snapshot_from_locked(&locked)
     };
+    self.emit_snapshot(app, &snap);
+  }
 
-    for (idx, (key, proxy_url, profile_dir)) in targets.into_iter().enumerate() {
-      if idx > 0 {
-        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-      }
-      let Ok(cookie_header) = self.read_protocol_cookie_header_for_key(app, &key).await else {
-        continue;
-      };
-      let outcome = crate::protocol_gemini::keepalive_rotate_once(
-        &profile_dir,
-        &key.uuid,
-        proxy_url.as_ref(),
-        &cookie_header,
-      )
-      .await;
-      if let crate::protocol_gemini::GeminiRotateOutcome::AuthFailed(_) = outcome {
-        self.apply_logged_out_state(app, key, 0).await;
-      }
-    }
+  pub async fn get_agent_plugins_snapshot(&self) -> crate::agent_plugins::AgentPluginsSnapshot {
+    let dir = self.app_data_dir().await;
+    crate::agent_plugins::get_plugins_snapshot(&dir)
+  }
+
+  pub async fn fetch_plugin_market_index(
+    &self,
+    app: &AppHandle,
+    source_url: Option<String>,
+    force: bool,
+  ) -> Result<crate::agent_plugins::PluginMarketIndexSnapshot, String> {
+    let dir = self.app_data_dir().await;
+    let res = crate::agent_plugins::fetch_market_index(&dir, source_url, force).await?;
+    let snap = self.get_snapshot().await;
+    self.emit_snapshot(app, &snap);
+    Ok(res)
+  }
+
+  pub async fn install_agent_plugin_from_market(
+    &self,
+    app: &AppHandle,
+    plugin_id: &str,
+    source_url: Option<String>,
+    granted: crate::agent_plugins::GrantedPluginPermissions,
+  ) -> Result<crate::agent_plugins::AgentPluginsSnapshot, String> {
+    let dir = self.app_data_dir().await;
+    let res = crate::agent_plugins::install_plugin_from_market(&dir, plugin_id, source_url, granted).await?;
+    self.broadcast_after_plugin_change(app).await;
+    Ok(res)
+  }
+
+  pub async fn import_agent_plugin_package(
+    &self,
+    app: &AppHandle,
+    file_path: &str,
+    granted: crate::agent_plugins::GrantedPluginPermissions,
+  ) -> Result<crate::agent_plugins::AgentPluginsSnapshot, String> {
+    let dir = self.app_data_dir().await;
+    let res = crate::agent_plugins::import_local_plugin_package(&dir, file_path, granted)?;
+    self.broadcast_after_plugin_change(app).await;
+    Ok(res)
+  }
+
+  pub async fn mount_dev_agent_plugin(
+    &self,
+    app: &AppHandle,
+    dir_path: &str,
+    granted: crate::agent_plugins::GrantedPluginPermissions,
+  ) -> Result<crate::agent_plugins::AgentPluginsSnapshot, String> {
+    let dir = self.app_data_dir().await;
+    let res = crate::agent_plugins::mount_dev_plugin_directory(&dir, dir_path, granted)?;
+    self.broadcast_after_plugin_change(app).await;
+    Ok(res)
+  }
+
+  pub async fn reload_dev_agent_plugin(
+    &self,
+    app: &AppHandle,
+    plugin_id: &str,
+  ) -> Result<crate::agent_plugins::AgentPluginsSnapshot, String> {
+    let dir = self.app_data_dir().await;
+    let res = crate::agent_plugins::reload_dev_plugin(&dir, plugin_id)?;
+    self.broadcast_after_plugin_change(app).await;
+    Ok(res)
+  }
+
+  pub async fn set_agent_plugin_enabled(
+    &self,
+    app: &AppHandle,
+    plugin_id: &str,
+    enabled: bool,
+  ) -> Result<crate::agent_plugins::AgentPluginsSnapshot, String> {
+    let dir = self.app_data_dir().await;
+    let res = crate::agent_plugins::set_plugin_enabled(&dir, plugin_id, enabled)?;
+    self.broadcast_after_plugin_change(app).await;
+    Ok(res)
+  }
+
+  pub async fn uninstall_agent_plugin(
+    &self,
+    app: &AppHandle,
+    plugin_id: &str,
+  ) -> Result<crate::agent_plugins::AgentPluginsSnapshot, String> {
+    let dir = self.app_data_dir().await;
+    let res = crate::agent_plugins::uninstall_plugin(&dir, plugin_id)?;
+    self.broadcast_after_plugin_change(app).await;
+    Ok(res)
+  }
+
+  pub async fn upsert_third_party_plugin_source(
+    &self,
+    name: &str,
+    url: &str,
+  ) -> Result<crate::agent_plugins::AgentPluginsSnapshot, String> {
+    let dir = self.app_data_dir().await;
+    crate::agent_plugins::upsert_third_party_source(&dir, name, url)
+  }
+
+  pub async fn remove_third_party_plugin_source(
+    &self,
+    source_id: &str,
+  ) -> Result<crate::agent_plugins::AgentPluginsSnapshot, String> {
+    let dir = self.app_data_dir().await;
+    crate::agent_plugins::remove_third_party_source(&dir, source_id)
   }
 
   pub fn start_observability_loop(self: &Arc<Self>) {

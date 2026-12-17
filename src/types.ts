@@ -18,6 +18,9 @@ export interface ProviderInfo {
   callbackOrigins: string[];
   verifiedMethods: string[];
   isCustom?: boolean;
+  isPlugin?: boolean;
+  pluginMode?: string | null;
+  iconDataUrl?: string | null;
 }
 
 export type CloudSyncProvider =
@@ -815,7 +818,6 @@ export interface ManagerSnapshot {
   harkBrowserWaitingUuid?: string | null;
   dotBrowserWaitingUuid?: string | null;
   dotOauthAuthorizeUrl?: string | null;
-  geminiBrowserWaitingUuid?: string | null;
   officialRelayUrl?: string | null;
   officialServerUrl?: string | null;
   protocolCaptureEnabled?: boolean;
@@ -994,4 +996,124 @@ export interface DiagnosticSubmitResult {
   logLines: number;
   byteSize: number;
   message: string;
+}
+
+export interface PluginAuthor {
+  name: string;
+  github?: string | null;
+  repo?: string | null;
+}
+
+export interface PluginAuthConfig {
+  type: string;
+  loginUrl?: string | null;
+  callbackOrigins: string[];
+  requiredCookieNames: string[];
+  readableCookieNames: string[];
+}
+
+export interface PluginPermissions {
+  allowedHosts: string[];
+  cookieHosts: string[];
+  mediaDownloadHosts: string[];
+  allowLocalBridge: boolean;
+}
+
+export interface AgentPluginManifest {
+  schema: string;
+  id: string;
+  version: string;
+  minAppVersion?: string | null;
+  name: string;
+  shortName: string;
+  description: string;
+  author: PluginAuthor;
+  license?: string | null;
+  platforms: string[];
+  mode: "web" | "protocol" | "local_bridge";
+  entryUrl: string;
+  homepageUrl?: string | null;
+  capabilities: string[];
+  auth: PluginAuthConfig;
+  permissions: PluginPermissions;
+  sha256?: string | null;
+}
+
+export interface InstalledAgentPlugin {
+  id: string;
+  providerId: string;
+  version: string;
+  enabled: boolean;
+  trustLevel: "official" | "verified" | "unverified";
+  sourceKind: string;
+  sourceUrl?: string | null;
+  devPath?: string | null;
+  sha256: string;
+  revoked: boolean;
+  revokeReason?: string | null;
+  grantedReadableCookies: string[];
+  grantedLocalBridge: boolean;
+  iconDataUrl?: string | null;
+  installedAtMs: number;
+  platformSupported: boolean;
+  manifest: AgentPluginManifest;
+}
+
+export interface PluginMarketItem {
+  id: string;
+  version: string;
+  minAppVersion?: string | null;
+  trustLevel: "official" | "verified" | "unverified";
+  mode: "web" | "protocol" | "local_bridge";
+  platforms: string[];
+  name: string;
+  shortName: string;
+  description: string;
+  iconUrl?: string | null;
+  downloadUrl?: string | null;
+  sha256?: string | null;
+  entryUrl: string;
+  auth: PluginAuthConfig;
+  permissions: PluginPermissions;
+  author: PluginAuthor;
+  updatedAtMs: number;
+  platformSupported: boolean;
+}
+
+export interface RevokedPluginEntry {
+  id: string;
+  versions: string;
+  reason: string;
+  revokedAtMs: number;
+}
+
+export interface ThirdPartyPluginSource {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  addedAtMs: number;
+}
+
+export interface PluginMarketIndexSnapshot {
+  sourceKind: string;
+  sourceUrl?: string | null;
+  signatureVerified: boolean;
+  version: number;
+  updatedAtMs: number;
+  plugins: PluginMarketItem[];
+  revokedIds: RevokedPluginEntry[];
+}
+
+export interface AgentPluginsSnapshot {
+  platform: string;
+  allowUnverifiedPlugins: boolean;
+  officialMarketConfigured: boolean;
+  installed: InstalledAgentPlugin[];
+  sources: ThirdPartyPluginSource[];
+}
+
+export interface GrantedPluginPermissions {
+  readableCookies: string[];
+  allowLocalBridge: boolean;
 }

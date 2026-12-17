@@ -14,7 +14,12 @@ enum TranslateCandidate {
 }
 
 fn supports_protocol_translation(pid: &ProviderId) -> bool {
-  pid.is_muse() || pid.is_hark() || pid.is_cue() || pid.is_xiaodou() || pid.is_dot() || pid.is_gemini()
+  pid.is_muse()
+    || pid.is_hark()
+    || pid.is_cue()
+    || pid.is_xiaodou()
+    || pid.is_dot()
+    || (pid.is_plugin() && crate::agent_plugins::is_protocol_capable(pid))
 }
 
 fn provider_short_label(pid: &ProviderId) -> &'static str {
@@ -28,8 +33,6 @@ fn provider_short_label(pid: &ProviderId) -> &'static str {
     "小豆"
   } else if pid.is_dot() {
     "Dot"
-  } else if pid.is_gemini() {
-    "Gemini"
   } else {
     "Agent"
   }
@@ -2901,9 +2904,6 @@ impl SessionManager {
     if provider_id.is_dot() {
       crate::protocol_dot::clear_oauth_credentials(&dot_profile_dir);
     }
-    if provider_id.is_gemini() {
-      crate::protocol_gemini::clear_persisted_state(&dot_profile_dir, &uuid);
-    }
 
     if closed_desktop_view {
       tokio::time::sleep(std::time::Duration::from_millis(150)).await;
@@ -3383,10 +3383,12 @@ impl SessionManager {
                 None,
               )
               .await
-            } else if key.provider_id.is_gemini() {
-              let gemini_profile_dir = app_data_dir.join("profiles").join(&key.uuid);
-              crate::protocol_gemini::send_and_stream_reply(
-                &gemini_profile_dir,
+            } else if key.provider_id.is_plugin()
+              && crate::agent_plugins::is_protocol_capable(&key.provider_id)
+            {
+              crate::agent_plugins::send_plugin_protocol_reply(
+                &app_data_dir,
+                &key.provider_id,
                 &key.uuid,
                 proxy.as_ref(),
                 &cookie_header,

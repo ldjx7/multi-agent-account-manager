@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mount-dev-agent-plugin"
+description = "Enables the mount_dev_agent_plugin command without any pre-configured scope."
+commands.allow = ["mount_dev_agent_plugin"]
+
+[[permission]]
+identifier = "deny-mount-dev-agent-plugin"
+description = "Denies the mount_dev_agent_plugin command without any pre-configured scope."
+commands.deny = ["mount_dev_agent_plugin"]

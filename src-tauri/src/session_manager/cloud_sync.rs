@@ -212,6 +212,7 @@ impl SessionManager {
             translation_secondary_lang: Some(s.translation_secondary_lang.clone()),
             translation_muse_uuids: s.translation_muse_uuids.clone(),
           }),
+          installed_plugins: crate::agent_plugins::export_synced_plugin_refs(&locked.app_data_dir),
         })
       } else {
         None
@@ -611,7 +612,7 @@ impl SessionManager {
         let Some(norm_uuid) = normalize_uuid(&incoming.uuid) else {
           continue;
         };
-        if resolve_provider(&incoming.provider_id).is_none() {
+        if resolve_provider(&incoming.provider_id).is_none() && !incoming.provider_id.is_plugin() {
           continue;
         }
         incoming.uuid = norm_uuid.clone();
@@ -707,8 +708,8 @@ impl SessionManager {
           }
           if incoming.lightweight_chat
             && !existing.provider_id.is_dot()
-            && !existing.provider_id.is_gemini()
             && !existing.provider_id.is_xiaodou()
+            && !crate::agent_plugins::is_protocol_capable(&existing.provider_id)
           {
             existing.lightweight_chat = true;
           }
@@ -1545,7 +1546,7 @@ impl SessionManager {
         let _ = self.refresh_cue_account_status(app, &key.uuid).await;
       } else if key.provider_id.is_xiaodou()
         || key.provider_id.is_dot()
-        || key.provider_id.is_gemini()
+        || crate::agent_plugins::is_protocol_capable(&key.provider_id)
       {
         let _ = self
           .refresh_lightweight_account_status(app, key.clone(), false)

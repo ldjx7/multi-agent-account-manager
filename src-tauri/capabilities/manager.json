@@ -36,8 +36,6 @@
     "allow-cancel-dot-browser-login",
     "allow-complete-dot-oauth-callback",
     "allow-logout-dot-account",
-    "allow-start-gemini-browser-login",
-    "allow-cancel-gemini-browser-login",
     "allow-send-xiaodou-sms-code",
     "allow-login-xiaodou-sms-code",
     "allow-open-xiaodou-sso-login",
@@ -167,6 +165,16 @@
     "allow-delete-mcp-server",
     "allow-test-mcp-server",
     "allow-pick-local-attachment-files",
-    "allow-stop-group-relay"
+    "allow-stop-group-relay",
+    "allow-get-agent-plugins-snapshot",
+    "allow-fetch-plugin-market-index",
+    "allow-install-agent-plugin-from-market",
+    "allow-import-agent-plugin-package",
+    "allow-mount-dev-agent-plugin",
+    "allow-reload-dev-agent-plugin",
+    "allow-set-agent-plugin-enabled",
+    "allow-uninstall-agent-plugin",
+    "allow-upsert-third-party-plugin-source",
+    "allow-remove-third-party-plugin-source"
   ]
 }
