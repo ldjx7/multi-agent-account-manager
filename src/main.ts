@@ -8050,6 +8050,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <select id="modal-language-select" class="modal-input setting-select">
           <option value="zh-CN" lang="zh-CN" ${getLanguage() === "zh-CN" ? "selected" : ""}>简体中文</option>
           <option value="en" lang="en" ${getLanguage() === "en" ? "selected" : ""}>English</option>
+          <option value="es" lang="es" ${getLanguage() === "es" ? "selected" : ""}>Español</option>
         </select>
       </label>
       <div class="appearance-section">
@@ -18567,7 +18568,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           {
             label: t("全体成员"),
             sub: t("向全部有效成员转发"),
-            insert: getLanguage() === "en" ? "all" : "全体成员",
+            insert: getLanguage() === "zh-CN" ? "全体成员" : "all",
           },
           ...groupByMemberCategory(
             state,
@@ -18969,7 +18970,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector<HTMLSelectElement>("#modal-language-select")?.addEventListener("change", (event) => {
     const value = (event.currentTarget as HTMLSelectElement).value;
-    if (value !== "zh-CN" && value !== "en") return;
+    if (value !== "zh-CN" && value !== "en" && value !== "es") return;
     setLanguage(value);
     void syncNativeLanguage();
     rerenderPreservingScroll();
