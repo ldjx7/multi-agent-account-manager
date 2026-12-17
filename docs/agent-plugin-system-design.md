@@ -39,11 +39,11 @@ flowchart TD
 ```
 
 ### 2.2 与现有模块集成点
-- **`src-tauri/src/providers.rs`**：扩展 `ProviderId` 识别 `plugin:<plugin_id>`（如 `plugin:community.deepseek`），动态合成 `ProviderSpec` 与前端展示列表。
+- **`src-tauri/src/providers.rs`**：扩展 `ProviderId` 识别 `plugin.<plugin_id>`（如 `plugin.community.deepseek`），动态合成 `ProviderSpec` 与前端展示列表。
 - **`src-tauri/src/site_adapters.rs`**：Web DOM 模式插件直接映射到增强版 `SiteAdapterConfig`，保留内置与服务端签名覆盖机制。
 - **`src-tauri/src/session_manager/`**：将 `direct_chat.rs`、`group_execution.rs`、`accounts_proxy.rs` 中按 `provider_id` 分发的 `match` 逐步收敛到统一 `AgentRuntime` trait；账号网络层统一经由 `proxy_bridge.rs` / `singbox_sidecar.rs` / `singbox_mobile.rs` 出网。
 - **`src-tauri/src/sync_bundle.rs` & `cloud_sync.rs`**：将已安装插件清单（`id` + `version` + `enabled`）作为同步元数据，跨端同步时自动按索引拉取匹配插件。
-- **`diehao-pro`**：不需为单个社区插件写定制代码；所有 `plugin:*` 账号与内置协议账号平等接入创作工作台（`studio_canvas`）、API 网关池（`local_gateway`）、多屏工作台（`multi_pane`）。
+- **`diehao-pro`**：不需为单个社区插件写定制代码；所有 `plugin.*` 账号与内置协议账号平等接入创作工作台（`studio_canvas`）、API 网关池（`local_gateway`）、多屏工作台（`multi_pane`）。
 - **`diehao-server`**：在 `config_dist.rs` 复用 `kv_configs` 与 Ed25519 私钥，新增插件索引下发、后台发布与紧急吊销接口。
 
 ---
@@ -107,7 +107,7 @@ community.deepseek/
 ### 3.3 命名与版本约束
 - **ID 规则**：`^[a-z0-9][a-z0-9-]{1,24}\.[a-z0-9][a-z0-9_-]{1,32}$`。
   - `official.*` 保留给官方插件（客户端强制校验 `DHPLG1` 签名 + `trustLevel === "official"`，未签名的 `official.*` 一律拒绝加载）。
-  - 社区插件须使用 `<author>.<slug>`，内部映射为 `ProviderId("plugin:<id>")`。
+  - 社区插件须使用 `<author>.<slug>`，内部映射为 `ProviderId("plugin.<id>")`。
 - **版本号**：严格 SemVer（`MAJOR.MINOR.PATCH`），市场更新与 PR 门禁要求严格递增。
 - **体积上限**：单个 `.dhpkg` 解压前 `<= 2MB`，解压后总大小 `<= 4MB`。
 
@@ -447,7 +447,7 @@ pub struct InstalledAgentPlugin {
 
 ### P1：Web DOM 插件 + 签名索引闭环（低风险快速上线）
 1. 定义 `manifest.json` 校验器与 `InstalledAgentPlugin` 持久化。
-2. 打通 `PluginWeb` 模式与现有 `SiteAdapterConfig` + `ProviderId("plugin:<id>")`，支持导入 `.dhpkg` 与从 `diehao-server` 拉取 `/v1/plugins/index`。
+2. 打通 `PluginWeb` 模式与现有 `SiteAdapterConfig` + `ProviderId("plugin.<id>")`，支持导入 `.dhpkg` 与从 `diehao-server` 拉取 `/v1/plugins/index`。
 3. 完成 `diehao-server` 插件索引管理接口与 `DHPLG1` 签名及 `revokedIds` 下发。
 - **验收**：不修改主程序源码，仅通过安装一个 Web 插件包即可在四端新增一个可用 AI 平台并支持发消息/收回复/代理隔离。
 

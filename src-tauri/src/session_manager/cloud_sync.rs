@@ -390,6 +390,17 @@ impl SessionManager {
     include_full_config: bool,
   ) -> Result<ImportSyncBundleResponse, String> {
     let include_proxy = include_proxy || include_full_config;
+    let synced_plugin_refs: Vec<crate::storage::SyncedPluginRef> = payload
+      .app_config
+      .as_ref()
+      .map(|c| c.installed_plugins.clone())
+      .unwrap_or_default();
+    let plugin_reconcile = if !synced_plugin_refs.is_empty() {
+      let app_data_dir = self.app_data_dir().await;
+      crate::agent_plugins::reconcile_synced_plugins(&app_data_dir, &synced_plugin_refs).await
+    } else {
+      crate::agent_plugins::SyncPluginReconcileReport::default()
+    };
     let mut added_accounts = 0usize;
     let mut updated_accounts = 0usize;
     let mut merged_groups = 0usize;
@@ -1497,6 +1508,18 @@ impl SessionManager {
       }
       if let Some(error) = proxy_sync_error {
         notice.push_str(&format!("，代理池启动失败（{error}）"));
+      }
+      if !plugin_reconcile.auto_installed.is_empty() {
+        notice.push_str(&format!(
+          "，已自动安装 {} 个官方插件",
+          plugin_reconcile.auto_installed.len()
+        ));
+      }
+      if !plugin_reconcile.pending_manual.is_empty() {
+        notice.push_str(&format!(
+          "，以下插件需手动授权或安装（{}）",
+          plugin_reconcile.pending_manual.join("、")
+        ));
       }
       if skipped_cookie_accounts > 0 {
         let reason = first_cookie_err.unwrap_or_else(|| "未知错误".to_string());

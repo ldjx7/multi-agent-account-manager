@@ -1063,6 +1063,8 @@ impl SessionManager {
           {
             let msg = if member_key.provider_id.is_cue() {
               "Cue 原生协议调用未能启动，请检查账号凭据后重试"
+            } else if member_key.provider_id.is_plugin() {
+              "插件原生协议调用未能启动，请检查插件配置或账号凭据后重试"
             } else {
               "小豆原生协议调用未能启动，请检查账号 Cookie 后重试"
             };

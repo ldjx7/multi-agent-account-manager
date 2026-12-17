@@ -639,6 +639,10 @@ impl reqwest::dns::Resolve for MediaDnsResolver {
   }
 }
 
+pub(crate) fn public_dns_resolver() -> std::sync::Arc<dyn reqwest::dns::Resolve> {
+  std::sync::Arc::new(MediaDnsResolver)
+}
+
 pub fn is_provider_first_party_media_url(
   provider_id: &crate::providers::ProviderId,
   raw: &str,
@@ -658,6 +662,9 @@ pub fn is_provider_first_party_media_url(
   else {
     return false;
   };
+  if provider_id.is_plugin() {
+    return crate::agent_plugins::is_plugin_media_download_host(provider_id, &host);
+  }
   let domains: &[&str] = match provider_id.as_str() {
     "muse" => &["muse.ai", "hatch.ai", "metaaivm.com"],
     "cue" => &["manus.im", "cue.ai", "cue.im"],

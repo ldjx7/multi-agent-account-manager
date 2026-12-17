@@ -3897,18 +3897,47 @@ impl SessionManager {
   }
 
   async fn broadcast_after_plugin_change(&self, app: &AppHandle) {
+    #[cfg(desktop)]
+    let mut closed_warm_entries = Vec::new();
     let snap = {
       let mut locked = self.inner.lock().await;
+      #[cfg(desktop)]
+      {
+        let stale_keys: Vec<AccountKey> = locked
+          .warm_pool
+          .keys()
+          .filter(|k| {
+            k.provider_id.is_plugin()
+              && !resolve_provider(&k.provider_id).is_some_and(|s| s.info.enabled)
+          })
+          .cloned()
+          .collect();
+        for key in stale_keys {
+          if let Some(entry) = locked.warm_pool.remove(&key) {
+            closed_warm_entries.push(entry);
+          }
+        }
+      }
       if let Some(ref key) = locked.active_slot.as_ref().map(|s| s.account_key.clone()) {
-        if key.provider_id.is_plugin() && resolve_provider(&key.provider_id).is_none() {
+        if key.provider_id.is_plugin()
+          && !resolve_provider(&key.provider_id).is_some_and(|s| s.info.enabled)
+        {
           locked.active_slot = None;
         }
       }
       if !resolve_provider(&locked.selected_provider_id).is_some_and(|s| s.info.enabled) {
         locked.selected_provider_id = ProviderId::muse();
       }
+      #[cfg(desktop)]
+      if !closed_warm_entries.is_empty() {
+        Self::apply_desktop_layout_locked(app, &locked);
+      }
       Self::snapshot_from_locked(&locked)
     };
+    #[cfg(desktop)]
+    for entry in closed_warm_entries {
+      Self::close_warm_entry(app, entry);
+    }
     self.emit_snapshot(app, &snap);
   }
 

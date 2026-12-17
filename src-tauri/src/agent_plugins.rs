@@ -128,6 +128,16 @@ pub struct ProtocolRequestSpec {
   pub auth_status_codes: Vec<u16>,
   #[serde(default)]
   pub kv_extract: HashMap<String, String>,
+  #[serde(default)]
+  pub display_name_path: Option<String>,
+  #[serde(default)]
+  pub avatar_url_path: Option<String>,
+  #[serde(default)]
+  pub quota_summary_path: Option<String>,
+  #[serde(default)]
+  pub quota_percent_path: Option<String>,
+  #[serde(default)]
+  pub media_url_path: Option<String>,
 }
 
 fn default_post_method() -> String {
@@ -741,9 +751,16 @@ fn sanitize_and_encode_icon(filename: &str, bytes: &[u8]) -> Result<String, Stri
     for bad in [
       "<script",
       "<foreignobject",
+      "<iframe",
+      "<object",
+      "<embed",
+      "<animate",
+      "<set",
+      "&#",
       "javascript:",
       "vbscript:",
-      "data:text/html",
+      "data:",
+      "xlink:href",
       "@import",
       "http://",
       "https://",
@@ -1251,6 +1268,27 @@ pub fn is_protocol_capable(provider_id: &ProviderId) -> bool {
   })
 }
 
+pub fn is_plugin_media_download_host(provider_id: &ProviderId, host: &str) -> bool {
+  let Some(plugin_id) = provider_id.plugin_id() else {
+    return false;
+  };
+  let Ok(guard) = active_runtimes().read() else {
+    return false;
+  };
+  guard.get(plugin_id).is_some_and(|rt| {
+    rt.record.enabled
+      && !rt.record.revoked
+      && rt.record.platform_supported
+      && rt
+        .record
+        .manifest
+        .permissions
+        .media_download_hosts
+        .iter()
+        .any(|mh| host_matches(host, mh))
+  })
+}
+
 pub fn reload_and_sync_plugins(app_data_dir: &Path) -> AgentPluginsSnapshot {
   let mut store = load_store(app_data_dir);
   let cur_platform = current_platform().to_string();
@@ -1441,11 +1479,129 @@ pub fn apply_revocations_to_store(
   changed
 }
 
-fn build_market_http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
-  crate::platform::new_reqwest_client_builder()
-    .timeout(Duration::from_secs(timeout_secs))
+fn validate_market_source_url(raw: &str) -> Result<(Url, bool), String> {
+  let parsed = Url::parse(raw.trim()).map_err(|_| "无效的插件源 URL".to_string())?;
+  if !parsed.username().is_empty() || parsed.password().is_some() {
+    return Err("插件源地址不允许包含账号密码".to_string());
+  }
+  let host = parsed
+    .host_str()
+    .ok_or_else(|| "插件源地址缺少主机名".to_string())?;
+  let is_loopback = parsed.scheme() == "http"
+    && (host.eq_ignore_ascii_case("127.0.0.1") || host.eq_ignore_ascii_case("localhost"));
+  if is_loopback {
+    return Ok((parsed, true));
+  }
+  if parsed.scheme() != "https" {
+    return Err("第三方插件源仅支持 HTTPS".to_string());
+  }
+  validate_public_domain(host)?;
+  Ok((parsed, false))
+}
+
+fn build_market_http_client(timeout_secs: u64, is_loopback: bool) -> Result<reqwest::Client, String> {
+  let mut builder = crate::platform::new_reqwest_client_builder()
+    .redirect(reqwest::redirect::Policy::none())
+    .connect_timeout(Duration::from_secs(10))
+    .timeout(Duration::from_secs(timeout_secs));
+  if is_loopback {
+    builder = builder.no_proxy();
+  } else {
+    builder = builder.dns_resolver(crate::protocol_client::public_dns_resolver());
+  }
+  builder
     .build()
     .map_err(|e| format!("初始化网络客户端失败: {e}"))
+}
+
+async fn fetch_bounded_bytes_with_redirects(
+  raw_url: &str,
+  timeout_secs: u64,
+  max_bytes: usize,
+  allow_loopback_http: bool,
+  if_none_match: Option<&str>,
+) -> Result<Option<Vec<u8>>, String> {
+  let validate_url = |raw: &str| -> Result<(Url, bool), String> {
+    if allow_loopback_http {
+      validate_market_source_url(raw)
+    } else {
+      let parsed = Url::parse(raw.trim()).map_err(|_| "插件下载地址无效".to_string())?;
+      if parsed.scheme() != "https" {
+        return Err("插件下载地址必须为 HTTPS".to_string());
+      }
+      if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("插件下载地址不允许包含账号密码".to_string());
+      }
+      let host = parsed
+        .host_str()
+        .ok_or_else(|| "插件下载地址缺少主机名".to_string())?;
+      validate_public_domain(host)?;
+      Ok((parsed, false))
+    }
+  };
+
+  let (mut cur_url, mut is_loopback) = validate_url(raw_url)?;
+  let mut final_resp = None;
+  for _hop in 0..=MAX_REDIRECT_HOPS {
+    let client = build_market_http_client(timeout_secs, is_loopback)?;
+    let mut req = client.get(cur_url.clone());
+    if let Some(etag) = if_none_match {
+      req = req.header(reqwest::header::IF_NONE_MATCH, etag);
+    }
+    let resp = req
+      .send()
+      .await
+      .map_err(|e| format!("网络请求失败: {e}"))?;
+    if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
+      return Ok(None);
+    }
+    if resp.status().is_redirection() {
+      let loc = resp
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| "重定向缺少 Location 头".to_string())?;
+      let next_url = cur_url
+        .join(loc)
+        .map_err(|_| "重定向地址无效".to_string())?;
+      let (validated, next_loopback) = validate_url(next_url.as_str())?;
+      if !is_loopback && next_loopback {
+        return Err("禁止从公网地址重定向到本机回环地址".to_string());
+      }
+      cur_url = validated;
+      is_loopback = next_loopback;
+      continue;
+    }
+    final_resp = Some(resp);
+    break;
+  }
+  let mut resp = final_resp.ok_or_else(|| "重定向次数过多".to_string())?;
+  if !resp.status().is_success() {
+    return Err(format!("远端返回 HTTP {}", resp.status()));
+  }
+  if let Some(len) = resp.content_length() {
+    if len > max_bytes as u64 {
+      return Err(format!(
+        "响应体积超过 {}MB 上限",
+        max_bytes / (1024 * 1024)
+      ));
+    }
+  }
+  let mut buf = Vec::new();
+  while let Some(chunk) = resp
+    .chunk()
+    .await
+    .map_err(|e| format!("读取响应内容失败: {e}"))?
+  {
+    if buf.len().saturating_add(chunk.len()) > max_bytes {
+      return Err(format!(
+        "响应体积超过 {}MB 上限",
+        max_bytes / (1024 * 1024)
+      ));
+    }
+    buf.extend_from_slice(&chunk);
+  }
+  Ok(Some(buf))
 }
 
 pub async fn fetch_market_index(
@@ -1461,26 +1617,17 @@ pub async fn fetch_market_index(
     if !allow_unverified_plugins() {
       return Err("当前渠道禁用第三方未签名插件源".to_string());
     }
-    let parsed = Url::parse(third_url).map_err(|_| "无效的插件源 URL".to_string())?;
-    let is_loopback = parsed.scheme() == "http"
-      && parsed
-        .host_str()
-        .is_some_and(|h| h.eq_ignore_ascii_case("127.0.0.1") || h.eq_ignore_ascii_case("localhost"));
-    if parsed.scheme() != "https" && !is_loopback {
-      return Err("第三方插件源仅支持 HTTPS".to_string());
-    }
-    let client = build_market_http_client(12)?;
-    let resp = client
-      .get(parsed)
-      .send()
-      .await
-      .map_err(|e| format!("拉取第三方插件源失败: {e}"))?;
-    if !resp.status().is_success() {
-      return Err(format!("第三方插件源返回 HTTP {}", resp.status()));
-    }
-    let val = resp
-      .json::<Value>()
-      .await
+    let bytes = fetch_bounded_bytes_with_redirects(
+      third_url,
+      12,
+      MAX_DHPKG_COMPRESSED_BYTES,
+      true,
+      None,
+    )
+    .await
+    .map_err(|e| format!("拉取第三方插件源失败: {e}"))?
+    .ok_or_else(|| "第三方插件源返回空响应".to_string())?;
+    let val = serde_json::from_slice::<Value>(&bytes)
       .map_err(|e| format!("解析第三方插件源失败: {e}"))?;
     let raw_reg = val.get("registry").cloned().unwrap_or(val);
     let mut payload: RemotePluginRegistryPayload = serde_json::from_value(raw_reg)
@@ -1526,17 +1673,19 @@ pub async fn fetch_market_index(
     cached.as_ref().map(|c| c.version).unwrap_or(0)
   };
 
-  let client = build_market_http_client(10)?;
-  let mut req = client.get(format!("{base_url}/v1/plugins/index"));
-  if cur_ver > 0 {
-    req = req.header(reqwest::header::IF_NONE_MATCH, format!("\"v{cur_ver}\""));
-  }
-  let resp = req
-    .send()
-    .await
-    .map_err(|e| format!("拉取官方插件市场失败: {e}"))?;
+  let etag = (cur_ver > 0).then(|| format!("\"v{cur_ver}\""));
+  let index_url = format!("{base_url}/v1/plugins/index");
+  let body_opt = fetch_bounded_bytes_with_redirects(
+    &index_url,
+    10,
+    MAX_DHPKG_COMPRESSED_BYTES,
+    true,
+    etag.as_deref(),
+  )
+  .await
+  .map_err(|e| format!("拉取官方插件市场失败: {e}"))?;
 
-  if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
+  if body_opt.is_none() {
     if let Some(c) = cached {
       let key_b64 = PRO_PUBLIC_KEY_B64.trim();
       let mut payload = if !key_b64.is_empty() && c.version > 0 {
@@ -1558,14 +1707,10 @@ pub async fn fetch_market_index(
         revoked_ids: payload.revoked_ids,
       });
     }
+    return Err("官方插件市场返回 304 但本地缓存不存在".to_string());
   }
 
-  if !resp.status().is_success() {
-    return Err(format!("官方插件市场返回 HTTP {}", resp.status()));
-  }
-  let val = resp
-    .json::<Value>()
-    .await
+  let val = serde_json::from_slice::<Value>(&body_opt.unwrap_or_default())
     .map_err(|e| format!("解析官方插件市场响应失败: {e}"))?;
   let version = val.get("version").and_then(|v| v.as_i64()).unwrap_or(0);
   let updated_at_ms = val.get("updatedAtMs").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -1719,79 +1864,16 @@ fn commit_extracted_plugin(
   Ok(reload_and_sync_plugins(app_data_dir))
 }
 
+fn is_valid_sha256_hex(raw: &str) -> bool {
+  let clean = raw.trim();
+  clean.len() == 64 && clean.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 async fn download_market_package_bytes(raw_url: &str) -> Result<Vec<u8>, String> {
-  let validate_dl_url = |raw: &str| -> Result<Url, String> {
-    let parsed = Url::parse(raw.trim()).map_err(|_| "插件下载地址无效".to_string())?;
-    if parsed.scheme() != "https" {
-      return Err("插件下载地址必须为 HTTPS".to_string());
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-      return Err("插件下载地址不允许包含账号密码".to_string());
-    }
-    let host = parsed
-      .host_str()
-      .ok_or_else(|| "插件下载地址缺少主机名".to_string())?;
-    validate_public_domain(host)?;
-    Ok(parsed)
-  };
-
-  let mut cur_url = validate_dl_url(raw_url)?;
-  let client = crate::platform::new_reqwest_client_builder()
-    .redirect(reqwest::redirect::Policy::none())
-    .connect_timeout(Duration::from_secs(10))
-    .timeout(Duration::from_secs(30))
-    .build()
-    .map_err(|e| format!("初始化网络客户端失败: {e}"))?;
-
-  let mut final_resp = None;
-  for _hop in 0..=MAX_REDIRECT_HOPS {
-    let resp = client
-      .get(cur_url.clone())
-      .send()
-      .await
-      .map_err(|e| format!("下载插件包失败: {e}"))?;
-    if resp.status().is_redirection() {
-      let loc = resp
-        .headers()
-        .get(reqwest::header::LOCATION)
-        .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| "插件下载重定向缺少 Location 头".to_string())?;
-      let next_url = cur_url
-        .join(loc)
-        .map_err(|_| "插件下载重定向地址无效".to_string())?;
-      cur_url = validate_dl_url(next_url.as_str())?;
-      continue;
-    }
-    final_resp = Some(resp);
-    break;
-  }
-  let mut resp = final_resp.ok_or_else(|| "插件下载重定向次数过多".to_string())?;
-  if !resp.status().is_success() {
-    return Err(format!("下载插件包返回 HTTP {}", resp.status()));
-  }
-  if let Some(len) = resp.content_length() {
-    if len > MAX_DHPKG_COMPRESSED_BYTES as u64 {
-      return Err(format!(
-        "插件包体积超过 {}MB 上限",
-        MAX_DHPKG_COMPRESSED_BYTES / (1024 * 1024)
-      ));
-    }
-  }
-  let mut buf = Vec::new();
-  while let Some(chunk) = resp
-    .chunk()
+  fetch_bounded_bytes_with_redirects(raw_url, 30, MAX_DHPKG_COMPRESSED_BYTES, false, None)
     .await
-    .map_err(|e| format!("读取插件包内容失败: {e}"))?
-  {
-    if buf.len().saturating_add(chunk.len()) > MAX_DHPKG_COMPRESSED_BYTES {
-      return Err(format!(
-        "插件包体积超过 {}MB 上限",
-        MAX_DHPKG_COMPRESSED_BYTES / (1024 * 1024)
-      ));
-    }
-    buf.extend_from_slice(&chunk);
-  }
-  Ok(buf)
+    .map_err(|e| format!("下载插件包失败: {e}"))?
+    .ok_or_else(|| "插件包响应为空".to_string())
 }
 
 pub async fn install_plugin_from_market(
@@ -1834,10 +1916,27 @@ pub async fn install_plugin_from_market(
       serde_json::to_vec(inline_val).map_err(|e| format!("序列化内联插件包失败: {e}"))?;
     parse_single_json_package(&bytes)?
   } else if let Some(ref dl_url) = item.download_url {
+    let expected_sha = item
+      .sha256
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(|s| s.to_ascii_lowercase());
+    if index.source_kind == "official" {
+      match expected_sha.as_deref() {
+        Some(s) if is_valid_sha256_hex(s) => {}
+        _ => {
+          return Err("官方市场条目缺少有效的 SHA-256 校验值，已拒绝下载安装".to_string());
+        }
+      }
+    } else if let Some(ref s) = expected_sha {
+      if !is_valid_sha256_hex(s) {
+        return Err("插件市场条目的 SHA-256 格式无效".to_string());
+      }
+    }
     let bytes = download_market_package_bytes(dl_url).await?;
-    if let Some(ref expected_sha) = item.sha256 {
-      let clean_expected = expected_sha.trim().to_ascii_lowercase();
-      if !clean_expected.is_empty() && hex_sha256(&bytes) != clean_expected {
+    if let Some(ref clean_expected) = expected_sha {
+      if hex_sha256(&bytes) != *clean_expected {
         return Err("插件包 SHA-256 校验失败，文件可能已损坏或被篡改".to_string());
       }
     }
@@ -2000,6 +2099,19 @@ pub fn uninstall_plugin(
   if plugin_dir.exists() {
     let _ = fs::remove_dir_all(plugin_dir);
   }
+  let kv_dir = plugins_root_dir(app_data_dir).join("kv");
+  let kv_prefix = format!("{clean_id}__");
+  if let Ok(entries) = fs::read_dir(&kv_dir) {
+    for entry in entries.flatten() {
+      if entry
+        .file_name()
+        .to_str()
+        .is_some_and(|name| name.starts_with(&kv_prefix))
+      {
+        let _ = fs::remove_file(entry.path());
+      }
+    }
+  }
   Ok(reload_and_sync_plugins(app_data_dir))
 }
 
@@ -2015,14 +2127,7 @@ pub fn upsert_third_party_source(
   if clean_name.is_empty() {
     return Err("插件源名称不能为空".to_string());
   }
-  let parsed = Url::parse(url.trim()).map_err(|_| "无效的插件源 URL".to_string())?;
-  let is_loopback = parsed.scheme() == "http"
-    && parsed
-      .host_str()
-      .is_some_and(|h| h.eq_ignore_ascii_case("127.0.0.1") || h.eq_ignore_ascii_case("localhost"));
-  if parsed.scheme() != "https" && !is_loopback {
-    return Err("插件源仅支持 HTTPS 地址".to_string());
-  }
+  let (parsed, _) = validate_market_source_url(url)?;
   let clean_url = parsed.to_string();
   let mut store = load_store(app_data_dir);
   if let Some(existing) = store.sources.iter_mut().find(|s| s.url == clean_url) {
@@ -2091,6 +2196,7 @@ struct TemplateVars<'a> {
   prompt: &'a str,
   thread_id: &'a str,
   model: &'a str,
+  attachments_text: &'a str,
   granted_cookies: &'a HashMap<String, String>,
   kv: &'a HashMap<String, String>,
 }
@@ -2110,6 +2216,8 @@ fn render_template_string(template: &str, vars: &TemplateVars<'_>) -> String {
         out.push_str(vars.thread_id);
       } else if token == "model" {
         out.push_str(vars.model);
+      } else if token == "attachmentsText" {
+        out.push_str(vars.attachments_text);
       } else if let Some(cookie_name) = token.strip_prefix("cookie.") {
         if let Some(val) = vars.granted_cookies.get(cookie_name.trim()) {
           out.push_str(val);
@@ -2190,8 +2298,10 @@ fn extract_string_by_path(root: &Value, path: Option<&str>) -> Option<String> {
 fn build_plugin_no_redirect_client(
   proxy_url: Option<&Url>,
   timeout_secs: u64,
+  is_local_bridge: bool,
 ) -> Result<reqwest::Client, String> {
-  let is_dynamic = proxy_url.is_some_and(crate::proxy_bridge::is_dynamic_rotating_proxy);
+  let effective_proxy = if is_local_bridge { None } else { proxy_url };
+  let is_dynamic = effective_proxy.is_some_and(crate::proxy_bridge::is_dynamic_rotating_proxy);
   let mut builder = crate::platform::new_reqwest_client_builder()
     .user_agent(crate::protocol_client::CHROME_UA)
     .redirect(reqwest::redirect::Policy::none())
@@ -2204,11 +2314,15 @@ fn build_plugin_no_redirect_client(
       .pool_idle_timeout(Duration::from_secs(30))
       .pool_max_idle_per_host(4);
   }
-  if let Some(upstream) = proxy_url {
+  if is_local_bridge {
+    builder = builder.no_proxy();
+  } else if let Some(upstream) = effective_proxy {
     let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
     let proxy = reqwest::Proxy::all(effective.as_str())
       .map_err(|e| format!("构造插件代理失败: {e}"))?;
     builder = builder.proxy(proxy);
+  } else {
+    builder = builder.dns_resolver(crate::protocol_client::public_dns_resolver());
   }
   builder
     .build()
@@ -2306,6 +2420,503 @@ fn format_reqwest_err(err: &reqwest::Error) -> String {
   crate::protocol_client::format_reqwest_error(err)
 }
 
+fn missing_required_cookies(
+  manifest: &AgentPluginManifest,
+  all_cookies: &HashMap<String, String>,
+) -> Vec<String> {
+  manifest
+    .auth
+    .required_cookie_names
+    .iter()
+    .map(|s| s.trim())
+    .filter(|name| {
+      !name.is_empty()
+        && all_cookies
+          .get(*name)
+          .map(|v| v.trim().is_empty())
+          .unwrap_or(true)
+    })
+    .map(ToString::to_string)
+    .collect()
+}
+
+fn format_thinking_and_reply(thinking: &str, reply: &str) -> String {
+  let t = thinking.trim();
+  let r = reply.trim();
+  if t.is_empty() {
+    reply.to_string()
+  } else if r.is_empty() {
+    format!("<think>\n{t}\n</think>")
+  } else {
+    format!("<think>\n{t}\n</think>\n\n{reply}")
+  }
+}
+
+fn build_attachments_summary(attachments: &[DirectUploadAttachment]) -> String {
+  let mut sections = Vec::new();
+  for att in attachments {
+    if let Some(ref txt) = att.extracted_text {
+      let clean = txt.trim();
+      if !clean.is_empty() {
+        sections.push(format!("[附件: {}]\n{}", att.name.trim(), clean));
+      }
+    }
+  }
+  sections.join("\n\n")
+}
+
+fn value_contains_placeholder(val: &Value, needle: &str) -> bool {
+  match val {
+    Value::String(s) => s.contains(needle),
+    Value::Array(arr) => arr.iter().any(|v| value_contains_placeholder(v, needle)),
+    Value::Object(obj) => obj.values().any(|v| value_contains_placeholder(v, needle)),
+    _ => false,
+  }
+}
+
+fn parse_stream_line_json(line: &str, done_marker: &str) -> StreamLineKind {
+  let trimmed = line.trim();
+  if trimmed.is_empty() || trimmed.starts_with(':') || trimmed.starts_with("event:") || trimmed.starts_with("id:") {
+    return StreamLineKind::Ignore;
+  }
+  let payload = if let Some(data) = trimmed.strip_prefix("data:") {
+    data.trim()
+  } else if trimmed.starts_with('{') {
+    trimmed
+  } else {
+    return StreamLineKind::Ignore;
+  };
+  if payload.is_empty() {
+    return StreamLineKind::Ignore;
+  }
+  if payload == done_marker {
+    return StreamLineKind::Done;
+  }
+  match serde_json::from_str::<Value>(payload) {
+    Ok(v) => StreamLineKind::Json(v),
+    Err(_) => StreamLineKind::Ignore,
+  }
+}
+
+enum StreamLineKind {
+  Ignore,
+  Done,
+  Json(Value),
+}
+
+fn extract_plugin_reply_media(
+  text: &str,
+  explicit_urls: &[String],
+) -> Vec<crate::storage::GroupMediaAttachment> {
+  let mut media = crate::protocol_client::extract_markdown_media(text);
+  let mut seen: std::collections::HashSet<String> = media.iter().map(|m| m.url.clone()).collect();
+  for raw_url in explicit_urls {
+    let clean = raw_url.trim();
+    if !clean.is_empty()
+      && crate::protocol_client::is_safe_public_url(clean, true)
+      && seen.insert(clean.to_string())
+    {
+      let kind = crate::protocol_client::classify_media_kind(clean, None, None);
+      media.push(crate::storage::GroupMediaAttachment {
+        kind: kind.to_string(),
+        url: clean.to_string(),
+        mime_type: None,
+        name: None,
+        local_path: None,
+        text_preview: None,
+        size_bytes: None,
+        sync_blob_sha256: None,
+      });
+    }
+  }
+  media
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PluginAuthStatus {
+  pub display_name: Option<String>,
+  pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PluginQuotaStatus {
+  pub summary: Option<String>,
+  pub remaining_percent: Option<u8>,
+}
+
+fn load_active_plugin_runtime(provider_id: &ProviderId) -> Result<LoadedPluginRuntime, String> {
+  let plugin_id = provider_id
+    .plugin_id()
+    .ok_or_else(|| "非插件服务标识".to_string())?;
+  let guard = active_runtimes()
+    .read()
+    .map_err(|_| "插件注册表忙".to_string())?;
+  let rt = guard
+    .get(plugin_id)
+    .cloned()
+    .ok_or_else(|| "插件未启用或已被下架".to_string())?;
+  if !rt.record.enabled || rt.record.revoked || !rt.record.platform_supported {
+    return Err("当前插件未启用或不支持此平台".to_string());
+  }
+  Ok(rt)
+}
+
+pub async fn check_plugin_auth(
+  app_data_dir: &Path,
+  provider_id: &ProviderId,
+  account_uuid: &str,
+  proxy_url: Option<&Url>,
+  cookie_header: &str,
+) -> ProtocolOutcome<PluginAuthStatus> {
+  let runtime = match load_active_plugin_runtime(provider_id) {
+    Ok(rt) => rt,
+    Err(err) => return ProtocolOutcome::FallbackWebView(err),
+  };
+  let is_local_bridge = runtime.record.manifest.mode == "local_bridge";
+  if is_local_bridge && (!runtime.record.granted_local_bridge || current_platform() != "desktop") {
+    return ProtocolOutcome::NeedsAuth("该插件尚未获授权启动本地协议桥".to_string());
+  }
+
+  let all_cookies = parse_cookie_map(cookie_header);
+  let missing = missing_required_cookies(&runtime.record.manifest, &all_cookies);
+  if !missing.is_empty() {
+    return ProtocolOutcome::NeedsAuth(format!(
+      "{} 缺少必需登录 Cookie（{}），请重新登录或导入 Cookie",
+      runtime.record.manifest.short_name,
+      missing.join(", ")
+    ));
+  }
+  if !is_local_bridge && cookie_header.trim().is_empty() {
+    return ProtocolOutcome::NeedsAuth(format!(
+      "未检测到 {} 的有效登录 Cookie，请先完成登录或导入 Cookie",
+      runtime.record.manifest.short_name
+    ));
+  }
+
+  let check_req = runtime
+    .protocol
+    .as_ref()
+    .and_then(|s| s.check_auth.clone())
+    .or_else(|| {
+      if is_local_bridge {
+        runtime
+          .record
+          .manifest
+          .local_bridge
+          .as_ref()
+          .and_then(|b| {
+            let health = b.health_path.as_deref()?.trim();
+            if !health.starts_with('/') {
+              return None;
+            }
+            Some(ProtocolRequestSpec {
+              method: "GET".to_string(),
+              url: format!("{}{}", b.base_url.trim_end_matches('/'), health),
+              headers: HashMap::new(),
+              body: None,
+              stream: false,
+              text_path: None,
+              delta_path: None,
+              thinking_path: None,
+              thread_id_path: None,
+              error_path: Some("error | message".to_string()),
+              done_marker: None,
+              auth_status_codes: vec![401, 403],
+              kv_extract: HashMap::new(),
+              display_name_path: Some("displayName | name | email".to_string()),
+              avatar_url_path: Some("avatarUrl | avatar".to_string()),
+              quota_summary_path: None,
+              quota_percent_path: None,
+              media_url_path: None,
+            })
+          })
+      } else {
+        None
+      }
+    });
+
+  let Some(req_spec) = check_req else {
+    return ProtocolOutcome::Ok(PluginAuthStatus::default());
+  };
+
+  let mut granted_cookies = HashMap::new();
+  for name in &runtime.record.granted_readable_cookies {
+    if let Some(val) = all_cookies.get(name) {
+      granted_cookies.insert(name.clone(), val.clone());
+    }
+  }
+  let mut kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
+  let vars = TemplateVars {
+    prompt: "",
+    thread_id: "",
+    model: runtime
+      .protocol
+      .as_ref()
+      .and_then(|p| p.default_model.as_deref())
+      .unwrap_or(""),
+    attachments_text: "",
+    granted_cookies: &granted_cookies,
+    kv: &kv_map,
+  };
+  let rendered_url = render_template_string(&req_spec.url, &vars);
+  let target_url = match validate_hop_url(&runtime.record.manifest, &rendered_url, is_local_bridge) {
+    Ok(u) => u,
+    Err(err) => return ProtocolOutcome::FallbackWebView(err),
+  };
+  let method = reqwest::Method::from_bytes(req_spec.method.trim().to_ascii_uppercase().as_bytes())
+    .unwrap_or(reqwest::Method::GET);
+  let mut rendered_headers = HashMap::new();
+  for (k, v) in &req_spec.headers {
+    rendered_headers.insert(k.clone(), render_template_string(v, &vars));
+  }
+  let rendered_body = req_spec.body.as_ref().map(|b| render_template_value(b, &vars));
+  let client = match build_plugin_no_redirect_client(proxy_url, 20, is_local_bridge) {
+    Ok(c) => c,
+    Err(err) => return ProtocolOutcome::FallbackWebView(err),
+  };
+  let resp = match send_with_verified_redirects(
+    &client,
+    &runtime.record.manifest,
+    method,
+    target_url,
+    &rendered_headers,
+    rendered_body.as_ref(),
+    cookie_header,
+    is_local_bridge,
+  )
+  .await
+  {
+    Ok(r) => r,
+    Err(err) => return ProtocolOutcome::FallbackWebView(err),
+  };
+
+  let status_code = resp.status().as_u16();
+  if status_code == 401
+    || status_code == 403
+    || req_spec.auth_status_codes.contains(&status_code)
+  {
+    return ProtocolOutcome::NeedsAuth(format!(
+      "{} 登录态失效 (HTTP {status_code})，请重新登录",
+      runtime.record.manifest.short_name
+    ));
+  }
+  if !resp.status().is_success() {
+    return ProtocolOutcome::FallbackWebView(format!(
+      "{} 登录校验返回 HTTP {status_code}",
+      runtime.record.manifest.short_name
+    ));
+  }
+
+  let mut status = PluginAuthStatus::default();
+  let raw = resp.text().await.unwrap_or_default();
+  if let Ok(json) = serde_json::from_str::<Value>(&raw) {
+    if let Some(err_txt) = extract_string_by_path(&json, req_spec.error_path.as_deref()) {
+      return ProtocolOutcome::NeedsAuth(err_txt);
+    }
+    status.display_name = extract_string_by_path(
+      &json,
+      req_spec
+        .display_name_path
+        .as_deref()
+        .or(Some("displayName | name | email | user.name | user.email | data.name | data.email")),
+    );
+    status.avatar_url = extract_string_by_path(
+      &json,
+      req_spec
+        .avatar_url_path
+        .as_deref()
+        .or(Some("avatarUrl | avatar | user.avatar | data.avatar")),
+    )
+    .filter(|u| crate::protocol_client::is_safe_public_url(u, true));
+    for (kv_k, kv_path) in &req_spec.kv_extract {
+      if let Some(kv_val) = extract_string_by_path(&json, Some(kv_path)) {
+        kv_map.insert(kv_k.clone(), kv_val);
+      }
+    }
+    if !req_spec.kv_extract.is_empty() && !kv_map.is_empty() {
+      let _ = save_kv_map(app_data_dir, &runtime.record.id, account_uuid, &kv_map);
+    }
+  }
+  ProtocolOutcome::Ok(status)
+}
+
+pub async fn fetch_plugin_quota(
+  app_data_dir: &Path,
+  provider_id: &ProviderId,
+  account_uuid: &str,
+  proxy_url: Option<&Url>,
+  cookie_header: &str,
+) -> Option<PluginQuotaStatus> {
+  let runtime = load_active_plugin_runtime(provider_id).ok()?;
+  let is_local_bridge = runtime.record.manifest.mode == "local_bridge";
+  if is_local_bridge && (!runtime.record.granted_local_bridge || current_platform() != "desktop") {
+    return None;
+  }
+  let req_spec = runtime.protocol.as_ref()?.fetch_quota.clone()?;
+  let all_cookies = parse_cookie_map(cookie_header);
+  let mut granted_cookies = HashMap::new();
+  for name in &runtime.record.granted_readable_cookies {
+    if let Some(val) = all_cookies.get(name) {
+      granted_cookies.insert(name.clone(), val.clone());
+    }
+  }
+  let mut kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
+  let vars = TemplateVars {
+    prompt: "",
+    thread_id: "",
+    model: runtime
+      .protocol
+      .as_ref()
+      .and_then(|p| p.default_model.as_deref())
+      .unwrap_or(""),
+    attachments_text: "",
+    granted_cookies: &granted_cookies,
+    kv: &kv_map,
+  };
+  let rendered_url = render_template_string(&req_spec.url, &vars);
+  let target_url = validate_hop_url(&runtime.record.manifest, &rendered_url, is_local_bridge).ok()?;
+  let method = reqwest::Method::from_bytes(req_spec.method.trim().to_ascii_uppercase().as_bytes())
+    .unwrap_or(reqwest::Method::GET);
+  let mut rendered_headers = HashMap::new();
+  for (k, v) in &req_spec.headers {
+    rendered_headers.insert(k.clone(), render_template_string(v, &vars));
+  }
+  let rendered_body = req_spec.body.as_ref().map(|b| render_template_value(b, &vars));
+  let client = build_plugin_no_redirect_client(proxy_url, 15, is_local_bridge).ok()?;
+  let resp = send_with_verified_redirects(
+    &client,
+    &runtime.record.manifest,
+    method,
+    target_url,
+    &rendered_headers,
+    rendered_body.as_ref(),
+    cookie_header,
+    is_local_bridge,
+  )
+  .await
+  .ok()?;
+  if !resp.status().is_success() {
+    return None;
+  }
+  let raw = resp.text().await.ok()?;
+  let json = serde_json::from_str::<Value>(&raw).ok()?;
+  for (kv_k, kv_path) in &req_spec.kv_extract {
+    if let Some(kv_val) = extract_string_by_path(&json, Some(kv_path)) {
+      kv_map.insert(kv_k.clone(), kv_val);
+    }
+  }
+  if !req_spec.kv_extract.is_empty() && !kv_map.is_empty() {
+    let _ = save_kv_map(app_data_dir, &runtime.record.id, account_uuid, &kv_map);
+  }
+  let summary = extract_string_by_path(
+    &json,
+    req_spec
+      .quota_summary_path
+      .as_deref()
+      .or(req_spec.text_path.as_deref())
+      .or(Some("summary | quota | remaining")),
+  );
+  let remaining_percent = extract_string_by_path(
+    &json,
+    req_spec
+      .quota_percent_path
+      .as_deref()
+      .or(Some("remainingPercent | percent")),
+  )
+  .and_then(|s| s.parse::<f64>().ok())
+  .map(|v| v.round().clamp(0.0, 100.0) as u8);
+  if summary.is_none() && remaining_percent.is_none() {
+    None
+  } else {
+    Some(PluginQuotaStatus {
+      summary,
+      remaining_percent,
+    })
+  }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SyncPluginReconcileReport {
+  pub auto_installed: Vec<String>,
+  pub pending_manual: Vec<String>,
+}
+
+pub async fn reconcile_synced_plugins(
+  app_data_dir: &Path,
+  refs: &[crate::storage::SyncedPluginRef],
+) -> SyncPluginReconcileReport {
+  let mut report = SyncPluginReconcileReport::default();
+  if refs.is_empty() {
+    return report;
+  }
+  let store = load_store(app_data_dir);
+  let missing: Vec<&crate::storage::SyncedPluginRef> = refs
+    .iter()
+    .filter(|r| {
+      let clean_id = r.id.trim().to_ascii_lowercase();
+      !clean_id.is_empty()
+        && is_valid_plugin_id(&clean_id)
+        && !store.installed.iter().any(|p| p.id == clean_id)
+    })
+    .collect();
+  if missing.is_empty() {
+    return report;
+  }
+
+  let official_index = fetch_market_index(app_data_dir, None, false).await.ok();
+  for item_ref in missing {
+    let clean_id = item_ref.id.trim().to_ascii_lowercase();
+    let is_official_source = item_ref
+      .source_url
+      .as_deref()
+      .map(str::trim)
+      .is_none_or(str::is_empty);
+    if !is_official_source {
+      report.pending_manual.push(clean_id);
+      continue;
+    }
+    let Some(ref idx) = official_index else {
+      report.pending_manual.push(clean_id);
+      continue;
+    };
+    if !idx.signature_verified {
+      report.pending_manual.push(clean_id);
+      continue;
+    }
+    let Some(market_item) = idx
+      .plugins
+      .iter()
+      .find(|p| p.id.eq_ignore_ascii_case(&clean_id))
+    else {
+      report.pending_manual.push(clean_id);
+      continue;
+    };
+    let requires_sensitive_grant = !market_item.auth.readable_cookie_names.is_empty()
+      || market_item.permissions.allow_local_bridge;
+    if !market_item.platform_supported || requires_sensitive_grant {
+      report.pending_manual.push(clean_id);
+      continue;
+    }
+    if install_plugin_from_market(
+      app_data_dir,
+      &clean_id,
+      None,
+      GrantedPluginPermissions::default(),
+    )
+    .await
+    .is_ok()
+    {
+      if !item_ref.enabled {
+        let _ = set_plugin_enabled(app_data_dir, &clean_id, false);
+      }
+      report.auto_installed.push(clean_id);
+    } else {
+      report.pending_manual.push(clean_id);
+    }
+  }
+  report
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn send_plugin_protocol_reply(
   app_data_dir: &Path,
@@ -2314,29 +2925,14 @@ pub async fn send_plugin_protocol_reply(
   proxy_url: Option<&Url>,
   cookie_header: &str,
   prompt: &str,
-  _attachments: &[DirectUploadAttachment],
+  attachments: &[DirectUploadAttachment],
   thread_id: Option<&str>,
   progress_tx: Option<UnboundedSender<String>>,
 ) -> ProtocolOutcome<ProtocolReply> {
-  let Some(plugin_id) = provider_id.plugin_id() else {
-    return ProtocolOutcome::FallbackWebView("非插件服务标识".to_string());
+  let runtime = match load_active_plugin_runtime(provider_id) {
+    Ok(rt) => rt,
+    Err(err) => return ProtocolOutcome::FallbackWebView(err),
   };
-  let runtime = {
-    let Ok(guard) = active_runtimes().read() else {
-      return ProtocolOutcome::FallbackWebView("插件注册表忙".to_string());
-    };
-    match guard.get(plugin_id).cloned() {
-      Some(rt) => rt,
-      None => return ProtocolOutcome::FallbackWebView("插件未启用或已被下架".to_string()),
-    }
-  };
-
-  if !runtime.record.enabled
-    || runtime.record.revoked
-    || !runtime.record.platform_supported
-  {
-    return ProtocolOutcome::FallbackWebView("当前插件未启用或不支持此平台".to_string());
-  }
 
   let is_local_bridge = runtime.record.manifest.mode == "local_bridge";
   if is_local_bridge && (!runtime.record.granted_local_bridge || current_platform() != "desktop") {
@@ -2367,12 +2963,17 @@ pub async fn send_plugin_protocol_reply(
         stream: false,
         text_path: Some("text | reply | content | choices[0].message.content".to_string()),
         delta_path: Some("delta | text | choices[0].delta.content".to_string()),
-        thinking_path: None,
+        thinking_path: Some("thinking | reasoning | choices[0].delta.reasoning_content".to_string()),
         thread_id_path: Some("threadId | thread_id".to_string()),
         error_path: Some("error | message".to_string()),
         done_marker: None,
         auth_status_codes: vec![401, 403],
         kv_extract: HashMap::new(),
+        display_name_path: None,
+        avatar_url_path: None,
+        quota_summary_path: None,
+        quota_percent_path: None,
+        media_url_path: None,
       });
       base_spec
     }
@@ -2384,6 +2985,15 @@ pub async fn send_plugin_protocol_reply(
   };
 
   let all_cookies = parse_cookie_map(cookie_header);
+  let missing_cookies = missing_required_cookies(&runtime.record.manifest, &all_cookies);
+  if !missing_cookies.is_empty() {
+    return ProtocolOutcome::NeedsAuth(format!(
+      "{} 缺少必需登录 Cookie（{}），请重新登录或导入 Cookie",
+      runtime.record.manifest.short_name,
+      missing_cookies.join(", ")
+    ));
+  }
+
   let mut granted_cookies = HashMap::new();
   for name in &runtime.record.granted_readable_cookies {
     if let Some(val) = all_cookies.get(name) {
@@ -2393,10 +3003,27 @@ pub async fn send_plugin_protocol_reply(
   let mut kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
   let model_name = spec.default_model.as_deref().unwrap_or("");
   let thread_str = thread_id.unwrap_or("");
+  let attachments_summary = build_attachments_summary(attachments);
+  let uses_attachments_placeholder = send_req
+    .body
+    .as_ref()
+    .is_some_and(|b| value_contains_placeholder(b, "{{attachmentsText}}"))
+    || send_req.url.contains("{{attachmentsText}}");
+  let effective_prompt = if !attachments_summary.is_empty() && !uses_attachments_placeholder {
+    if prompt.trim().is_empty() {
+      attachments_summary.clone()
+    } else {
+      format!("{prompt}\n\n{attachments_summary}")
+    }
+  } else {
+    prompt.to_string()
+  };
+
   let vars = TemplateVars {
-    prompt,
+    prompt: &effective_prompt,
     thread_id: thread_str,
     model: model_name,
+    attachments_text: &attachments_summary,
     granted_cookies: &granted_cookies,
     kv: &kv_map,
   };
@@ -2415,7 +3042,7 @@ pub async fn send_plugin_protocol_reply(
   let rendered_body = send_req.body.as_ref().map(|b| render_template_value(b, &vars));
   let timeout_secs = spec.timeout_secs.unwrap_or(60).clamp(10, 180);
 
-  let client = match build_plugin_no_redirect_client(proxy_url, timeout_secs) {
+  let client = match build_plugin_no_redirect_client(proxy_url, timeout_secs, is_local_bridge) {
     Ok(c) => c,
     Err(err) => return ProtocolOutcome::FallbackWebView(err),
   };
@@ -2455,6 +3082,8 @@ pub async fn send_plugin_protocol_reply(
   }
 
   let mut accumulated = String::new();
+  let mut thinking_buf = String::new();
+  let mut explicit_media_urls: Vec<String> = Vec::new();
   let mut out_thread_id: Option<String> = thread_id.map(ToString::to_string);
 
   if send_req.stream {
@@ -2465,46 +3094,66 @@ pub async fn send_plugin_protocol_reply(
       .filter(|s| !s.is_empty())
       .unwrap_or("[DONE]");
     let mut buf = String::new();
-    while let Ok(Some(chunk)) = resp.chunk().await {
+    'stream_loop: while let Ok(Some(chunk)) = resp.chunk().await {
       let piece = String::from_utf8_lossy(&chunk);
       buf.push_str(&piece);
       while let Some(nl_pos) = buf.find('\n') {
         let line = buf[..nl_pos].trim_end_matches('\r').to_string();
         buf.drain(..=nl_pos);
-        let trimmed = line.trim();
-        let Some(data) = trimmed.strip_prefix("data:") else {
-          continue;
-        };
-        let payload = data.trim();
-        if payload.is_empty() {
-          continue;
+        match parse_stream_line_json(&line, done_marker) {
+          StreamLineKind::Ignore => continue,
+          StreamLineKind::Done => break 'stream_loop,
+          StreamLineKind::Json(json) => {
+            if let Some(err_txt) = extract_string_by_path(&json, send_req.error_path.as_deref()) {
+              return ProtocolOutcome::FallbackWebView(err_txt);
+            }
+            if let Some(tid) = extract_string_by_path(&json, send_req.thread_id_path.as_deref()) {
+              out_thread_id = Some(tid);
+            }
+            if let Some(m_url) = extract_string_by_path(&json, send_req.media_url_path.as_deref()) {
+              explicit_media_urls.push(m_url);
+            }
+            for (kv_k, kv_path) in &send_req.kv_extract {
+              if let Some(kv_val) = extract_string_by_path(&json, Some(kv_path)) {
+                kv_map.insert(kv_k.clone(), kv_val);
+              }
+            }
+            let mut updated = false;
+            if let Some(th) = extract_string_by_path(&json, send_req.thinking_path.as_deref()) {
+              thinking_buf.push_str(&th);
+              updated = true;
+            }
+            if let Some(delta) = extract_string_by_path(&json, send_req.delta_path.as_deref()) {
+              accumulated.push_str(&delta);
+              updated = true;
+            } else if let Some(full) = extract_string_by_path(&json, send_req.text_path.as_deref()) {
+              accumulated = full;
+              updated = true;
+            }
+            if updated {
+              if let Some(ref tx) = progress_tx {
+                let _ = tx.send(format_thinking_and_reply(&thinking_buf, &accumulated));
+              }
+            }
+          }
         }
-        if payload == done_marker {
-          break;
+      }
+    }
+    if !buf.trim().is_empty() {
+      if let StreamLineKind::Json(json) = parse_stream_line_json(&buf, done_marker) {
+        if let Some(tid) = extract_string_by_path(&json, send_req.thread_id_path.as_deref()) {
+          out_thread_id = Some(tid);
         }
-        if let Ok(json) = serde_json::from_str::<Value>(payload) {
-          if let Some(err_txt) = extract_string_by_path(&json, send_req.error_path.as_deref()) {
-            return ProtocolOutcome::FallbackWebView(err_txt);
-          }
-          if let Some(tid) = extract_string_by_path(&json, send_req.thread_id_path.as_deref()) {
-            out_thread_id = Some(tid);
-          }
-          for (kv_k, kv_path) in &send_req.kv_extract {
-            if let Some(kv_val) = extract_string_by_path(&json, Some(kv_path)) {
-              kv_map.insert(kv_k.clone(), kv_val);
-            }
-          }
-          if let Some(delta) = extract_string_by_path(&json, send_req.delta_path.as_deref()) {
-            accumulated.push_str(&delta);
-            if let Some(ref tx) = progress_tx {
-              let _ = tx.send(accumulated.clone());
-            }
-          } else if let Some(full) = extract_string_by_path(&json, send_req.text_path.as_deref()) {
-            accumulated = full;
-            if let Some(ref tx) = progress_tx {
-              let _ = tx.send(accumulated.clone());
-            }
-          }
+        if let Some(m_url) = extract_string_by_path(&json, send_req.media_url_path.as_deref()) {
+          explicit_media_urls.push(m_url);
+        }
+        if let Some(th) = extract_string_by_path(&json, send_req.thinking_path.as_deref()) {
+          thinking_buf.push_str(&th);
+        }
+        if let Some(delta) = extract_string_by_path(&json, send_req.delta_path.as_deref()) {
+          accumulated.push_str(&delta);
+        } else if let Some(full) = extract_string_by_path(&json, send_req.text_path.as_deref()) {
+          accumulated = full;
         }
       }
     }
@@ -2517,10 +3166,16 @@ pub async fn send_plugin_protocol_reply(
       if let Some(tid) = extract_string_by_path(&json, send_req.thread_id_path.as_deref()) {
         out_thread_id = Some(tid);
       }
+      if let Some(m_url) = extract_string_by_path(&json, send_req.media_url_path.as_deref()) {
+        explicit_media_urls.push(m_url);
+      }
       for (kv_k, kv_path) in &send_req.kv_extract {
         if let Some(kv_val) = extract_string_by_path(&json, Some(kv_path)) {
           kv_map.insert(kv_k.clone(), kv_val);
         }
+      }
+      if let Some(th) = extract_string_by_path(&json, send_req.thinking_path.as_deref()) {
+        thinking_buf = th;
       }
       if let Some(txt) = extract_string_by_path(&json, send_req.text_path.as_deref()) {
         accumulated = txt;
@@ -2532,13 +3187,15 @@ pub async fn send_plugin_protocol_reply(
     let _ = save_kv_map(app_data_dir, &runtime.record.id, account_uuid, &kv_map);
   }
 
-  if accumulated.trim().is_empty() {
+  let final_text = format_thinking_and_reply(&thinking_buf, &accumulated);
+  let media = extract_plugin_reply_media(&accumulated, &explicit_media_urls);
+  if final_text.trim().is_empty() && media.is_empty() {
     return ProtocolOutcome::FallbackWebView("插件未提取到有效回复内容".to_string());
   }
 
   ProtocolOutcome::Ok(ProtocolReply {
-    text: accumulated,
-    media: Vec::new(),
+    text: final_text,
+    media,
     thread_url: out_thread_id,
   })
 }
@@ -2723,6 +3380,7 @@ mod tests {
       prompt: "hello \"world\"",
       thread_id: "thr-9",
       model: "deepseek-chat",
+      attachments_text: "",
       granted_cookies: &granted,
       kv: &kv,
     };
@@ -2758,6 +3416,7 @@ mod tests {
       prompt: "leak {{cookie.ds_csrf}} {{kv.device}}",
       thread_id: "thr-1",
       model: "m",
+      attachments_text: "",
       granted_cookies: &granted,
       kv: &kv,
     };

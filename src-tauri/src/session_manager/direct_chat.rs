@@ -567,7 +567,7 @@ impl SessionManager {
     key: AccountKey,
     emit_notice: bool,
   ) -> Result<ManagerSnapshot, String> {
-    let (proxy_url, profile_dir, bound_thread_url, was_authenticated, auth_updated_at_ms) = {
+    let (app_data_dir, proxy_url, profile_dir, bound_thread_url, was_authenticated, auth_updated_at_ms) = {
       let locked = self.inner.lock().await;
       let acc = locked
         .store
@@ -586,6 +586,7 @@ impl SessionManager {
         })
         .and_then(|c| c.thread_url.clone());
       (
+        locked.app_data_dir.clone(),
         Self::resolve_account_effective_proxy(&locked.store, &acc)?,
         locked.app_data_dir.join("profiles").join(&key.uuid),
         bound_thread_url,
@@ -776,28 +777,70 @@ impl SessionManager {
         crate::protocol_client::ProtocolOutcome::NeedsApproval { .. } => Ok(self.get_snapshot().await),
       }
     } else if key.provider_id.is_plugin() && crate::agent_plugins::is_protocol_capable(&key.provider_id) {
-      if cookie_header.trim().is_empty() {
-        self.apply_logged_out_state(app, key, 0).await;
-        let mut locked = self.inner.lock().await;
-        if emit_notice {
-          locked.notice = Some("未检测到有效登录 Cookie，请先完成登录或导入 Cookie".to_string());
-        }
-        let snap = Self::snapshot_from_locked(&locked);
-        drop(locked);
-        self.emit_snapshot(app, &snap);
-        Ok(snap)
-      } else {
-        let _ = self
-          .apply_detected_metadata(app, key.clone(), 0, None, None, None, None, None, None)
+      match crate::agent_plugins::check_plugin_auth(
+        &app_data_dir,
+        &key.provider_id,
+        &key.uuid,
+        proxy_url.as_ref(),
+        &cookie_header,
+      )
+      .await
+      {
+        crate::protocol_client::ProtocolOutcome::Ok(auth_st) => {
+          let quota = crate::agent_plugins::fetch_plugin_quota(
+            &app_data_dir,
+            &key.provider_id,
+            &key.uuid,
+            proxy_url.as_ref(),
+            &cookie_header,
+          )
           .await;
-        let mut locked = self.inner.lock().await;
-        if emit_notice {
-          locked.notice = Some("已验证插件协议 Cookie 并同步账号状态".to_string());
+          let _ = self
+            .apply_detected_metadata(
+              app,
+              key.clone(),
+              0,
+              auth_st.display_name,
+              None,
+              auth_st.avatar_url,
+              quota.as_ref().and_then(|q| q.summary.clone()),
+              quota.as_ref().and_then(|q| q.remaining_percent),
+              None,
+            )
+            .await;
+          #[cfg(target_os = "macos")]
+          self.refresh_account_cookie_expiry(app, key.clone(), emit_notice).await;
+          let mut locked = self.inner.lock().await;
+          if emit_notice {
+            locked.notice = Some("已同步插件协议账号状态".to_string());
+          }
+          let snap = Self::snapshot_from_locked(&locked);
+          drop(locked);
+          self.emit_snapshot(app, &snap);
+          Ok(snap)
         }
-        let snap = Self::snapshot_from_locked(&locked);
-        drop(locked);
-        self.emit_snapshot(app, &snap);
-        Ok(snap)
+        crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
+          self.apply_logged_out_state(app, key, 0).await;
+          let mut locked = self.inner.lock().await;
+          if emit_notice {
+            locked.notice = Some(msg);
+          }
+          let snap = Self::snapshot_from_locked(&locked);
+          drop(locked);
+          self.emit_snapshot(app, &snap);
+          Ok(snap)
+        }
+        crate::protocol_client::ProtocolOutcome::FallbackWebView(err) => {
+          let mut locked = self.inner.lock().await;
+          if emit_notice {
+            locked.notice = Some(err);
+          }
+          let snap = Self::snapshot_from_locked(&locked);
+          drop(locked);
+          self.emit_snapshot(app, &snap);
+          Ok(snap)
+        }
+        crate::protocol_client::ProtocolOutcome::NeedsApproval { .. } => Ok(self.get_snapshot().await),
       }
     } else if key.provider_id.is_dot() {
       match crate::protocol_dot::resolve_session_info(
