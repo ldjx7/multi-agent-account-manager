@@ -248,10 +248,12 @@ pub async fn exchange_login_code_for_token(
   let client = build_protocol_http_client(proxy_url, 20)?;
   let data = match cue_rpc_post(
     &client,
+    proxy_url,
     "",
     None,
     "user.v1.UserAuthPublicService/ExchangeTokenByCode",
     serde_json::json!({ "token": clean_code }),
+    false,
   )
   .await
   {
@@ -483,10 +485,12 @@ fn cue_rpc_headers(cookie_header: &str, token: Option<&str>) -> reqwest::header:
 
 async fn cue_rpc_post(
   client: &reqwest::Client,
+  proxy_url: Option<&url::Url>,
   cookie_header: &str,
   token: Option<&str>,
   service_method: &str,
   body: Value,
+  idempotent: bool,
 ) -> ProtocolOutcome<Value> {
   let url = format!("{CUE_API_ORIGIN}/{service_method}");
   let resp = match client
@@ -497,7 +501,44 @@ async fn cue_rpc_post(
     .await
   {
     Ok(r) => r,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Cue RPC 请求失败: {e}")),
+    Err(first_err) => {
+      let should_retry = if idempotent {
+        crate::protocol_client::is_retryable_transport_or_tls_error(&first_err)
+      } else {
+        crate::protocol_client::is_pre_send_connect_or_tls_error(&first_err)
+      };
+      if !should_retry {
+        return ProtocolOutcome::FallbackWebView(format!(
+          "Cue RPC 请求失败: {}",
+          crate::protocol_client::format_reqwest_error(&first_err)
+        ));
+      }
+      crate::protocol_client::evict_protocol_http_client(proxy_url);
+      let fresh = match crate::protocol_client::build_fresh_http1_protocol_client(proxy_url, 45) {
+        Ok(c) => c,
+        Err(_) => {
+          return ProtocolOutcome::FallbackWebView(format!(
+            "Cue RPC 请求失败: {}",
+            crate::protocol_client::format_reqwest_error(&first_err)
+          ));
+        }
+      };
+      match fresh
+        .post(&url)
+        .headers(cue_rpc_headers(cookie_header, token))
+        .json(&body)
+        .send()
+        .await
+      {
+        Ok(r) => r,
+        Err(retry_err) => {
+          return ProtocolOutcome::FallbackWebView(format!(
+            "Cue RPC 请求失败: {}",
+            crate::protocol_client::format_reqwest_error(&retry_err)
+          ));
+        }
+      }
+    }
   };
 
   let status = resp.status();
@@ -548,10 +589,12 @@ pub async fn check_session(
   };
   let data = match cue_rpc_post(
     &client,
+    proxy_url,
     cookie_header,
     token.as_deref(),
     "user.v1.UserService/UserInfo",
     serde_json::json!({}),
+    true,
   )
   .await
   {
@@ -592,10 +635,12 @@ pub async fn check_session(
   let trace = std::env::var("MAAM_CUE_TRACE").as_deref() == Ok("1");
   let credits_val = match cue_rpc_post(
     &client,
+    proxy_url,
     cookie_header,
     token.as_deref(),
     "user.v1.UserService/GetAvailableCredits",
     serde_json::json!({}),
+    true,
   )
   .await
   {
@@ -605,10 +650,12 @@ pub async fn check_session(
   let free_quota_val = if credits_val.is_none() {
     match cue_rpc_post(
       &client,
+      proxy_url,
       cookie_header,
       token.as_deref(),
       "user.v1.UserService/GetFreeQuota",
       serde_json::json!({}),
+      true,
     )
     .await
     {
@@ -941,6 +988,7 @@ pub async fn list_cue_agents(
   };
   let list_val = match cue_rpc_post(
     &client,
+    proxy_url,
     cookie_header,
     token.as_deref(),
     "agents.v1.AgentsService/ListAgentsV2",
@@ -950,6 +998,7 @@ pub async fn list_cue_agents(
       "channelsOffset": 0,
       "channelsLimit": 1
     }),
+    true,
   )
   .await
   {
@@ -963,10 +1012,12 @@ pub async fn list_cue_agents(
   if agents.is_empty() {
     if let ProtocolOutcome::Ok(init_val) = cue_rpc_post(
       &client,
+      proxy_url,
       cookie_header,
       token.as_deref(),
       "agents.v1.AgentsService/InitManusAgent",
       serde_json::json!({}),
+      false,
     )
     .await
     {
@@ -1054,11 +1105,13 @@ fn parse_cue_account_preferences(value: &Value) -> CueAccountPreferences {
 
 async fn fetch_cue_invitation(
   client: &reqwest::Client,
+  proxy_url: Option<&url::Url>,
   cookie_header: &str,
   token: Option<&str>,
 ) -> ProtocolOutcome<Option<CueInvitationInfo>> {
   match cue_rpc_post(
     client,
+    proxy_url,
     cookie_header,
     token,
     "user.v1.UserService/ListMyAgentsAppInvitationCodes",
@@ -1066,6 +1119,7 @@ async fn fetch_cue_invitation(
       "beforeId": "0",
       "pageSize": 50
     }),
+    true,
   )
   .await
   {
@@ -1084,17 +1138,20 @@ async fn fetch_cue_invitation(
 
 async fn fetch_cue_account_preferences(
   client: &reqwest::Client,
+  proxy_url: Option<&url::Url>,
   cookie_header: &str,
   token: Option<&str>,
 ) -> ProtocolOutcome<CueAccountPreferences> {
   match cue_rpc_post(
     client,
+    proxy_url,
     cookie_header,
     token,
     "user.v1.UserService/GetUserClientConfig",
     serde_json::json!({
       "configKeys": [21, 30, 33]
     }),
+    true,
   )
   .await
   {
@@ -1150,10 +1207,12 @@ pub async fn update_account_settings(
   }
   match cue_rpc_post(
     &client,
+    proxy_url,
     cookie_header,
     token.as_deref(),
     "user.v1.UserService/SetUserClientConfig",
     Value::Object(body),
+    false,
   )
   .await
   {
@@ -1164,7 +1223,7 @@ pub async fn update_account_settings(
     }
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   }
-  match fetch_cue_account_preferences(&client, cookie_header, token.as_deref()).await {
+  match fetch_cue_account_preferences(&client, proxy_url, cookie_header, token.as_deref()).await {
     ProtocolOutcome::Ok(preferences) => ProtocolOutcome::Ok(preferences),
     ProtocolOutcome::NeedsAuth(message) => ProtocolOutcome::NeedsAuth(message),
     ProtocolOutcome::FallbackWebView(_) => ProtocolOutcome::Ok(CueAccountPreferences {
@@ -1218,6 +1277,7 @@ pub async fn fetch_agent_overview(
 
   let list_computers = match cue_rpc_post(
     &client,
+    proxy_url,
     cookie_header,
     token.as_deref(),
     "agents.v1.AgentComputerService/ListComputers",
@@ -1226,6 +1286,7 @@ pub async fn fetch_agent_overview(
       "runtimeId": session_uid.clone(),
       "limit": 1
     }),
+    true,
   )
   .await
   {
@@ -1246,6 +1307,7 @@ pub async fn fetch_agent_overview(
     match device_id.as_deref() {
       Some(device_id) => match cue_rpc_post(
         &client,
+        proxy_url,
         cookie_header,
         token.as_deref(),
         "api/desktop/screen-capture",
@@ -1254,6 +1316,7 @@ pub async fn fetch_agent_overview(
           "deviceId": device_id,
           "wakeDesktop": true
         }),
+        false,
       )
       .await
       {
@@ -1270,14 +1333,14 @@ pub async fn fetch_agent_overview(
   } else {
     None
   };
-  let invitation = match fetch_cue_invitation(&client, cookie_header, token.as_deref()).await {
+  let invitation = match fetch_cue_invitation(&client, proxy_url, cookie_header, token.as_deref()).await {
     ProtocolOutcome::Ok(invitation) => invitation,
     ProtocolOutcome::NeedsAuth(message) => return ProtocolOutcome::NeedsAuth(message),
     ProtocolOutcome::FallbackWebView(_) => None,
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
   let preferences =
-    match fetch_cue_account_preferences(&client, cookie_header, token.as_deref()).await {
+    match fetch_cue_account_preferences(&client, proxy_url, cookie_header, token.as_deref()).await {
       ProtocolOutcome::Ok(preferences) => preferences,
       ProtocolOutcome::NeedsAuth(message) => return ProtocolOutcome::NeedsAuth(message),
       ProtocolOutcome::FallbackWebView(_) => CueAccountPreferences {
@@ -1290,10 +1353,12 @@ pub async fn fetch_agent_overview(
 
   let identity = match cue_rpc_post(
     &client,
+    proxy_url,
     cookie_header,
     token.as_deref(),
     "user.v1.UserService/UserInfo",
     serde_json::json!({}),
+    true,
   )
   .await
   {
@@ -1359,6 +1424,7 @@ pub async fn start_screen_live(
   let target_device_id = if device_id.starts_with("long:") { "" } else { device_id };
   let response = match cue_rpc_post(
     &client,
+    proxy_url,
     cookie_header,
     token.as_deref(),
     "device_authorization.v1.DeviceAuthorizationService/StartScreenLive",
@@ -1367,6 +1433,7 @@ pub async fn start_screen_live(
       "requestControl": true,
       "sessionId": session_id
     }),
+    false,
   )
   .await
   {
@@ -1419,6 +1486,7 @@ pub async fn keep_screen_live(
   };
   match cue_rpc_post(
     &client,
+    proxy_url,
     cookie_header,
     token.as_deref(),
     "device_authorization.v1.DeviceAuthorizationService/KeepScreenLive",
@@ -1427,6 +1495,7 @@ pub async fn keep_screen_live(
       "viewerId": viewer_id,
       "sessionId": session_id
     }),
+    false,
   )
   .await
   {
@@ -1451,6 +1520,7 @@ pub async fn stop_screen_live(
   };
   match cue_rpc_post(
     &client,
+    proxy_url,
     cookie_header,
     token.as_deref(),
     "device_authorization.v1.DeviceAuthorizationService/StopScreenLive",
@@ -1459,6 +1529,7 @@ pub async fn stop_screen_live(
       "viewerId": viewer_id,
       "sessionId": session_id
     }),
+    false,
   )
   .await
   {
@@ -1470,8 +1541,8 @@ pub async fn stop_screen_live(
 }
 
 async fn resolve_session_uid(
-  proxy_url: Option<&url::Url>,
   client: &reqwest::Client,
+  proxy_url: Option<&url::Url>,
   cookie_header: &str,
   token: Option<&str>,
   bound_thread_url: Option<&str>,
@@ -1499,10 +1570,12 @@ async fn resolve_session_uid(
 
   let init_val = match cue_rpc_post(
     client,
+    proxy_url,
     cookie_header,
     token,
     "agents.v1.AgentsService/InitManusAgent",
     serde_json::json!({}),
+    false,
   )
   .await
   {
@@ -2063,7 +2136,13 @@ async fn open_cue_socketio_ws(
     let tcp_stream = match crate::proxy_bridge::connect_proxied_tcp(proxy_url, "api.manus.im", 443).await
     {
       Ok(s) => s,
-      Err(e) => return ProtocolOutcome::FallbackWebView(format!("Cue WS 代理连接失败: {e}")),
+      Err(e) => {
+        if attempt < retry_delays_ms.len() {
+          tokio::time::sleep(Duration::from_millis(retry_delays_ms[attempt])).await;
+          continue;
+        }
+        return ProtocolOutcome::FallbackWebView(format!("Cue WS 代理连接失败: {e}"));
+      }
     };
 
     match tokio::time::timeout(
@@ -2078,14 +2157,29 @@ async fn open_cue_socketio_ws(
       }
       Ok(Err(e)) => {
         let (status_opt, err_msg) = format_ws_handshake_error(&e);
-        let retryable = matches!(status_opt, Some(409 | 429 | 502 | 503));
+        let low_err = err_msg.to_ascii_lowercase();
+        let tls_or_io_retryable = status_opt.is_none()
+          && (low_err.contains("tls")
+            || low_err.contains("ssl")
+            || low_err.contains("handshake")
+            || low_err.contains("eof")
+            || low_err.contains("reset")
+            || low_err.contains("broken pipe")
+            || low_err.contains("io"));
+        let retryable = matches!(status_opt, Some(409 | 429 | 502 | 503)) || tls_or_io_retryable;
         if retryable && attempt < retry_delays_ms.len() {
           tokio::time::sleep(Duration::from_millis(retry_delays_ms[attempt])).await;
           continue;
         }
         return ProtocolOutcome::FallbackWebView(err_msg);
       }
-      Err(_) => return ProtocolOutcome::FallbackWebView("Cue WS 握手超时".to_string()),
+      Err(_) => {
+        if attempt < retry_delays_ms.len() {
+          tokio::time::sleep(Duration::from_millis(retry_delays_ms[attempt])).await;
+          continue;
+        }
+        return ProtocolOutcome::FallbackWebView("Cue WS 握手超时".to_string());
+      }
     }
   }
   let mut ws = match ws_opt {
@@ -2233,7 +2327,7 @@ pub async fn send_and_stream_reply_with_meta(
   };
 
   let (session_uid, thread_url) =
-    match resolve_session_uid(proxy_url, &client, cookie_header, token.as_deref(), bound_thread_url).await {
+    match resolve_session_uid(&client, proxy_url, cookie_header, token.as_deref(), bound_thread_url).await {
       ProtocolOutcome::Ok(pair) => pair,
       ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
       ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
@@ -2521,7 +2615,7 @@ pub async fn fetch_session_messages(
   };
 
   let (session_uid, thread_url) =
-    match resolve_session_uid(proxy_url, &client, cookie_header, token.as_deref(), bound_thread_url).await {
+    match resolve_session_uid(&client, proxy_url, cookie_header, token.as_deref(), bound_thread_url).await {
       ProtocolOutcome::Ok(pair) => pair,
       ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
       ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
@@ -2593,7 +2687,7 @@ pub async fn run_cue_session_listener(
   };
 
   let (session_uid, thread_url) =
-    match resolve_session_uid(proxy_url, &client, cookie_header, token.as_deref(), bound_thread_url).await {
+    match resolve_session_uid(&client, proxy_url, cookie_header, token.as_deref(), bound_thread_url).await {
       ProtocolOutcome::Ok(pair) => pair,
       ProtocolOutcome::NeedsAuth(m) => return CueListenerOutcome::NeedsAuth(m),
       ProtocolOutcome::FallbackWebView(m) => return CueListenerOutcome::Disconnected(m),

@@ -10,6 +10,7 @@ mod im_channel;
 #[cfg(desktop)]
 mod mcp_bridge;
 mod note_agent;
+mod observability;
 mod platform;
 mod protocol_client;
 mod protocol_cue;
@@ -1427,12 +1428,60 @@ async fn clear_account_data(
 }
 
 #[tauri::command]
+fn record_telemetry_feature(feature: String) {
+  observability::record_feature(&feature);
+}
+
+#[tauri::command]
+fn record_client_diagnostic_log(level: String, category: String, message: String) {
+  observability::log_event(&level, &category, &message);
+}
+
+#[tauri::command]
+async fn build_diagnostic_preview(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<observability::DiagnosticPreview, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可预览诊断日志".to_string());
+  }
+  Ok(mgr.build_diagnostic_preview().await)
+}
+
+#[tauri::command]
+async fn export_diagnostic_bundle(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  summary: Option<String>,
+) -> Result<observability::DiagnosticSubmitResult, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可导出诊断日志".to_string());
+  }
+  mgr.export_diagnostic_bundle(&app, summary).await
+}
+
+#[tauri::command]
+async fn submit_diagnostic_report(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  summary: Option<String>,
+) -> Result<observability::DiagnosticSubmitResult, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可上报诊断日志".to_string());
+  }
+  mgr.submit_diagnostic_report(&app, summary).await
+}
+
+#[tauri::command]
 async fn update_app_settings(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
   webview: tauri::Webview,
   minimize_to_tray: bool,
   prevent_sleep: Option<bool>,
+  telemetry_enabled: Option<bool>,
   global_shortcut: String,
   auto_approve: Option<bool>,
   auto_approve_always: Option<bool>,
@@ -1464,6 +1513,7 @@ async fn update_app_settings(
       &app,
       minimize_to_tray,
       prevent_sleep,
+      telemetry_enabled,
       &global_shortcut,
       auto_approve,
       auto_approve_always,
@@ -2909,6 +2959,16 @@ async fn check_desktop_control_permissions(
 }
 
 #[tauri::command]
+async fn get_desktop_queue_status(
+  webview: tauri::Webview,
+) -> Result<desktop_tools::DesktopQueueStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以查看控制队列状态".to_string());
+  }
+  Ok(desktop_tools::get_desktop_queue_status())
+}
+
+#[tauri::command]
 async fn open_desktop_permission_settings(
   webview: tauri::Webview,
   kind: String,
@@ -3238,6 +3298,7 @@ fn try_forward_cue_callback_from_cli() -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  let _ = rustls::crypto::ring::default_provider().install_default();
   #[cfg(desktop)]
   if try_forward_cue_callback_from_cli() {
     return;
@@ -3401,6 +3462,7 @@ pub fn run() {
             }
           }
           tauri::WindowEvent::CloseRequested { api, .. } => {
+            mgr_for_resize.trigger_telemetry_flush();
             if !QUIT_REQUESTED.load(Ordering::SeqCst) && mgr_for_resize.minimize_to_tray_enabled() {
               api.prevent_close();
               mgr_for_resize.set_main_window_focused(false);
@@ -3475,6 +3537,7 @@ pub fn run() {
           site_adapters::sync_remote_adapters(adapters_dir).await;
         });
       }
+      session_mgr.start_observability_loop();
       tauri::async_runtime::spawn(async move {
         mgr_for_boot.run_startup_tasks(&app_for_boot).await;
       });
@@ -3597,6 +3660,7 @@ pub fn run() {
       delete_external_agent,
       fetch_openai_models,
       check_desktop_control_permissions,
+      get_desktop_queue_status,
       open_desktop_permission_settings,
       update_computer_use_settings,
       stop_desktop_control,
@@ -3650,6 +3714,11 @@ pub fn run() {
       delete_im_channel,
       start_wechat_ilink_qr_login,
       poll_wechat_ilink_qr_login,
+      record_telemetry_feature,
+      record_client_diagnostic_log,
+      build_diagnostic_preview,
+      export_diagnostic_bundle,
+      submit_diagnostic_report,
     ])
     .build(tauri::generate_context!())
     .expect("error while building tauri application")
