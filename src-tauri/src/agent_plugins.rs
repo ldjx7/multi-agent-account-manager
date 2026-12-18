@@ -39,7 +39,6 @@ const MAX_DHPKG_COMPRESSED_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DHPKG_UNCOMPRESSED_BYTES: usize = 4 * 1024 * 1024;
 const MAX_DHPKG_FILES: usize = 32;
 const MAX_ICON_BYTES: usize = 64 * 1024;
-const MAX_PROTOCOL_JS_BYTES: usize = 512 * 1024;
 const MAX_KV_TOTAL_BYTES: usize = 256 * 1024;
 const MAX_REDIRECT_HOPS: usize = 5;
 
@@ -144,11 +143,39 @@ fn default_post_method() -> String {
   "POST".to_string()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtocolUploadSpec {
+  #[serde(default = "default_post_method")]
+  pub method: String,
+  pub url: String,
+  #[serde(default)]
+  pub headers: HashMap<String, String>,
+  #[serde(default = "default_upload_file_field")]
+  pub file_field: String,
+  #[serde(default)]
+  pub extra_fields: HashMap<String, String>,
+  #[serde(default)]
+  pub result_id_path: Option<String>,
+  #[serde(default)]
+  pub result_url_path: Option<String>,
+  #[serde(default)]
+  pub error_path: Option<String>,
+  #[serde(default)]
+  pub auth_status_codes: Vec<u16>,
+}
+
+fn default_upload_file_field() -> String {
+  "file".to_string()
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProtocolSpec {
   #[serde(default)]
   pub send_message: Option<ProtocolRequestSpec>,
+  #[serde(default)]
+  pub upload_file: Option<ProtocolUploadSpec>,
   #[serde(default)]
   pub check_auth: Option<ProtocolRequestSpec>,
   #[serde(default)]
@@ -371,13 +398,34 @@ pub struct AgentPluginsSnapshot {
   pub sources: Vec<ThirdPartyPluginSource>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GrantedPluginPermissions {
   #[serde(default)]
   pub readable_cookies: Vec<String>,
   #[serde(default)]
   pub allow_local_bridge: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalPluginPreview {
+  pub id: String,
+  pub name: String,
+  pub version: String,
+  pub mode: String,
+  pub auth_type: String,
+  pub description: String,
+  pub allowed_hosts: Vec<String>,
+  pub cookie_hosts: Vec<String>,
+  pub readable_cookie_names: Vec<String>,
+  pub allow_local_bridge: bool,
+  pub platform_supported: bool,
+  pub already_installed_version: Option<String>,
+  pub added_allowed_hosts: Vec<String>,
+  pub added_cookie_hosts: Vec<String>,
+  pub added_readable_cookies: Vec<String>,
+  pub added_local_bridge: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -699,6 +747,20 @@ fn validate_and_normalize_manifest(manifest: &mut AgentPluginManifest) -> Result
     }
   }
 
+  if let Some(ref login_url) = manifest.auth.login_url {
+    if !login_url.trim().is_empty() {
+      validate_https_public_url(login_url.trim(), &manifest.permissions.allowed_hosts)?;
+    }
+  }
+
+  let auth_type_low = manifest.auth.r#type.trim().to_ascii_lowercase();
+  manifest.auth.r#type = match auth_type_low.as_str() {
+    "" | "webview_cookie" | "cookie" => "webview_cookie".to_string(),
+    "api_key" | "bearer_token" | "token" => "api_key".to_string(),
+    "none" | "local_bridge" => auth_type_low,
+    other => return Err(format!("不支持的 auth.type: {other}")),
+  };
+
   let mut clean_readable = Vec::new();
   for name in &manifest.auth.readable_cookie_names {
     let trimmed = name.trim();
@@ -813,30 +875,6 @@ fn has_svg_inline_event_handler(lower_svg: &str) -> bool {
   false
 }
 
-fn scan_protocol_js_safety(bytes: &[u8]) -> Result<(), String> {
-  if bytes.len() > MAX_PROTOCOL_JS_BYTES {
-    return Err(format!(
-      "protocol.js 超过 {}KB 上限",
-      MAX_PROTOCOL_JS_BYTES / 1024
-    ));
-  }
-  let text = std::str::from_utf8(bytes).map_err(|_| "protocol.js 必须是 UTF-8 编码".to_string())?;
-  let low = text.to_ascii_lowercase();
-  for forbidden in [
-    "eval(",
-    "new function",
-    "child_process",
-    "require(",
-    "import(",
-    "__tauri__",
-  ] {
-    if low.contains(forbidden) {
-      return Err(format!("protocol.js 包含被禁止的高危调用: {forbidden}"));
-    }
-  }
-  Ok(())
-}
-
 fn is_allowed_archive_entry_name(name: &str) -> bool {
   let low = name.to_ascii_lowercase();
   matches!(
@@ -844,7 +882,6 @@ fn is_allowed_archive_entry_name(name: &str) -> bool {
     "manifest.json"
       | "adapter.json"
       | "protocol.json"
-      | "protocol.js"
       | "icon.svg"
       | "icon.png"
       | "icon.webp"
@@ -959,8 +996,10 @@ fn parse_dhpkg_zip_bytes(zip_bytes: &[u8]) -> Result<ExtractedPackageFiles, Stri
     .map_err(|e| format!("解析 manifest.json 失败: {e}"))?;
   validate_and_normalize_manifest(&mut manifest)?;
 
-  if let Some(js_bytes) = raw_files.get("protocol.js") {
-    scan_protocol_js_safety(js_bytes)?;
+  if raw_files.contains_key("protocol.js") {
+    return Err(
+      "DAP v1 暂未开放 protocol.js 脚本运行时，请改用 protocol.json 或 local_bridge 模式".to_string(),
+    );
   }
 
   if let Some(adapter_bytes) = raw_files.get("adapter.json") {
@@ -1103,11 +1142,9 @@ fn parse_dev_directory_package(dir: &Path) -> Result<ExtractedPackageFiles, Stri
   };
 
   if dir.join("protocol.js").is_file() {
-    let bytes =
-      fs::read(dir.join("protocol.js")).map_err(|e| format!("读取 protocol.js 失败: {e}"))?;
-    scan_protocol_js_safety(&bytes)?;
-    hasher.update(&bytes);
-    raw_files.insert("protocol.js".to_string(), bytes);
+    return Err(
+      "DAP v1 暂未开放 protocol.js 脚本运行时，请改用 protocol.json 或 local_bridge 模式".to_string(),
+    );
   }
 
   if manifest.mode == "protocol" && !has_protocol {
@@ -1170,7 +1207,10 @@ fn validate_protocol_spec(
 ) -> Result<(), String> {
   for req_opt in [&spec.send_message, &spec.check_auth, &spec.fetch_quota] {
     if let Some(req) = req_opt {
-      let url_for_check = req.url.replace("{{threadId}}", "sample");
+      let url_for_check = req
+        .url
+        .replace("{{threadId}}", "sample")
+        .replace("{{model}}", "sample");
       if manifest.mode == "local_bridge" {
         if !url_for_check.starts_with("http://127.0.0.1:")
           && !url_for_check.starts_with("http://localhost:")
@@ -1180,6 +1220,21 @@ fn validate_protocol_spec(
       } else {
         validate_https_public_url(&url_for_check, &manifest.permissions.allowed_hosts)?;
       }
+    }
+  }
+  if let Some(ref up) = spec.upload_file {
+    let url_for_check = up
+      .url
+      .replace("{{threadId}}", "sample")
+      .replace("{{model}}", "sample");
+    if manifest.mode == "local_bridge" {
+      if !url_for_check.starts_with("http://127.0.0.1:")
+        && !url_for_check.starts_with("http://localhost:")
+      {
+        validate_https_public_url(&url_for_check, &manifest.permissions.allowed_hosts)?;
+      }
+    } else {
+      validate_https_public_url(&url_for_check, &manifest.permissions.allowed_hosts)?;
     }
   }
   Ok(())
@@ -1380,6 +1435,8 @@ pub fn reload_and_sync_plugins(app_data_dir: &Path) -> AgentPluginsSnapshot {
         is_custom: false,
         is_plugin: true,
         plugin_mode: Some(rec.manifest.mode.clone()),
+        plugin_auth_type: Some(rec.manifest.auth.r#type.clone()),
+        login_url: rec.manifest.auth.login_url.clone(),
         icon_data_url: rec.icon_data_url.clone(),
       },
       allowed_hosts: rec.manifest.permissions.allowed_hosts.clone(),
@@ -1969,6 +2026,136 @@ pub async fn install_plugin_from_market(
   )
 }
 
+fn build_local_preview(
+  app_data_dir: &Path,
+  manifest: &AgentPluginManifest,
+) -> LocalPluginPreview {
+  let store = load_store(app_data_dir);
+  let existing = store.installed.iter().find(|p| p.id == manifest.id);
+  let added_allowed_hosts = existing
+    .map(|ex| {
+      manifest
+        .permissions
+        .allowed_hosts
+        .iter()
+        .filter(|h| !ex.manifest.permissions.allowed_hosts.iter().any(|eh| eh == *h))
+        .cloned()
+        .collect()
+    })
+    .unwrap_or_default();
+  let added_cookie_hosts = existing
+    .map(|ex| {
+      manifest
+        .permissions
+        .cookie_hosts
+        .iter()
+        .filter(|h| !ex.manifest.permissions.cookie_hosts.iter().any(|eh| eh == *h))
+        .cloned()
+        .collect()
+    })
+    .unwrap_or_default();
+  let added_readable_cookies = existing
+    .map(|ex| {
+      manifest
+        .auth
+        .readable_cookie_names
+        .iter()
+        .filter(|c| !ex.granted_readable_cookies.iter().any(|ec| ec == *c))
+        .cloned()
+        .collect()
+    })
+    .unwrap_or_default();
+  let added_local_bridge = existing
+    .map(|ex| manifest.permissions.allow_local_bridge && !ex.granted_local_bridge)
+    .unwrap_or(false);
+  LocalPluginPreview {
+    id: manifest.id.clone(),
+    name: manifest.name.clone(),
+    version: manifest.version.clone(),
+    mode: manifest.mode.clone(),
+    auth_type: manifest.auth.r#type.clone(),
+    description: manifest.description.clone(),
+    allowed_hosts: manifest.permissions.allowed_hosts.clone(),
+    cookie_hosts: manifest.permissions.cookie_hosts.clone(),
+    readable_cookie_names: manifest.auth.readable_cookie_names.clone(),
+    allow_local_bridge: manifest.permissions.allow_local_bridge,
+    platform_supported: is_platform_supported(&manifest.platforms, &manifest.mode),
+    already_installed_version: existing.map(|ex| ex.version.clone()),
+    added_allowed_hosts,
+    added_cookie_hosts,
+    added_readable_cookies,
+    added_local_bridge,
+  }
+}
+
+pub fn preview_local_plugin_package(
+  app_data_dir: &Path,
+  file_path: &str,
+) -> Result<LocalPluginPreview, String> {
+  if !allow_unverified_plugins() {
+    return Err("当前发布渠道禁止导入未签名本地插件包".to_string());
+  }
+  let path = PathBuf::from(file_path.trim());
+  let bytes = fs::read(&path).map_err(|e| format!("读取插件包文件失败: {e}"))?;
+  let extracted = if path
+    .extension()
+    .and_then(|e| e.to_str())
+    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+    || bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'{')
+  {
+    parse_single_json_package(&bytes)?
+  } else {
+    parse_dhpkg_zip_bytes(&bytes)?
+  };
+  Ok(build_local_preview(app_data_dir, &extracted.manifest))
+}
+
+pub fn preview_dev_plugin_directory(
+  app_data_dir: &Path,
+  dir_path: &str,
+) -> Result<LocalPluginPreview, String> {
+  if current_platform() != "desktop" || !allow_unverified_plugins() {
+    return Err("开发目录挂载仅支持桌面端且禁止在受限渠道启用".to_string());
+  }
+  let canonical_dir = fs::canonicalize(dir_path.trim())
+    .map_err(|e| format!("无效的插件开发目录: {e}"))?;
+  let extracted = parse_dev_directory_package(&canonical_dir)?;
+  Ok(build_local_preview(app_data_dir, &extracted.manifest))
+}
+
+pub fn save_plugin_account_api_key(
+  app_data_dir: &Path,
+  provider_id: &ProviderId,
+  account_uuid: &str,
+  api_key: &str,
+) -> Result<(), String> {
+  let plugin_id = provider_id
+    .plugin_id()
+    .ok_or_else(|| "非插件服务标识".to_string())?;
+  let clean = api_key.trim();
+  let mut kv = load_kv_map(app_data_dir, plugin_id, account_uuid);
+  if clean.is_empty() {
+    kv.remove("apiKey");
+  } else {
+    kv.insert("apiKey".to_string(), clean.to_string());
+  }
+  save_kv_map(app_data_dir, plugin_id, account_uuid, &kv)
+}
+
+pub fn clear_plugin_account_kv(
+  app_data_dir: &Path,
+  provider_id: &ProviderId,
+  account_uuid: &str,
+) {
+  let Some(plugin_id) = provider_id.plugin_id() else {
+    return;
+  };
+  let path = kv_file_path(app_data_dir, plugin_id, account_uuid);
+  if path.exists() {
+    let _ = fs::remove_file(path);
+  }
+}
+
 pub fn import_local_plugin_package(
   app_data_dir: &Path,
   file_path: &str,
@@ -2197,6 +2384,9 @@ struct TemplateVars<'a> {
   thread_id: &'a str,
   model: &'a str,
   attachments_text: &'a str,
+  api_key: &'a str,
+  uploaded_file_ids: &'a [String],
+  uploaded_file_urls: &'a [String],
   granted_cookies: &'a HashMap<String, String>,
   kv: &'a HashMap<String, String>,
 }
@@ -2218,6 +2408,16 @@ fn render_template_string(template: &str, vars: &TemplateVars<'_>) -> String {
         out.push_str(vars.model);
       } else if token == "attachmentsText" {
         out.push_str(vars.attachments_text);
+      } else if token == "apiKey" {
+        out.push_str(vars.api_key);
+      } else if token == "uploadedFileId" {
+        if let Some(first) = vars.uploaded_file_ids.first() {
+          out.push_str(first);
+        }
+      } else if token == "uploadedFileUrl" {
+        if let Some(first) = vars.uploaded_file_urls.first() {
+          out.push_str(first);
+        }
       } else if let Some(cookie_name) = token.strip_prefix("cookie.") {
         if let Some(val) = vars.granted_cookies.get(cookie_name.trim()) {
           out.push_str(val);
@@ -2242,7 +2442,27 @@ fn render_template_string(template: &str, vars: &TemplateVars<'_>) -> String {
 
 fn render_template_value(val: &Value, vars: &TemplateVars<'_>) -> Value {
   match val {
-    Value::String(s) => Value::String(render_template_string(s, vars)),
+    Value::String(s) => {
+      if s == "{{uploadedFileIds}}" {
+        Value::Array(
+          vars
+            .uploaded_file_ids
+            .iter()
+            .map(|id| Value::String(id.clone()))
+            .collect(),
+        )
+      } else if s == "{{uploadedFileUrls}}" {
+        Value::Array(
+          vars
+            .uploaded_file_urls
+            .iter()
+            .map(|u| Value::String(u.clone()))
+            .collect(),
+        )
+      } else {
+        Value::String(render_template_string(s, vars))
+      }
+    }
     Value::Array(arr) => Value::Array(arr.iter().map(|v| render_template_value(v, vars)).collect()),
     Value::Object(obj) => {
       let mut next = serde_json::Map::new();
@@ -2577,20 +2797,34 @@ pub async fn check_plugin_auth(
     return ProtocolOutcome::NeedsAuth("该插件尚未获授权启动本地协议桥".to_string());
   }
 
+  let is_api_key_auth = runtime.record.manifest.auth.r#type == "api_key";
+  let is_no_auth = runtime.record.manifest.auth.r#type == "none" || is_local_bridge;
+  let mut kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
+  let api_key = kv_map.get("apiKey").cloned().unwrap_or_default();
+
   let all_cookies = parse_cookie_map(cookie_header);
-  let missing = missing_required_cookies(&runtime.record.manifest, &all_cookies);
-  if !missing.is_empty() {
-    return ProtocolOutcome::NeedsAuth(format!(
-      "{} 缺少必需登录 Cookie（{}），请重新登录或导入 Cookie",
-      runtime.record.manifest.short_name,
-      missing.join(", ")
-    ));
-  }
-  if !is_local_bridge && cookie_header.trim().is_empty() {
-    return ProtocolOutcome::NeedsAuth(format!(
-      "未检测到 {} 的有效登录 Cookie，请先完成登录或导入 Cookie",
-      runtime.record.manifest.short_name
-    ));
+  if is_api_key_auth {
+    if api_key.trim().is_empty() {
+      return ProtocolOutcome::NeedsAuth(format!(
+        "请先为 {} 配置 API Key / Token",
+        runtime.record.manifest.short_name
+      ));
+    }
+  } else if !is_no_auth {
+    let missing = missing_required_cookies(&runtime.record.manifest, &all_cookies);
+    if !missing.is_empty() {
+      return ProtocolOutcome::NeedsAuth(format!(
+        "{} 缺少必需登录 Cookie（{}），请重新登录或导入 Cookie",
+        runtime.record.manifest.short_name,
+        missing.join(", ")
+      ));
+    }
+    if cookie_header.trim().is_empty() {
+      return ProtocolOutcome::NeedsAuth(format!(
+        "未检测到 {} 的有效登录 Cookie，请先完成登录或导入 Cookie",
+        runtime.record.manifest.short_name
+      ));
+    }
   }
 
   let check_req = runtime
@@ -2645,7 +2879,6 @@ pub async fn check_plugin_auth(
       granted_cookies.insert(name.clone(), val.clone());
     }
   }
-  let mut kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
   let vars = TemplateVars {
     prompt: "",
     thread_id: "",
@@ -2655,6 +2888,9 @@ pub async fn check_plugin_auth(
       .and_then(|p| p.default_model.as_deref())
       .unwrap_or(""),
     attachments_text: "",
+    api_key: &api_key,
+    uploaded_file_ids: &[],
+    uploaded_file_urls: &[],
     granted_cookies: &granted_cookies,
     kv: &kv_map,
   };
@@ -2761,6 +2997,7 @@ pub async fn fetch_plugin_quota(
     }
   }
   let mut kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
+  let api_key = kv_map.get("apiKey").cloned().unwrap_or_default();
   let vars = TemplateVars {
     prompt: "",
     thread_id: "",
@@ -2770,6 +3007,9 @@ pub async fn fetch_plugin_quota(
       .and_then(|p| p.default_model.as_deref())
       .unwrap_or(""),
     attachments_text: "",
+    api_key: &api_key,
+    uploaded_file_ids: &[],
+    uploaded_file_urls: &[],
     granted_cookies: &granted_cookies,
     kv: &kv_map,
   };
@@ -2984,14 +3224,28 @@ pub async fn send_plugin_protocol_reply(
     return ProtocolOutcome::FallbackWebView("插件未定义 sendMessage 协议接口".to_string());
   };
 
+  let is_api_key_auth = runtime.record.manifest.auth.r#type == "api_key";
+  let is_no_auth = runtime.record.manifest.auth.r#type == "none" || is_local_bridge;
+  let mut kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
+  let api_key = kv_map.get("apiKey").cloned().unwrap_or_default();
+
   let all_cookies = parse_cookie_map(cookie_header);
-  let missing_cookies = missing_required_cookies(&runtime.record.manifest, &all_cookies);
-  if !missing_cookies.is_empty() {
-    return ProtocolOutcome::NeedsAuth(format!(
-      "{} 缺少必需登录 Cookie（{}），请重新登录或导入 Cookie",
-      runtime.record.manifest.short_name,
-      missing_cookies.join(", ")
-    ));
+  if is_api_key_auth {
+    if api_key.trim().is_empty() {
+      return ProtocolOutcome::NeedsAuth(format!(
+        "请先为 {} 配置 API Key / Token",
+        runtime.record.manifest.short_name
+      ));
+    }
+  } else if !is_no_auth {
+    let missing_cookies = missing_required_cookies(&runtime.record.manifest, &all_cookies);
+    if !missing_cookies.is_empty() {
+      return ProtocolOutcome::NeedsAuth(format!(
+        "{} 缺少必需登录 Cookie（{}），请重新登录或导入 Cookie",
+        runtime.record.manifest.short_name,
+        missing_cookies.join(", ")
+      ));
+    }
   }
 
   let mut granted_cookies = HashMap::new();
@@ -3000,9 +3254,138 @@ pub async fn send_plugin_protocol_reply(
       granted_cookies.insert(name.clone(), val.clone());
     }
   }
-  let mut kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
   let model_name = spec.default_model.as_deref().unwrap_or("");
   let thread_str = thread_id.unwrap_or("");
+  let timeout_secs = spec.timeout_secs.unwrap_or(60).clamp(10, 180);
+  let client = match build_plugin_no_redirect_client(proxy_url, timeout_secs, is_local_bridge) {
+    Ok(c) => c,
+    Err(err) => return ProtocolOutcome::FallbackWebView(err),
+  };
+
+  let mut uploaded_file_ids: Vec<String> = Vec::new();
+  let mut uploaded_file_urls: Vec<String> = Vec::new();
+  if let Some(ref upload_spec) = spec.upload_file {
+    let base_vars = TemplateVars {
+      prompt: "",
+      thread_id: thread_str,
+      model: model_name,
+      attachments_text: "",
+      api_key: &api_key,
+      uploaded_file_ids: &[],
+      uploaded_file_urls: &[],
+      granted_cookies: &granted_cookies,
+      kv: &kv_map,
+    };
+    let rendered_up_url = render_template_string(&upload_spec.url, &base_vars);
+    let up_target = match validate_hop_url(&runtime.record.manifest, &rendered_up_url, is_local_bridge) {
+      Ok(u) => u,
+      Err(err) => return ProtocolOutcome::FallbackWebView(err),
+    };
+    let up_method = reqwest::Method::from_bytes(upload_spec.method.trim().to_ascii_uppercase().as_bytes())
+      .unwrap_or(reqwest::Method::POST);
+    let up_host = up_target.host_str().unwrap_or("");
+    let file_field = if upload_spec.file_field.trim().is_empty() {
+      "file"
+    } else {
+      upload_spec.file_field.trim()
+    };
+    for att in attachments {
+      let bytes = if !att.data_base64.trim().is_empty() {
+        match STANDARD.decode(att.data_base64.trim()) {
+          Ok(b) => b,
+          Err(_) => continue,
+        }
+      } else if let Some(ref lp) = att.local_path {
+        match fs::read(lp) {
+          Ok(b) => b,
+          Err(_) => continue,
+        }
+      } else {
+        continue;
+      };
+      let boundary = format!("----DiehaoPluginBoundary{}", uuid::Uuid::new_v4().simple());
+      let safe_field = file_field.replace(['"', '\r', '\n'], "_");
+      let safe_filename = att.name.replace(['"', '\r', '\n'], "_");
+      let mime = if att.mime_type.trim().is_empty() {
+        "application/octet-stream".to_string()
+      } else {
+        att.mime_type.trim().replace(['\r', '\n'], "")
+      };
+      let mut mp_body: Vec<u8> = Vec::with_capacity(bytes.len() + 512);
+      for (fk, fv) in &upload_spec.extra_fields {
+        let safe_k = fk.replace(['"', '\r', '\n'], "_");
+        let rendered_v = render_template_string(fv, &base_vars);
+        mp_body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        mp_body.extend_from_slice(
+          format!("Content-Disposition: form-data; name=\"{safe_k}\"\r\n\r\n").as_bytes(),
+        );
+        mp_body.extend_from_slice(rendered_v.as_bytes());
+        mp_body.extend_from_slice(b"\r\n");
+      }
+      mp_body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+      mp_body.extend_from_slice(
+        format!(
+          "Content-Disposition: form-data; name=\"{safe_field}\"; filename=\"{safe_filename}\"\r\nContent-Type: {mime}\r\n\r\n"
+        )
+        .as_bytes(),
+      );
+      mp_body.extend_from_slice(&bytes);
+      mp_body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+      let mut req = client
+        .request(up_method.clone(), up_target.clone())
+        .header(
+          reqwest::header::CONTENT_TYPE,
+          format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(mp_body);
+      for (hk, hv) in &upload_spec.headers {
+        if hk.eq_ignore_ascii_case("cookie")
+          || hk.eq_ignore_ascii_case("host")
+          || hk.eq_ignore_ascii_case("content-type")
+        {
+          continue;
+        }
+        req = req.header(hk, render_template_string(hv, &base_vars));
+      }
+      if !cookie_header.trim().is_empty() && should_attach_cookie_for_host(&runtime.record.manifest, up_host) {
+        req = req.header(reqwest::header::COOKIE, cookie_header);
+      }
+      let up_resp = match req.send().await {
+        Ok(r) => r,
+        Err(err) => return ProtocolOutcome::FallbackWebView(format!("插件上传附件失败: {}", format_reqwest_err(&err))),
+      };
+      let up_code = up_resp.status().as_u16();
+      if up_code == 401 || up_code == 403 || upload_spec.auth_status_codes.contains(&up_code) {
+        return ProtocolOutcome::NeedsAuth(format!(
+          "{} 附件上传鉴权失效 (HTTP {up_code})，请重新登录",
+          runtime.record.manifest.short_name
+        ));
+      }
+      if !up_resp.status().is_success() {
+        return ProtocolOutcome::FallbackWebView(format!("插件上传附件返回 HTTP {up_code}"));
+      }
+      let up_raw = up_resp.text().await.unwrap_or_default();
+      if let Ok(up_json) = serde_json::from_str::<Value>(&up_raw) {
+        if let Some(err_txt) = extract_string_by_path(&up_json, upload_spec.error_path.as_deref()) {
+          return ProtocolOutcome::FallbackWebView(err_txt);
+        }
+        if let Some(fid) = extract_string_by_path(
+          &up_json,
+          upload_spec.result_id_path.as_deref().or(Some("id | file_id | data.id")),
+        ) {
+          uploaded_file_ids.push(fid);
+        }
+        if let Some(furl) = extract_string_by_path(
+          &up_json,
+          upload_spec.result_url_path.as_deref().or(Some("url | file_url | data.url")),
+        ) {
+          uploaded_file_urls.push(furl);
+        }
+      }
+    }
+  }
+
   let attachments_summary = build_attachments_summary(attachments);
   let uses_attachments_placeholder = send_req
     .body
@@ -3024,6 +3407,9 @@ pub async fn send_plugin_protocol_reply(
     thread_id: thread_str,
     model: model_name,
     attachments_text: &attachments_summary,
+    api_key: &api_key,
+    uploaded_file_ids: &uploaded_file_ids,
+    uploaded_file_urls: &uploaded_file_urls,
     granted_cookies: &granted_cookies,
     kv: &kv_map,
   };
@@ -3040,12 +3426,6 @@ pub async fn send_plugin_protocol_reply(
     rendered_headers.insert(k.clone(), render_template_string(v, &vars));
   }
   let rendered_body = send_req.body.as_ref().map(|b| render_template_value(b, &vars));
-  let timeout_secs = spec.timeout_secs.unwrap_or(60).clamp(10, 180);
-
-  let client = match build_plugin_no_redirect_client(proxy_url, timeout_secs, is_local_bridge) {
-    Ok(c) => c,
-    Err(err) => return ProtocolOutcome::FallbackWebView(err),
-  };
 
   let mut resp = match send_with_verified_redirects(
     &client,
@@ -3376,11 +3756,16 @@ mod tests {
     let mut kv = HashMap::new();
     kv.insert("device".to_string(), "dev-01".to_string());
 
+    let file_ids = vec!["file-1".to_string(), "file-2".to_string()];
+    let file_urls = vec!["https://cdn.example.com/1.png".to_string()];
     let vars = TemplateVars {
       prompt: "hello \"world\"",
       thread_id: "thr-9",
       model: "deepseek-chat",
       attachments_text: "",
+      api_key: "sk-test-123",
+      uploaded_file_ids: &file_ids,
+      uploaded_file_urls: &file_urls,
       granted_cookies: &granted,
       kv: &kv,
     };
@@ -3390,7 +3775,10 @@ mod tests {
       "thread": "{{threadId}}",
       "csrf": "{{cookie.ds_csrf}}",
       "secret": "{{cookie.sessionid}}",
-      "dev": "{{kv.device}}"
+      "dev": "{{kv.device}}",
+      "auth": "Bearer {{apiKey}}",
+      "fileIds": "{{uploadedFileIds}}",
+      "firstUrl": "{{uploadedFileUrl}}"
     });
     let rendered = render_template_value(&body_tpl, &vars);
     assert_eq!(rendered["message"], "hello \"world\"");
@@ -3398,6 +3786,9 @@ mod tests {
     assert_eq!(rendered["csrf"], "allowed-csrf-token");
     assert_eq!(rendered["secret"], "");
     assert_eq!(rendered["dev"], "dev-01");
+    assert_eq!(rendered["auth"], "Bearer sk-test-123");
+    assert_eq!(rendered["fileIds"], serde_json::json!(["file-1", "file-2"]));
+    assert_eq!(rendered["firstUrl"], "https://cdn.example.com/1.png");
 
     let sse_json = serde_json::json!({
       "choices": [{ "delta": { "content": "你好" } }],
@@ -3417,6 +3808,9 @@ mod tests {
       thread_id: "thr-1",
       model: "m",
       attachments_text: "",
+      api_key: "",
+      uploaded_file_ids: &[],
+      uploaded_file_urls: &[],
       granted_cookies: &granted,
       kv: &kv,
     };

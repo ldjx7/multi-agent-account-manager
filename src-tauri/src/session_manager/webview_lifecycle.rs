@@ -2244,7 +2244,19 @@ impl SessionManager {
       let timezone = account.timezone.clone();
       let uuid = Uuid::parse_str(&key.uuid).map_err(|err| format!("非法 UUID: {err}"))?;
       let profile_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
-      (proxy_url, timezone, uuid, profile_dir, pending_url.unwrap_or(spec.info.entry_url))
+      let initial_url = pending_url.unwrap_or_else(|| {
+        if account.auth_state != AuthState::Authenticated {
+          spec
+            .info
+            .login_url
+            .clone()
+            .filter(|u| !u.trim().is_empty())
+            .unwrap_or(spec.info.entry_url)
+        } else {
+          spec.info.entry_url
+        }
+      });
+      (proxy_url, timezone, uuid, profile_dir, initial_url)
     };
     let uses_proxy = proxy_url.is_some();
 
@@ -3319,7 +3331,18 @@ impl SessionManager {
       let target_entry_url = locked
         .pending_open_urls
         .remove(&key)
-        .unwrap_or_else(|| spec.info.entry_url.clone());
+        .unwrap_or_else(|| {
+          if account.auth_state != AuthState::Authenticated {
+            spec
+              .info
+              .login_url
+              .clone()
+              .filter(|u| !u.trim().is_empty())
+              .unwrap_or_else(|| spec.info.entry_url.clone())
+          } else {
+            spec.info.entry_url.clone()
+          }
+        });
       locked.active_slot = Some(ActiveSessionSlot {
         account_key: key,
         view_instance_id,

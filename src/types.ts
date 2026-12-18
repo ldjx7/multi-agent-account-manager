@@ -20,6 +20,8 @@ export interface ProviderInfo {
   isCustom?: boolean;
   isPlugin?: boolean;
   pluginMode?: string | null;
+  pluginAuthType?: string | null;
+  loginUrl?: string | null;
   iconDataUrl?: string | null;
 }
 
@@ -1116,4 +1118,23 @@ export interface AgentPluginsSnapshot {
 export interface GrantedPluginPermissions {
   readableCookies: string[];
   allowLocalBridge: boolean;
+}
+
+export interface LocalPluginPreview {
+  id: string;
+  name: string;
+  version: string;
+  mode: string;
+  authType: string;
+  description: string;
+  allowedHosts: string[];
+  cookieHosts: string[];
+  readableCookieNames: string[];
+  allowLocalBridge: boolean;
+  platformSupported: boolean;
+  alreadyInstalledVersion?: string | null;
+  addedAllowedHosts: string[];
+  addedCookieHosts: string[];
+  addedReadableCookies: string[];
+  addedLocalBridge: boolean;
 }

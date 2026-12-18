@@ -3055,6 +3055,47 @@ async fn install_agent_plugin_from_market(
 }
 
 #[tauri::command]
+async fn preview_local_agent_plugin(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  file_path: String,
+) -> Result<agent_plugins::LocalPluginPreview, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以预览本地插件".to_string());
+  }
+  mgr.preview_local_agent_plugin(&file_path).await
+}
+
+#[tauri::command]
+async fn preview_dev_agent_plugin(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  dir_path: String,
+) -> Result<agent_plugins::LocalPluginPreview, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以预览开发插件".to_string());
+  }
+  mgr.preview_dev_agent_plugin(&dir_path).await
+}
+
+#[tauri::command]
+async fn set_plugin_account_api_key(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+  api_key: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以配置插件凭据".to_string());
+  }
+  mgr
+    .set_plugin_account_api_key(&app, &provider_id, &uuid, &api_key)
+    .await
+}
+
+#[tauri::command]
 async fn import_agent_plugin_package(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3700,6 +3741,9 @@ pub fn run() {
       get_agent_plugins_snapshot,
       fetch_plugin_market_index,
       install_agent_plugin_from_market,
+      preview_local_agent_plugin,
+      preview_dev_agent_plugin,
+      set_plugin_account_api_key,
       import_agent_plugin_package,
       mount_dev_agent_plugin,
       reload_dev_agent_plugin,

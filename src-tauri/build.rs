@@ -168,6 +168,9 @@ const APP_COMMANDS: &[&str] = &[
   "uninstall_agent_plugin",
   "upsert_third_party_plugin_source",
   "remove_third_party_plugin_source",
+  "preview_local_agent_plugin",
+  "preview_dev_agent_plugin",
+  "set_plugin_account_api_key",
 ];
 
 fn inject_local_build_env() {

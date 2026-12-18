@@ -2828,6 +2828,10 @@ impl SessionManager {
       self.cancel_pending_dot_oauth_for_uuid(&uuid);
       self.cancel_dot_watchers_for_account(&uuid);
     }
+    if provider_id.is_plugin() {
+      let dir = self.app_data_dir().await;
+      crate::agent_plugins::clear_plugin_account_kv(&dir, &provider_id, &uuid);
+    }
     self.invalidate_windows_protocol_cookie_cache(&key);
     Self::clear_translate_thread_cache_for_account(&provider_id, &uuid);
 

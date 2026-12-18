@@ -3972,6 +3972,47 @@ impl SessionManager {
     Ok(res)
   }
 
+  pub async fn preview_local_agent_plugin(
+    &self,
+    file_path: &str,
+  ) -> Result<crate::agent_plugins::LocalPluginPreview, String> {
+    let dir = self.app_data_dir().await;
+    crate::agent_plugins::preview_local_plugin_package(&dir, file_path)
+  }
+
+  pub async fn preview_dev_agent_plugin(
+    &self,
+    dir_path: &str,
+  ) -> Result<crate::agent_plugins::LocalPluginPreview, String> {
+    let dir = self.app_data_dir().await;
+    crate::agent_plugins::preview_dev_plugin_directory(&dir, dir_path)
+  }
+
+  pub async fn set_plugin_account_api_key(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+    api_key: &str,
+  ) -> Result<ManagerSnapshot, String> {
+    let provider_id = ProviderId::parse(raw_provider)
+      .filter(|p| p.is_plugin())
+      .ok_or_else(|| "无效的插件服务标识".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let dir = self.app_data_dir().await;
+    crate::agent_plugins::save_plugin_account_api_key(&dir, &provider_id, &uuid, api_key)?;
+    self
+      .refresh_lightweight_account_status(
+        app,
+        AccountKey {
+          provider_id,
+          uuid,
+        },
+        true,
+      )
+      .await
+  }
+
   pub async fn import_agent_plugin_package(
     &self,
     app: &AppHandle,

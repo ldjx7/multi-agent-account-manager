@@ -175,6 +175,9 @@
     "allow-set-agent-plugin-enabled",
     "allow-uninstall-agent-plugin",
     "allow-upsert-third-party-plugin-source",
-    "allow-remove-third-party-plugin-source"
+    "allow-remove-third-party-plugin-source",
+    "allow-preview-local-agent-plugin",
+    "allow-preview-dev-agent-plugin",
+    "allow-set-plugin-account-api-key"
   ]
 }

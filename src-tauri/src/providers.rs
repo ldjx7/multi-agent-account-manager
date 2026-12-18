@@ -172,6 +172,10 @@ pub struct ProviderInfo {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub plugin_mode: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
+  pub plugin_auth_type: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub login_url: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub icon_data_url: Option<String>,
 }
 
@@ -213,6 +217,8 @@ fn builtin_web_provider(id: &str, name: &str, entry: &str, allowed_hosts: &[&str
       is_custom: false,
       is_plugin: false,
       plugin_mode: None,
+      plugin_auth_type: None,
+      login_url: None,
       icon_data_url: None,
     },
     allowed_hosts: allowed_hosts.iter().map(ToString::to_string).collect(),
@@ -239,6 +245,8 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         is_custom: false,
         is_plugin: false,
         plugin_mode: None,
+        plugin_auth_type: None,
+        login_url: None,
         icon_data_url: None,
       },
       allowed_hosts: vec![
@@ -296,6 +304,8 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         is_custom: false,
         is_plugin: false,
         plugin_mode: None,
+        plugin_auth_type: None,
+        login_url: None,
         icon_data_url: None,
       },
       allowed_hosts: vec![
@@ -337,6 +347,8 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         is_custom: false,
         is_plugin: false,
         plugin_mode: None,
+        plugin_auth_type: None,
+        login_url: None,
         icon_data_url: None,
       },
       allowed_hosts: vec![
@@ -371,6 +383,8 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         is_custom: false,
         is_plugin: false,
         plugin_mode: None,
+        plugin_auth_type: None,
+        login_url: None,
         icon_data_url: None,
       },
       allowed_hosts: vec![
@@ -411,6 +425,8 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         is_custom: false,
         is_plugin: false,
         plugin_mode: None,
+        plugin_auth_type: None,
+        login_url: None,
         icon_data_url: None,
       },
       allowed_hosts: vec![
@@ -491,6 +507,8 @@ pub fn sync_custom_providers(records: &[crate::storage::CustomProviderRecord]) {
           is_custom: true,
           is_plugin: false,
           plugin_mode: None,
+          plugin_auth_type: None,
+          login_url: None,
           icon_data_url: None,
         },
         allowed_hosts: allowed,

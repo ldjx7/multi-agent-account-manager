@@ -96,6 +96,7 @@ import type {
   ExternalAgentRecord,
   ExportSyncBundleResponse,
   GrantedPluginPermissions,
+  LocalPluginPreview,
   GroupAutomationConfig,
   GroupChatMessage,
   GroupChatRecord,
@@ -716,12 +717,17 @@ type ModalMode =
         dirPath?: string;
         name: string;
         version: string;
+        alreadyInstalledVersion?: string | null;
         trustLevel: "official" | "verified" | "unverified";
         mode: string;
         allowedHosts: string[];
         cookieHosts: string[];
         readableCookieNames: string[];
         allowLocalBridge: boolean;
+        addedAllowedHosts: string[];
+        addedCookieHosts: string[];
+        addedReadableCookies: string[];
+        addedLocalBridge: boolean;
         grantedCookies: string[];
         grantedLocalBridge: boolean;
       } | null;
@@ -8023,9 +8029,30 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       bodyHtml = `<div class="community-qr-placeholder"><div class="community-spinner"></div><span>${tHtml("正在加载插件列表…")}</span></div>`;
     } else if (pModal.pendingConfirm) {
       const pc = pModal.pendingConfirm;
+      const hasPermissionExpansion =
+        pc.addedAllowedHosts.length > 0 ||
+        pc.addedCookieHosts.length > 0 ||
+        pc.addedReadableCookies.length > 0 ||
+        pc.addedLocalBridge;
       bodyHtml = `
         <div class="plugin-perm-box">
           <div style="font-weight:600;font-size:14px">${tHtml("权限审查确认：{0}", escapeHtml(pc.name))} <span class="plugin-card-ver">v${escapeHtml(pc.version)}</span> ${trustBadge(pc.trustLevel)}</div>
+          ${
+            pc.alreadyInstalledVersion
+              ? `<div class="modal-hint">${tHtml("当前已安装 v{0}，将覆盖更新至 v{1}。", escapeHtml(pc.alreadyInstalledVersion), escapeHtml(pc.version))}</div>`
+              : ""
+          }
+          ${
+            hasPermissionExpansion
+              ? `<div class="update-error-box" style="margin:2px 0">
+                  <strong>${tHtml("检测到新增权限申请，请仔细核对后再确认：")}</strong>
+                  ${pc.addedAllowedHosts.length > 0 ? `<div>${tHtml("新增访问域名：")}${pc.addedAllowedHosts.map((h) => `<code>${escapeHtml(h)}</code>`).join(", ")}</div>` : ""}
+                  ${pc.addedCookieHosts.length > 0 ? `<div>${tHtml("新增 Cookie 域名：")}${pc.addedCookieHosts.map((h) => `<code>${escapeHtml(h)}</code>`).join(", ")}</div>` : ""}
+                  ${pc.addedReadableCookies.length > 0 ? `<div>${tHtml("新增敏感 Cookie 读取：")}${pc.addedReadableCookies.map((c) => `<code>${escapeHtml(c)}</code>`).join(", ")}</div>` : ""}
+                  ${pc.addedLocalBridge ? `<div>${tHtml("新增权限：请求本机回环协议桥 (127.0.0.1 / localhost)")}</div>` : ""}
+                </div>`
+              : ""
+          }
           <div>${tHtml("模式：{0}。安装前请核对以下域名与数据权限：", escapeHtml(modeLabel(pc.mode)))}</div>
           <div><strong>${tHtml("允许访问域名 (allowedHosts)：")}</strong></div>
           <div class="plugin-perm-hosts">
@@ -13951,6 +13978,13 @@ function renderNativeDirectStageCard(
   const isPluginProto = Boolean(
     provider.isPlugin && (provider.pluginMode === "protocol" || provider.pluginMode === "local_bridge")
   );
+  const pluginAuthType = isPluginProto
+    ? (provider.pluginAuthType ||
+        (provider.pluginMode === "local_bridge" ? "local_bridge" : "webview_cookie"))
+    : "";
+  const isPluginApiKey = isPluginProto && pluginAuthType === "api_key";
+  const isPluginNoAuth =
+    isPluginProto && (pluginAuthType === "none" || pluginAuthType === "local_bridge");
   const isPureNative = isCue || isXiaodou || isDot || isPluginProto;
   const canSwitchWebView = !isPureNative || (isXiaodou && !isMobilePlatform(state.platform));
   const supportsNativeSheet =
@@ -14008,8 +14042,21 @@ function renderNativeDirectStageCard(
       : "";
 
   const pluginPasteSection =
-    isPluginProto && pluginShowCookiePaste
-      ? `
+    isPluginProto && pluginShowCookiePaste && !isPluginNoAuth
+      ? isPluginApiKey
+        ? `
+        <div class="cue-token-box">
+          <div class="cue-token-head">
+            <span>${tHtml("更新插件账号 API Key")}</span>
+            <button id="plugin-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("收起")}</button>
+          </div>
+          <input id="plugin-api-key-input" type="password" class="modal-input" autocomplete="off" placeholder="${tHtml("输入新的 API Key / Bearer Token")}" value="${escapeHtml(pluginCookieDraft)}" ${cueStageBusy ? "disabled" : ""} />
+          <div class="cue-token-actions">
+            <button id="plugin-save-api-key-btn" class="btn mini-test-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("保存并验证")}</button>
+          </div>
+        </div>
+      `
+        : `
         <div class="cue-token-box">
           <div class="cue-token-head">
             <span>${tHtml("导入 / 更新插件账号 Cookie")}</span>
@@ -14056,6 +14103,11 @@ function renderNativeDirectStageCard(
     const isDesktopBar = !isMobilePlatform(state.platform) && !isModal;
     const desktopDesktopExtraActions = `
       <button id="cue-refresh-status-btn" class="btn" type="button" title="${cueStageBusy ? t("校验中...") : t("刷新额度与连接状态")}" ${cueStageBusy ? "disabled" : ""}>${ICON_REFRESH}</button>
+      ${
+        isPluginProto && !isPluginNoAuth
+          ? `<button id="plugin-toggle-paste-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${isPluginApiKey ? "API Key" : "Cookie"}</button>`
+          : ""
+      }
     `;
     const extraActions = isDesktopBar
       ? desktopDesktopExtraActions
@@ -14067,13 +14119,15 @@ function renderNativeDirectStageCard(
             <button id="cue-browser-login-btn" class="wx-hdr-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重授")}</button>
             <button id="cue-toggle-paste-btn" class="wx-hdr-btn" type="button">Token</button>
           `
-          : ""
+          : isPluginProto && !isPluginNoAuth
+            ? `<button id="plugin-toggle-paste-btn" class="wx-hdr-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${isPluginApiKey ? "Key" : "Cookie"}</button>`
+            : ""
       }
     `;
     const presence = resolveAccountPresence(state, acc);
     const presenceDotHtml = `<span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>`;
     const modeSegHtml = !canSwitchWebView
-      ? `<span class="wx-stage-mode-pill proto" title="${tHtml("{0} 原生协议通道", isCue ? "Cue" : isDot ? "Dot" : t("小豆"))}">${tHtml("⚡ 原生协议")}</span>`
+      ? `<span class="wx-stage-mode-pill proto" title="${tHtml("{0} 原生协议通道", isCue ? "Cue" : isDot ? "Dot" : isPluginProto ? localizeProviderShortName(provider) : t("小豆"))}">${tHtml("⚡ 原生协议")}</span>`
       : `
         <div class="wx-mode-seg" role="group" aria-label="${tHtml("对话模式切换")}">
           <span class="wx-mode-opt active">${tHtml("⚡ 协议")}</span>
@@ -14188,7 +14242,7 @@ function renderNativeDirectStageCard(
           ? `<div class="cue-direct-drawer">${pasteSection}</div>`
           : isDot && dotShowManualPaste
             ? `<div class="cue-direct-drawer">${dotPasteSection}</div>`
-            : isPluginProto && pluginShowCookiePaste
+            : isPluginProto && pluginPasteSection
               ? `<div class="cue-direct-drawer">${pluginPasteSection}</div>`
               : "",
       emptyTitle: isPureNative
@@ -14220,6 +14274,38 @@ function renderNativeDirectStageCard(
   }
 
   if (isPluginProto) {
+    const authDescHtml = isPluginApiKey
+      ? tHtml("该账号运行在 {0} 插件协议沙箱中；请输入该账号专属 API Key 完成连接校验。", escapeHtml(localizeProviderShortName(provider)))
+      : isPluginNoAuth
+        ? tHtml("该账号运行在 {0} 插件通道中（{1}），无需 Cookie 或 API Key，点击下方按钮即可校验连接。", escapeHtml(localizeProviderShortName(provider)), escapeHtml(pluginAuthType === "local_bridge" ? t("本机协议桥") : t("免鉴权模式")))
+        : tHtml("该账号运行在 {0} 插件原生协议沙箱中；请先导入登录 Cookie 完成授权，或在其他已登录设备上通过云同步自动下发登录态。", escapeHtml(localizeProviderShortName(provider)));
+    const authBoxHtml = isPluginApiKey
+      ? `
+        <div class="cue-token-box">
+          <div class="cue-token-head"><span>${tHtml("输入 API Key 完成授权")}</span></div>
+          <input id="plugin-api-key-input" type="password" class="modal-input" autocomplete="off" placeholder="${tHtml("粘贴 API Key / Bearer Token...")}" value="${escapeHtml(pluginCookieDraft)}" ${cueStageBusy ? "disabled" : ""} />
+          <div class="cue-stage-actions">
+            <button id="plugin-save-api-key-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("保存 API Key 并验证")}</button>
+          </div>
+        </div>
+      `
+      : isPluginNoAuth
+        ? `
+        <div class="cue-token-box">
+          <div class="cue-stage-actions">
+            <button id="plugin-connect-verify-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("校验中...") : t("连接并校验通道")}</button>
+          </div>
+        </div>
+      `
+        : `
+        <div class="cue-token-box">
+          <div class="cue-token-head"><span>${tHtml("导入 Cookie 完成授权")}</span></div>
+          <textarea id="plugin-cookie-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴 Cookie Header、Netscape cookies.txt 或 JSON 数组...")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(pluginCookieDraft)}</textarea>
+          <div class="cue-stage-actions">
+            <button id="plugin-import-cookie-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("导入 Cookie 并验证")}</button>
+          </div>
+        </div>
+      `;
     return `
       <div class="${isModal ? "modal-card cue-stage-modal" : "stage-card cue-stage-card"}">
         ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${escapeHtml(localizeProviderName(provider))}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("关闭")}">✕</button></div>` : ""}
@@ -14228,18 +14314,12 @@ function renderNativeDirectStageCard(
           <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
           ${authBadge}
         </div>
-        <div class="placeholder-desc">${tHtml("该账号运行在 {0} 插件原生协议沙箱中；请先导入登录 Cookie 完成授权，或在其他已登录设备上通过云同步自动下发登录态。", escapeHtml(localizeProviderShortName(provider)))}</div>
+        <div class="placeholder-desc">${authDescHtml}</div>
         <div class="cue-meta-rows">
           ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
         </div>
         ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
-        <div class="cue-token-box">
-          <div class="cue-token-head"><span>${tHtml("导入 Cookie 完成授权")}</span></div>
-          <textarea id="plugin-cookie-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴 Cookie Header、Netscape cookies.txt 或 JSON 数组...")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(pluginCookieDraft)}</textarea>
-          <div class="cue-stage-actions">
-            <button id="plugin-import-cookie-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("导入 Cookie 并验证")}</button>
-          </div>
-        </div>
+        ${authBoxHtml}
         <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button></div>
       </div>
     `;
@@ -18678,20 +18758,48 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const pid = btn.dataset.pluginMarketInstall;
       const item = modal.market.plugins.find((p) => p.id === pid);
       if (!item) return;
+      const inst = modal.snapshot?.installed.find((p) => p.id === item.id);
+      const addedAllowedHosts = inst
+        ? (item.permissions.allowedHosts ?? []).filter(
+            (h) => !(inst.manifest.permissions.allowedHosts ?? []).includes(h)
+          )
+        : [];
+      const addedCookieHosts = inst
+        ? (item.permissions.cookieHosts ?? []).filter(
+            (h) => !(inst.manifest.permissions.cookieHosts ?? []).includes(h)
+          )
+        : [];
+      const addedReadableCookies = inst
+        ? (item.auth.readableCookieNames ?? []).filter(
+            (c) => !(inst.grantedReadableCookies ?? []).includes(c)
+          )
+        : [];
+      const addedLocalBridge = Boolean(
+        inst && item.permissions.allowLocalBridge && !inst.grantedLocalBridge
+      );
       modal.pendingConfirm = {
         action: "market",
         pluginId: item.id,
         sourceUrl: modal.selectedSourceUrl || undefined,
         name: item.name,
         version: item.version,
+        alreadyInstalledVersion: inst?.version ?? null,
         trustLevel: item.trustLevel,
         mode: item.mode,
         allowedHosts: item.permissions.allowedHosts ?? [],
         cookieHosts: item.permissions.cookieHosts ?? [],
         readableCookieNames: item.auth.readableCookieNames ?? [],
         allowLocalBridge: Boolean(item.permissions.allowLocalBridge),
-        grantedCookies: [],
-        grantedLocalBridge: false,
+        addedAllowedHosts,
+        addedCookieHosts,
+        addedReadableCookies,
+        addedLocalBridge,
+        grantedCookies: inst
+          ? (item.auth.readableCookieNames ?? []).filter((c) =>
+              (inst.grantedReadableCookies ?? []).includes(c)
+            )
+          : [],
+        grantedLocalBridge: Boolean(inst?.grantedLocalBridge && item.permissions.allowLocalBridge),
       };
       modal.error = undefined;
       render();
@@ -18752,6 +18860,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal.kind === "plugins") {
         modal.snapshot = nextSnap;
         modal.pendingConfirm = null;
+        if (pc.action === "import") modal.importPathDraft = "";
+        if (pc.action === "dev") modal.devDirDraft = "";
         modal.tab = "installed";
         modal.notice = t("插件「{0}」安装成功", pc.name);
       }
@@ -18777,15 +18887,35 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.error = undefined;
     render();
     try {
-      const nextSnap = await invoke<AgentPluginsSnapshot>("import_agent_plugin_package", {
+      const preview = await invoke<LocalPluginPreview>("preview_local_agent_plugin", {
         filePath: fp,
-        granted: { readableCookies: [], allowLocalBridge: false },
       });
       if (modal.kind === "plugins") {
-        modal.snapshot = nextSnap;
-        modal.importPathDraft = "";
-        modal.tab = "installed";
-        modal.notice = t("已导入本地插件包（高敏权限默认关闭）");
+        const inst = modal.snapshot?.installed.find((p) => p.id === preview.id);
+        modal.pendingConfirm = {
+          action: "import",
+          pluginId: preview.id,
+          filePath: fp,
+          name: preview.name,
+          version: preview.version,
+          alreadyInstalledVersion: preview.alreadyInstalledVersion ?? null,
+          trustLevel: "unverified",
+          mode: preview.mode,
+          allowedHosts: preview.allowedHosts ?? [],
+          cookieHosts: preview.cookieHosts ?? [],
+          readableCookieNames: preview.readableCookieNames ?? [],
+          allowLocalBridge: Boolean(preview.allowLocalBridge),
+          addedAllowedHosts: preview.addedAllowedHosts ?? [],
+          addedCookieHosts: preview.addedCookieHosts ?? [],
+          addedReadableCookies: preview.addedReadableCookies ?? [],
+          addedLocalBridge: Boolean(preview.addedLocalBridge),
+          grantedCookies: inst
+            ? (preview.readableCookieNames ?? []).filter((c) =>
+                (inst.grantedReadableCookies ?? []).includes(c)
+              )
+            : [],
+          grantedLocalBridge: Boolean(inst?.grantedLocalBridge && preview.allowLocalBridge),
+        };
       }
     } catch (err) {
       if (modal.kind === "plugins") modal.error = String(err);
@@ -18809,15 +18939,35 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.error = undefined;
     render();
     try {
-      const nextSnap = await invoke<AgentPluginsSnapshot>("mount_dev_agent_plugin", {
+      const preview = await invoke<LocalPluginPreview>("preview_dev_agent_plugin", {
         dirPath: dp,
-        granted: { readableCookies: [], allowLocalBridge: false },
       });
       if (modal.kind === "plugins") {
-        modal.snapshot = nextSnap;
-        modal.devDirDraft = "";
-        modal.tab = "installed";
-        modal.notice = t("已挂载本地开发目录");
+        const inst = modal.snapshot?.installed.find((p) => p.id === preview.id);
+        modal.pendingConfirm = {
+          action: "dev",
+          pluginId: preview.id,
+          dirPath: dp,
+          name: preview.name,
+          version: preview.version,
+          alreadyInstalledVersion: preview.alreadyInstalledVersion ?? null,
+          trustLevel: "unverified",
+          mode: preview.mode,
+          allowedHosts: preview.allowedHosts ?? [],
+          cookieHosts: preview.cookieHosts ?? [],
+          readableCookieNames: preview.readableCookieNames ?? [],
+          allowLocalBridge: Boolean(preview.allowLocalBridge),
+          addedAllowedHosts: preview.addedAllowedHosts ?? [],
+          addedCookieHosts: preview.addedCookieHosts ?? [],
+          addedReadableCookies: preview.addedReadableCookies ?? [],
+          addedLocalBridge: Boolean(preview.addedLocalBridge),
+          grantedCookies: inst
+            ? (preview.readableCookieNames ?? []).filter((c) =>
+                (inst.grantedReadableCookies ?? []).includes(c)
+              )
+            : [],
+          grantedLocalBridge: Boolean(inst?.grantedLocalBridge && preview.allowLocalBridge),
+        };
       }
     } catch (err) {
       if (modal.kind === "plugins") modal.error = String(err);
@@ -23306,15 +23456,23 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
-    document.querySelector("#plugin-toggle-paste-btn")?.addEventListener("click", () => {
-      pluginShowCookiePaste = !pluginShowCookiePaste;
-      cueStageError = "";
-      rerenderPreservingScroll();
+    document.querySelectorAll("#plugin-toggle-paste-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        pluginShowCookiePaste = !pluginShowCookiePaste;
+        cueStageError = "";
+        rerenderPreservingScroll();
+      });
     });
 
     const pluginCookieInput = document.querySelector<HTMLTextAreaElement>("#plugin-cookie-input");
     pluginCookieInput?.addEventListener("input", () => {
       pluginCookieDraft = pluginCookieInput.value;
+      cueStageError = "";
+    });
+
+    const pluginApiKeyInput = document.querySelector<HTMLInputElement>("#plugin-api-key-input");
+    pluginApiKeyInput?.addEventListener("input", () => {
+      pluginCookieDraft = pluginApiKeyInput.value;
       cueStageError = "";
     });
 
@@ -23333,6 +23491,34 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         });
         pluginCookieDraft = "";
         pluginShowCookiePaste = false;
+      });
+    });
+
+    document.querySelector("#plugin-save-api-key-btn")?.addEventListener("click", () => {
+      const key = pluginCookieDraft.trim();
+      if (!key) {
+        cueStageError = t("请先输入 API Key");
+        rerenderPreservingScroll();
+        return;
+      }
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("set_plugin_account_api_key", {
+          providerId: activeDirectPid,
+          uuid: activeCueUuid,
+          apiKey: key,
+        });
+        pluginCookieDraft = "";
+        pluginShowCookiePaste = false;
+      });
+    });
+
+    document.querySelector("#plugin-connect-verify-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("set_plugin_account_api_key", {
+          providerId: activeDirectPid,
+          uuid: activeCueUuid,
+          apiKey: "",
+        });
       });
     });
 
