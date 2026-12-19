@@ -1,0 +1,8 @@
+{
+  "identifier": "muse-socket",
+  "platforms": ["macOS"],
+  "local": false,
+  "webviews": ["account-*"],
+  "remote": { "urls": ["https://muse.ai/*", "https://*.muse.ai/*"] },
+  "permissions": ["allow-muse-socket"]
+}

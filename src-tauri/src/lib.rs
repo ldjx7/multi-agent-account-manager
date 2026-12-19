@@ -3418,6 +3418,8 @@ pub fn run() {
     })
     .invoke_handler(tauri::generate_handler![
       get_manager_state,
+      #[cfg(target_os = "macos")]
+      session_manager::muse_socket::muse_socket,
       select_provider,
       add_account,
       rename_account,
