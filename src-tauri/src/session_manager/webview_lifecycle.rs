@@ -1656,6 +1656,10 @@ impl SessionManager {
     .initialization_script(PROTOCOL_CAPTURE_INIT_JS)
     .initialization_script(desktop_bridge_js.to_string())
     .initialization_script(external_links_script);
+    #[cfg(target_os = "macos")]
+    if key_for_load.provider_id.is_muse() && proxy_url.is_some() {
+      builder = builder.initialization_script(include_str!("muse_socket.js"));
+    }
 
     if key_for_load.provider_id.is_hark() {
       builder = builder

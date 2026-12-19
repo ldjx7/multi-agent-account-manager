@@ -74,6 +74,8 @@ mod group_execution;
 mod media_cache;
 mod notes_desktop_tools;
 mod webview_lifecycle;
+#[cfg(target_os = "macos")]
+pub(crate) mod muse_socket;
 
 #[cfg(test)]
 mod tests;
