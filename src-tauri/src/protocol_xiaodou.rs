@@ -1275,6 +1275,32 @@ pub async fn send_and_stream_reply(
   .await
 }
 
+/// 解析本次请求应使用的会话 ID 与 section ID。
+///
+/// 优先级：显式绑定的话题 URL > 复用最近会话 > （仅无会话时）新建。
+/// 群聊专用会话（`create_dedicated_channel`）不得清空一个非空的最近会话 ID：
+/// 清空会让 `option.need_create_conversation` 变为 true，触发豆包服务端内部的
+/// CreateConversation RPC，而空 `conversation_init_option` 会返回 712010202 参数错误
+/// （issue #83）。复用已有会话可让消息落到可写会话上，从源头绕开该 RPC。
+fn resolve_channel_conversation(
+  conversation_id: &mut String,
+  section_id: &mut String,
+  bound_cid: Option<&str>,
+  create_dedicated_channel: bool,
+) {
+  if let Some(cid) = bound_cid.map(str::trim).filter(|s| !s.is_empty()) {
+    if conversation_id.as_str() != cid {
+      *conversation_id = cid.to_string();
+      section_id.clear();
+    }
+    return;
+  }
+  if create_dedicated_channel && conversation_id.is_empty() {
+    // 没有任何可复用会话时才允许走创建路径；此时清空 section 保持新话题语义。
+    section_id.clear();
+  }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn send_and_stream_reply_in_channel(
   proxy_url: Option<&url::Url>,
@@ -1304,15 +1330,16 @@ pub async fn send_and_stream_reply_in_channel(
   };
 
   let bound_cid = bound_thread_url.and_then(parse_xiaodou_conv_id_from_thread_url);
-  if let Some(ref cid) = bound_cid {
-    if conv.conversation_id != *cid {
-      conv.conversation_id = cid.clone();
-      conv.section_id.clear();
-    }
-  } else if create_dedicated_channel {
-    conv.conversation_id.clear();
-    conv.section_id.clear();
-  }
+  // Issue #83: 群聊专用会话此前会无条件清空 conversation_id，使 option.need_create_conversation
+  // 变为 true，豆包服务端内部的 CreateConversation 因空 conversation_init_option 返回 712010202。
+  // 改为在群聊中复用最近会话 ID（只要它非空），从源头绕开建会话 RPC；仅当确实没有可复用会话
+  // （最近会话 ID 为空）时才允许走创建路径。绑定话题 URL 的优先级保持不变。
+  resolve_channel_conversation(
+    &mut conv.conversation_id,
+    &mut conv.section_id,
+    bound_cid.as_deref(),
+    create_dedicated_channel,
+  );
 
   let now_ms = SystemTime::now()
     .duration_since(UNIX_EPOCH)
@@ -2822,5 +2849,45 @@ mod tests {
     });
     acc.push_event("SSE_REPLY", &patch_delta.to_string());
     assert_eq!(acc.combined_text(), "前半段内容，后半段补充结论");
+  }
+
+  #[test]
+  fn dedicated_group_channel_reuses_recent_conversation() {
+    // issue #83: 群聊专用会话不得清空非空会话 ID，否则会触发 CreateConversation 712010202。
+    let mut cid = "recent_conv_123".to_string();
+    let mut section = "old_section".to_string();
+    resolve_channel_conversation(&mut cid, &mut section, None, true);
+    assert_eq!(cid, "recent_conv_123");
+    assert_eq!(section, "old_section");
+  }
+
+  #[test]
+  fn dedicated_group_channel_keeps_empty_conversation_for_creation() {
+    // 没有任何可复用会话时仍允许走创建路径，section 被清空表示新话题。
+    let mut cid = String::new();
+    let mut section = "stale_section".to_string();
+    resolve_channel_conversation(&mut cid, &mut section, None, true);
+    assert!(cid.is_empty());
+    assert!(section.is_empty());
+  }
+
+  #[test]
+  fn bound_thread_url_overrides_recent_conversation() {
+    // bound_cid 是调用方经 parse_xiaodou_conv_id_from_thread_url 解析后的纯会话 ID，
+    // 不是完整 URL；本函数只做 trim，不重复解析 URL。
+    let mut cid = "recent_conv_123".to_string();
+    let mut section = "old_section".to_string();
+    resolve_channel_conversation(&mut cid, &mut section, Some("bound_456"), true);
+    assert_eq!(cid, "bound_456");
+    assert!(section.is_empty());
+  }
+
+  #[test]
+  fn single_chat_keeps_recent_conversation_untouched() {
+    let mut cid = "recent_conv_123".to_string();
+    let mut section = "old_section".to_string();
+    resolve_channel_conversation(&mut cid, &mut section, None, false);
+    assert_eq!(cid, "recent_conv_123");
+    assert_eq!(section, "old_section");
   }
 }
