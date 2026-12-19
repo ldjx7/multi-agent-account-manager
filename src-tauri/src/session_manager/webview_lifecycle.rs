@@ -471,7 +471,40 @@ impl SessionManager {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
     let key = AccountKey { provider_id, uuid };
-    self.switch_account_internal(app, key, false).await
+    let result = self.switch_account_internal(app, key.clone(), false).await;
+    if result.is_ok() {
+      self.maybe_trigger_keep_alive_chitchat(app, &key);
+    }
+    result
+  }
+
+  #[cfg(desktop)]
+  fn maybe_trigger_keep_alive_chitchat(self: &Arc<Self>, app: &AppHandle, key: &AccountKey) {
+    if !(key.provider_id.is_cue() || key.provider_id.is_muse()) {
+      return;
+    }
+    let mgr = Arc::clone(self);
+    let app = app.clone();
+    let key = key.clone();
+    tauri::async_runtime::spawn(async move {
+      let (enabled, authed) = {
+        let locked = mgr.inner.lock().await;
+        let enabled = locked.store.settings.keep_alive_chitchat_enabled;
+        let authed = locked
+          .store
+          .accounts
+          .iter()
+          .any(|a| a.provider_id == key.provider_id && a.uuid == key.uuid && a.auth_state == AuthState::Authenticated);
+        (enabled, authed)
+      };
+      if !enabled || !authed {
+        return;
+      }
+      let msg = pick_keep_alive_chitchat_message();
+      let _ = mgr
+        .send_direct_message(&app, key.provider_id.as_str(), &key.uuid, msg, None)
+        .await;
+    });
   }
 
   pub async fn switch_account_by_index(
@@ -973,23 +1006,8 @@ impl SessionManager {
               let _ = main_win.set_title(&format!("{} · {}", spec.info.short_name, acc.alias));
             }
             Self::apply_desktop_layout_locked(app, &locked);
-            let chitchat_enabled = locked.store.settings.keep_alive_chitchat_enabled;
             let snap = Self::snapshot_from_locked(&locked);
             drop(locked);
-            if chitchat_enabled
-              && (key.provider_id.is_cue() || key.provider_id.is_muse())
-              && acc.auth_state == AuthState::Authenticated
-            {
-              let mgr_bg2 = Arc::clone(self);
-              let app_bg2 = app.clone();
-              let key_bg2 = key.clone();
-              tauri::async_runtime::spawn(async move {
-                let msg = pick_keep_alive_chitchat_message();
-                let _ = mgr_bg2
-                  .send_direct_message(&app_bg2, key_bg2.provider_id.as_str(), &key_bg2.uuid, msg, None)
-                  .await;
-              });
-            }
             if key.provider_id.is_cue() {
               let mgr_bg = Arc::clone(self);
               let app_bg = app.clone();

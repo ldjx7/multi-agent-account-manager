@@ -1,0 +1,16 @@
+[2026-12-17T21:41:05.286Z] [CodeGraph daemon] Listening on \\.\pipe\codegraph-968d0fe2c6f3d65b (pid 91848, v1.6.7). Idle timeout 300000ms.
+[2026-12-17T21:41:07.764Z] [CodeGraph MCP] File watcher active for E:\projects\github\multi-agent-account-manager\原作者\multi-agent-account-manager — graph will auto-sync on changes
+[2026-12-17T21:41:07.770Z] [CodeGraph MCP] Query pool: up to 15 worker thread(s) for concurrent reads.
+[2026-12-17T21:41:09.243Z] [CodeGraph daemon] socket error: write EPIPE
+[2026-12-17T21:41:17.008Z] [CodeGraph daemon] Another daemon (pid 91848) already holds the lock; exiting.
+[2026-12-18T11:37:31.887Z] [CodeGraph] Main thread unresponsive for ~60s — killing the wedged process so a fresh one can start (#850). Disable with CODEGRAPH_NO_WATCHDOG=1.
+[2026-12-18T11:37:51.157Z] [CodeGraph daemon] Listening on \\.\pipe\codegraph-968d0fe2c6f3d65b (pid 125896, v1.6.7). Idle timeout 300000ms.
+[2026-12-18T11:38:02.310Z] [CodeGraph MCP] File watcher active for E:\projects\github\multi-agent-account-manager\原作者\multi-agent-account-manager — graph will auto-sync on changes
+[2026-12-18T11:38:02.322Z] [CodeGraph MCP] Query pool: up to 15 worker thread(s) for concurrent reads.
+[2026-12-18T11:38:06.661Z] [CodeGraph daemon] socket error: write EPIPE
+[2026-12-18T20:24:02.013Z] [CodeGraph daemon] Listening on \\.\pipe\codegraph-968d0fe2c6f3d65b (pid 24852, v1.6.7). Idle timeout 300000ms.
+[2026-12-18T20:24:18.292Z] [CodeGraph MCP] File watcher active for E:\projects\github\multi-agent-account-manager\原作者\multi-agent-account-manager — graph will auto-sync on changes
+[2026-12-18T20:24:18.297Z] [CodeGraph MCP] Query pool: up to 15 worker thread(s) for concurrent reads.
+[2026-12-18T20:24:26.132Z] [CodeGraph daemon] Could not acquire the daemon lock; exiting.
+[2026-12-18T20:24:27.052Z] [CodeGraph daemon] socket error: write EPIPE
+[2026-12-18T20:24:38.023Z] [CodeGraph daemon] Another daemon (pid 24852) already holds the lock; exiting.
