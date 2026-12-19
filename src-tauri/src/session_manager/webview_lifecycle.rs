@@ -1,5 +1,25 @@
 use super::*;
 
+const KEEP_ALIVE_CHITCHAT_MESSAGES: &[&str] = &[
+  "今天是几号呀，星期几来着？",
+  "距离周末还有几天呀？",
+  "明天天气怎么样呀，要不要带伞？",
+  "最近有什么好玩的新闻吗？",
+  "随便聊聊呗，你今天过得怎么样？",
+  "讲个笑话听听呗～",
+  "今天适合吃点什么呢，有推荐吗？",
+  "本周有什么值得关注的大事吗？",
+  "现在几点了，是不是该休息一下了？",
+  "有什么新鲜事可以跟我分享一下吗？",
+  "最近有什么好看的电影或者剧推荐吗？",
+  "今天心情怎么样呀？",
+];
+
+fn pick_keep_alive_chitchat_message() -> &'static str {
+  let idx = (now_ms() as usize).wrapping_mul(2654435761) % KEEP_ALIVE_CHITCHAT_MESSAGES.len();
+  KEEP_ALIVE_CHITCHAT_MESSAGES[idx]
+}
+
 impl SessionManager {
   #[cfg(desktop)]
   #[cfg_attr(not(has_local_extensions), allow(dead_code))]
@@ -559,7 +579,7 @@ impl SessionManager {
         }
         let active_key = locked.active_slot.as_ref().map(|s| s.account_key.clone());
         let auto_approve = locked.store.settings.auto_approve;
-        locked
+        let mut targets = locked
           .warm_pool
           .iter()
           .filter(|(k, entry)| {
@@ -570,8 +590,14 @@ impl SessionManager {
             if force {
               Self::resume_warm_entry_if_needed(app, v, auto_approve);
             }
-            (k.clone(), v.webview_label.clone(), v.view_instance_id)
+            (k.clone(), v.webview_label.clone(), v.view_instance_id, v.last_used_ms)
           })
+          .collect::<Vec<_>>();
+        // 冷却时间越长（上次活跃越久远）的账号优先保活
+        targets.sort_by_key(|(_, _, _, last_used_ms)| *last_used_ms);
+        targets
+          .into_iter()
+          .map(|(k, label, vid, _)| (k, label, vid))
           .collect::<Vec<_>>()
       };
 
@@ -947,8 +973,23 @@ impl SessionManager {
               let _ = main_win.set_title(&format!("{} · {}", spec.info.short_name, acc.alias));
             }
             Self::apply_desktop_layout_locked(app, &locked);
+            let chitchat_enabled = locked.store.settings.keep_alive_chitchat_enabled;
             let snap = Self::snapshot_from_locked(&locked);
             drop(locked);
+            if chitchat_enabled
+              && (key.provider_id.is_cue() || key.provider_id.is_muse())
+              && acc.auth_state == AuthState::Authenticated
+            {
+              let mgr_bg2 = Arc::clone(self);
+              let app_bg2 = app.clone();
+              let key_bg2 = key.clone();
+              tauri::async_runtime::spawn(async move {
+                let msg = pick_keep_alive_chitchat_message();
+                let _ = mgr_bg2
+                  .send_direct_message(&app_bg2, key_bg2.provider_id.as_str(), &key_bg2.uuid, msg, None)
+                  .await;
+              });
+            }
             if key.provider_id.is_cue() {
               let mgr_bg = Arc::clone(self);
               let app_bg = app.clone();

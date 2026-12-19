@@ -755,6 +755,8 @@ pub struct AppSettings {
   pub auto_approve_always: bool,
   #[serde(default)]
   pub isolate_same_proxy_keep_alive: bool,
+  #[serde(default)]
+  pub keep_alive_chitchat_enabled: bool,
   #[serde(default = "default_max_warm_desktop_views")]
   pub max_warm_desktop_views: u8,
   #[serde(default = "default_idle_reclaim_mins")]
@@ -819,6 +821,7 @@ impl Default for AppSettings {
       auto_approve: false,
       auto_approve_always: false,
       isolate_same_proxy_keep_alive: false,
+      keep_alive_chitchat_enabled: false,
       max_warm_desktop_views: default_max_warm_desktop_views(),
       idle_reclaim_mins: default_idle_reclaim_mins(),
       silent_sync_interval_mins: default_silent_sync_interval_mins(),

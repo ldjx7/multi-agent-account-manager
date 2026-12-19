@@ -323,6 +323,7 @@ export interface AppSettings {
   autoApprove: boolean;
   autoApproveAlways?: boolean;
   isolateSameProxyKeepAlive: boolean;
+  keepAliveChitchatEnabled: boolean;
   maxWarmDesktopViews?: number;
   idleReclaimMins?: number;
   silentSyncIntervalMins: number;

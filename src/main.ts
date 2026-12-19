@@ -577,6 +577,7 @@ type ModalMode =
       autoApprove: boolean;
       autoApproveAlways: boolean;
       isolateSameProxyKeepAlive: boolean;
+      keepAliveChitchatEnabled: boolean;
       autoHideAccountList: boolean;
       maxWarmDesktopViews: number;
       idleReclaimMins: number;
@@ -9227,6 +9228,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <input id="modal-isolate-proxy-checkbox" class="setting-checkbox" type="checkbox" ${modal.isolateSameProxyKeepAlive ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
       <div class="modal-hint">${tHtml("开启后，未配独立代理或共用同一代理的同平台账号仅保持当前活跃窗口，切号自动释放旧窗口；关闭则恢复全部后台预热保活。")}</div>
+      <label class="setting-row" for="modal-keep-alive-chitchat-checkbox">
+        <span class="setting-label">${tHtml("保活时随机聊两句（仅 Cue / Muse 原生协议账号）")}</span>
+        <input id="modal-keep-alive-chitchat-checkbox" class="setting-checkbox" type="checkbox" ${modal.keepAliveChitchatEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+      </label>
+      <div class="modal-hint">${tHtml("开启后，每次切换到一个 Cue 或 Muse 原生协议账号时，会随机发一条日常寒暄消息（如日期、周末、天气等）给 AI，帮助保持账号活跃。")}</div>
       <div class="setting-field">
         <div class="setting-field-head">
           <label class="modal-desc" for="modal-max-warm-input">${tHtml("后台保活窗口上限")}</label>
@@ -20603,6 +20609,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       autoApprove: Boolean(state.settings.autoApprove),
       autoApproveAlways: Boolean(state.settings.autoApproveAlways),
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
+      keepAliveChitchatEnabled: Boolean(state.settings.keepAliveChitchatEnabled),
       autoHideAccountList: desktopSidebarLayout.autoHideList,
       maxWarmDesktopViews: Math.max(2, Math.min(24, state.settings.maxWarmDesktopViews ?? 10)),
       idleReclaimMins: Math.max(0, Math.min(180, state.settings.idleReclaimMins ?? 30)),
@@ -24806,6 +24813,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.isolateSameProxyKeepAlive = (ev.currentTarget as HTMLInputElement).checked;
     }
   });
+  document.querySelector<HTMLInputElement>("#modal-keep-alive-chitchat-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.keepAliveChitchatEnabled = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
   document.querySelector<HTMLInputElement>("#modal-auto-hide-list-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
       modal.autoHideAccountList = (ev.currentTarget as HTMLInputElement).checked;
@@ -27057,6 +27069,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           autoApprove: currentModal.autoApprove,
           autoApproveAlways: currentModal.autoApproveAlways,
           isolateSameProxyKeepAlive: currentModal.isolateSameProxyKeepAlive,
+          keepAliveChitchatEnabled: currentModal.keepAliveChitchatEnabled,
           maxWarmDesktopViews: currentModal.maxWarmDesktopViews,
           idleReclaimMins: currentModal.idleReclaimMins,
           silentSyncIntervalMins: currentModal.silentSyncIntervalMins,
