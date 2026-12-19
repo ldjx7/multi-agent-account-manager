@@ -32,6 +32,13 @@ struct HarkMsgState {
   attachments: Vec<Value>,
   pending_approval: Option<DirectApprovalRequest>,
   first_seen_order: u64,
+  provider_order: [Option<u64>; 2],
+}
+
+const HARK_ORDER_FIELDS: [&str; 2] = ["seq", "createdAt"];
+
+fn hark_provider_order(value: &Value, previous: Option<&HarkMsgState>) -> [Option<u64>; 2] {
+  std::array::from_fn(|i| value[HARK_ORDER_FIELDS[i]].as_u64().or_else(|| previous.and_then(|m| m.provider_order[i])))
 }
 
 fn allocate_hark_seen_order(messages: &HashMap<String, HarkMsgState>, id: &str) -> u64 {
@@ -643,6 +650,7 @@ fn upsert_hark_approval_state(
       attachments: Vec::new(),
       pending_approval: Some(req),
       first_seen_order: seen_order,
+      provider_order: [None; 2],
     },
   );
 }
@@ -650,7 +658,7 @@ fn upsert_hark_approval_state(
 #[cfg(test)]
 fn apply_hark_frame_val(parsed: &Value, messages: &mut HashMap<String, HarkMsgState>) {
   let empty = HashSet::new();
-  apply_hark_frame_val_with_ctx(parsed, "", &empty, messages);
+  apply_hark_frame_val_with_ctx(parsed, "", &empty, messages, true);
 }
 
 fn apply_hark_frame_val_with_ctx(
@@ -658,17 +666,32 @@ fn apply_hark_frame_val_with_ctx(
   cid: &str,
   ignored_request_ids: &HashSet<String>,
   messages: &mut HashMap<String, HarkMsgState>,
+  originals_only: bool,
 ) {
   let kind = parsed.get("type").and_then(|v| v.as_str()).unwrap_or("");
   if kind == "snapshot" {
     let data = parsed.get("data").unwrap_or(parsed);
     if let Some(arr) = data.get("messages").and_then(|v| v.as_array()) {
       for m in arr {
-        upsert_hark_msg_with_ctx(None, m, cid, ignored_request_ids, messages);
+        upsert_hark_msg_with_ctx(None, m, cid, ignored_request_ids, messages, None);
       }
     } else if let Some(obj) = data.get("messages").and_then(|v| v.as_object()) {
-      for (id, m) in obj {
-        upsert_hark_msg_with_ctx(Some(id.as_str()), m, cid, ignored_request_ids, messages);
+      // A keyed snapshot has no insertion chronology. Treat new entries as one observation unless sequenced.
+      let mut entries: Vec<_> = obj.iter().collect();
+      let mut batch = None;
+      if originals_only {
+        let sequence = HARK_ORDER_FIELDS.into_iter().find(|key| {
+          let mut seen = HashSet::new();
+          entries.iter().all(|(_, m)| m[*key].as_u64().is_some_and(|n| seen.insert(n)))
+        });
+        if let Some(key) = sequence {
+          entries.sort_unstable_by_key(|(_, m)| m[key].as_u64());
+        } else {
+          batch = Some(messages.values().map(|m| m.first_seen_order).max().unwrap_or(0).saturating_add(1));
+        }
+      }
+      for (id, m) in entries {
+        upsert_hark_msg_with_ctx(Some(id.as_str()), m, cid, ignored_request_ids, messages, batch);
       }
     }
     for extra_key in ["windows", "asks"] {
@@ -723,6 +746,7 @@ fn apply_hark_frame_val_with_ctx(
                     attachments: Vec::new(),
                     pending_approval: None,
                     first_seen_order: seen_order,
+                    provider_order: [None; 2],
                   },
                 );
               }
@@ -730,7 +754,7 @@ fn apply_hark_frame_val_with_ctx(
             }
             let id = p.get("id").or_else(|| p.get("messageId")).and_then(|v| v.as_str());
             if let Some(m) = p.get("value").or_else(|| p.get("message")) {
-              upsert_hark_msg_with_ctx(id, m, cid, ignored_request_ids, messages);
+              upsert_hark_msg_with_ctx(id, m, cid, ignored_request_ids, messages, None);
             }
           }
           "message_update" => {
@@ -738,6 +762,7 @@ fn apply_hark_frame_val_with_ctx(
             let fields = p.get("fields").unwrap_or(p);
             let extracted_approval = extract_hark_pending_approval(fields, cid, ignored_request_ids);
             if let Some(existing) = messages.get_mut(id) {
+              existing.provider_order = hark_provider_order(fields, Some(existing));
               if let Some(c) = fields
                 .get("content")
                 .or_else(|| fields.get("text"))
@@ -842,11 +867,12 @@ fn apply_hark_frame_with_ctx(
   cid: &str,
   ignored_request_ids: &HashSet<String>,
   messages: &mut HashMap<String, HarkMsgState>,
+  originals_only: bool,
 ) {
   let Ok(parsed) = serde_json::from_str::<Value>(raw_frame) else {
     return;
   };
-  apply_hark_frame_val_with_ctx(&parsed, cid, ignored_request_ids, messages);
+  apply_hark_frame_val_with_ctx(&parsed, cid, ignored_request_ids, messages, originals_only);
 }
 
 fn upsert_hark_msg_with_ctx(
@@ -855,6 +881,7 @@ fn upsert_hark_msg_with_ctx(
   cid: &str,
   ignored_request_ids: &HashSet<String>,
   messages: &mut HashMap<String, HarkMsgState>,
+  batch: Option<u64>,
 ) {
   let Some(id) = m.get("id").and_then(|v| v.as_str()).or(fallback_id) else {
     return;
@@ -881,7 +908,9 @@ fn upsert_hark_msg_with_ctx(
     .cloned()
     .unwrap_or_default();
   let pending_approval = extract_hark_pending_approval(m, cid, ignored_request_ids);
-  let seen_order = allocate_hark_seen_order(messages, id);
+  let seen_order = batch
+    .filter(|_| !messages.contains_key(id))
+    .unwrap_or_else(|| allocate_hark_seen_order(messages, id));
   messages.insert(
     id.to_string(),
     HarkMsgState {
@@ -895,6 +924,7 @@ fn upsert_hark_msg_with_ctx(
       attachments,
       pending_approval,
       first_seen_order: seen_order,
+      provider_order: hark_provider_order(m, messages.get(id)),
     },
   );
 }
@@ -969,11 +999,45 @@ async fn presign_hark_image_keys(
     Ok(resp) => {
       eprintln!("[hark-media] POST /images/presign HTTP {}", resp.status().as_u16());
     }
-    Err(err) => {
-      eprintln!("[hark-media] POST /images/presign err: {}", err);
+    Err(_) => {
+      eprintln!("[hark-media] POST /images/presign transport error");
     }
   }
   out
+}
+
+fn hark_media_url(raw: &str) -> std::borrow::Cow<'_, str> {
+  if raw.starts_with("https://") || raw.starts_with("http://") || raw.starts_with("data:") {
+    raw.into()
+  } else if raw.starts_with('/') {
+    format!("https://app.hark.com{raw}").into()
+  } else {
+    format!("https://app.hark.com/{raw}").into()
+  }
+}
+
+fn hark_media_identity(raw: &str) -> std::borrow::Cow<'_, str> {
+  let full = hark_media_url(raw);
+  if full.starts_with("data:") {
+    return full;
+  }
+  let Ok(mut url) = url::Url::parse(&full) else { return full };
+  url.set_fragment(None);
+  std::borrow::Cow::Owned(url.into())
+}
+
+fn hark_direct_media_url(item: &Value, originals_only: bool) -> Option<&str> {
+  let url = hark_str_field(item, &["downloadUrl", "url"])?;
+  if originals_only {
+    let direct = hark_media_identity(url);
+    for key in ["previewUrl", "preview_url", "thumbnailUrl", "thumbnail_url"] {
+      let Some(preview) = hark_str_field(item, &[key]) else { continue };
+      if hark_media_identity(preview) == direct {
+        return None;
+      }
+    }
+  }
+  Some(url)
 }
 
 async fn resolve_hark_media_items(
@@ -981,13 +1045,14 @@ async fn resolve_hark_media_items(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
   items: &[Value],
+  originals_only: bool,
 ) -> Vec<GroupMediaAttachment> {
   if items.is_empty() {
     return Vec::new();
   }
   let mut presign_keys = Vec::new();
   for item in items {
-    let has_direct = hark_str_field(item, &["downloadUrl", "url"]).is_some();
+    let has_direct = hark_direct_media_url(item, originals_only).is_some();
     if !has_direct {
       if let Some(k) = hark_str_field(item, &["s3Key", "s3_key"]) {
         presign_keys.push(k.to_string());
@@ -1003,9 +1068,12 @@ async fn resolve_hark_media_items(
       break;
     }
     let s3_key = hark_str_field(item, &["s3Key", "s3_key"]);
-    let raw_url = hark_str_field(item, &["downloadUrl", "url"])
+    let raw_url = hark_direct_media_url(item, originals_only)
       .or_else(|| s3_key.and_then(|k| presigned.get(k).map(String::as_str)))
       .or_else(|| {
+        if originals_only {
+          return None;
+        }
         hark_str_field(item, &["previewUrl", "preview_url"]).filter(|u| {
           u.starts_with("https://") || u.starts_with("http://") || u.starts_with("data:")
         })
@@ -1013,16 +1081,7 @@ async fn resolve_hark_media_items(
     let Some(raw_url) = raw_url else {
       continue;
     };
-    let full_url = if raw_url.starts_with("https://")
-      || raw_url.starts_with("http://")
-      || raw_url.starts_with("data:")
-    {
-      raw_url.to_string()
-    } else if raw_url.starts_with('/') {
-      format!("https://app.hark.com{raw_url}")
-    } else {
-      format!("https://app.hark.com/{raw_url}")
-    };
+    let full_url = hark_media_url(raw_url).into_owned();
     let dedup_id = s3_key
       .map(|k| format!("s3:{k}"))
       .unwrap_or_else(|| format!("url:{full_url}"));
@@ -1044,6 +1103,9 @@ async fn resolve_hark_media_items(
       mime.as_deref(),
       name.as_deref().or(s3_key).unwrap_or(&full_url),
     );
+    if originals_only && kind == "file" {
+      kind = crate::protocol_client::classify_media_kind(&full_url, mime.as_deref(), name.as_deref());
+    }
     if kind == "file" && s3_key.is_some() {
       let has_non_image_mime = mime
         .as_deref()
@@ -1064,7 +1126,7 @@ async fn resolve_hark_media_items(
       }
     }
 
-    let resolved_url = if kind == "image" && !full_url.starts_with("data:") {
+    let resolved_url = if !originals_only && kind == "image" && !full_url.starts_with("data:") {
       fetch_media_as_data_url(
         proxy_url,
         &crate::providers::ProviderId::hark(),
@@ -1364,6 +1426,7 @@ async fn poll_hark_reply(
   pre_texts: Option<HashMap<String, String>>,
   expected_response_id: Option<&str>,
   pre_poll_ok: bool,
+  originals_only: bool,
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 ) -> ProtocolOutcome<ProtocolReply> {
   let mut last_emitted = String::new();
@@ -1380,9 +1443,9 @@ async fn poll_hark_reply(
         if let Some(frames) = poll_json.get("frames").and_then(|v| v.as_array()) {
           for fr in frames {
             if let Some(raw_str) = fr.as_str() {
-              apply_hark_frame_with_ctx(raw_str, cid, ignored_request_ids, &mut messages);
+              apply_hark_frame_with_ctx(raw_str, cid, ignored_request_ids, &mut messages, originals_only);
             } else if fr.is_object() {
-              apply_hark_frame_val_with_ctx(fr, cid, ignored_request_ids, &mut messages);
+              apply_hark_frame_val_with_ctx(fr, cid, ignored_request_ids, &mut messages, originals_only);
             }
           }
         }
@@ -1410,6 +1473,7 @@ async fn poll_hark_reply(
       guard,
       expected_response_id,
       pre_poll_ok,
+      originals_only,
     ) {
       match outcome {
         HarkPollDecision::NeedsApproval(partial_text, approval) => {
@@ -1433,7 +1497,9 @@ async fn poll_hark_reply(
             && started_at.elapsed() < Duration::from_secs(15);
           let required_polls: u8 = if is_very_short_early { 7 } else { 3 };
           if settled_polls >= required_polls {
-            let media = resolve_hark_media_items(client, proxy_url, cookie_header, &media_items).await;
+            let media = resolve_hark_media_items(
+              client, proxy_url, cookie_header, &media_items, originals_only,
+            ).await;
             return ProtocolOutcome::Ok(ProtocolReply {
               text,
               media,
@@ -1463,6 +1529,37 @@ pub async fn send_and_poll_reply(
   bound_thread_url: Option<&str>,
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
   checkpoint: Option<SubmissionCheckpoint<'_, bool>>,
+) -> ProtocolOutcome<ProtocolReply> {
+  send_and_poll_inner(
+    proxy_url, cookie_header, timezone, prompt, attachments, bound_thread_url, progress_tx, checkpoint, false,
+  ).await
+}
+
+#[cfg(desktop)]
+pub(crate) async fn send_media_request(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  timezone: Option<&str>,
+  prompt: &str,
+  checkpoint: SubmissionCheckpoint<'_, bool>,
+) -> ProtocolOutcome<ProtocolReply> {
+  send_and_poll_inner(proxy_url, cookie_header, timezone, prompt, &[], None, None, Some(checkpoint), true).await
+}
+
+fn hark_send_rejected(status: u16, uncertain_first_send: bool) -> bool {
+  !uncertain_first_send && matches!(status, 400 | 401 | 403 | 404 | 422 | 429)
+}
+
+async fn send_and_poll_inner(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  timezone: Option<&str>,
+  prompt: &str,
+  attachments: &[DirectUploadAttachment],
+  bound_thread_url: Option<&str>,
+  progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+  checkpoint: Option<SubmissionCheckpoint<'_, bool>>,
+  originals_only: bool,
 ) -> ProtocolOutcome<ProtocolReply> {
   if cookie_header.trim().is_empty() {
     return ProtocolOutcome::NeedsAuth("缺少 Hark 登录 Cookie".to_string());
@@ -1497,9 +1594,9 @@ pub async fn send_and_poll_reply(
         if let Some(frames) = pre_json.get("frames").and_then(|v| v.as_array()) {
           for fr in frames {
             if let Some(raw_str) = fr.as_str() {
-              apply_hark_frame_with_ctx(raw_str, &cid, &ignored_ids, &mut messages);
+              apply_hark_frame_with_ctx(raw_str, &cid, &ignored_ids, &mut messages, false);
             } else if fr.is_object() {
-              apply_hark_frame_val_with_ctx(fr, &cid, &ignored_ids, &mut messages);
+              apply_hark_frame_val_with_ctx(fr, &cid, &ignored_ids, &mut messages, false);
             }
           }
         }
@@ -1545,9 +1642,9 @@ pub async fn send_and_poll_reply(
         if let Some(frames) = pre_json.get("frames").and_then(|v| v.as_array()) {
           for fr in frames {
             if let Some(raw_str) = fr.as_str() {
-              apply_hark_frame_with_ctx(raw_str, &cid, &ignored_ids, &mut messages);
+              apply_hark_frame_with_ctx(raw_str, &cid, &ignored_ids, &mut messages, false);
             } else if fr.is_object() {
-              apply_hark_frame_val_with_ctx(fr, &cid, &ignored_ids, &mut messages);
+              apply_hark_frame_val_with_ctx(fr, &cid, &ignored_ids, &mut messages, false);
             }
           }
         }
@@ -1590,6 +1687,7 @@ pub async fn send_and_poll_reply(
       }
     }
     let send_url = format!("{HARK_API_BASE}/messages/send");
+    let mut uncertain_first_send = false;
     let send_resp = match client
       .post(&send_url)
       .query(&[("cid", cid.as_str())])
@@ -1600,6 +1698,8 @@ pub async fn send_and_poll_reply(
     {
       Ok(r) => r,
       Err(first_err) if crate::protocol_client::is_retryable_transport_or_tls_error(&first_err) => {
+        // A rejected retry cannot establish whether the original media send was accepted.
+        uncertain_first_send = originals_only;
         crate::protocol_client::evict_protocol_http_client(proxy_url);
         match crate::protocol_client::build_fresh_http1_protocol_client(proxy_url, 60) {
           Ok(fresh) => {
@@ -1637,7 +1737,7 @@ pub async fn send_and_poll_reply(
       }
     };
     let status = send_resp.status().as_u16();
-    if matches!(status, 400 | 401 | 403 | 404 | 422 | 429) {
+    if hark_send_rejected(status, uncertain_first_send) {
       if let Some(checkpoint) = checkpoint {
         if let Err(error) = checkpoint(false).await {
           return ProtocolOutcome::FallbackWebView(error);
@@ -1684,6 +1784,7 @@ pub async fn send_and_poll_reply(
     None,
     Some(response_message_id.as_str()),
     pre_poll_ok,
+    originals_only,
     progress_tx,
   )
   .await
@@ -1763,9 +1864,9 @@ pub async fn resolve_approval_and_resume_with_ignored(
         if let Some(frames) = pre_json.get("frames").and_then(|v| v.as_array()) {
           for fr in frames {
             if let Some(raw_str) = fr.as_str() {
-              apply_hark_frame_with_ctx(raw_str, cid, &ignored_ids, &mut messages);
+              apply_hark_frame_with_ctx(raw_str, cid, &ignored_ids, &mut messages, false);
             } else if fr.is_object() {
-              apply_hark_frame_val_with_ctx(fr, cid, &ignored_ids, &mut messages);
+              apply_hark_frame_val_with_ctx(fr, cid, &ignored_ids, &mut messages, false);
             }
             if let Ok(val) = fr
               .as_str()
@@ -1929,6 +2030,7 @@ pub async fn resolve_approval_and_resume_with_ignored(
     Some(pre_texts),
     None,
     true,
+    false,
     progress_tx,
   )
   .await
@@ -1959,6 +2061,7 @@ fn evaluate_hark_poll_state(
     None,
     None,
     true,
+    false,
   )
 }
 
@@ -1972,11 +2075,37 @@ fn evaluate_hark_poll_state_inner(
   resume_guard: Option<(&HashMap<String, String>, &mut bool, bool)>,
   expected_response_id: Option<&str>,
   pre_poll_ok: bool,
+  originals_only: bool,
 ) -> Option<HarkPollDecision> {
-  let exp_order = if !pre_poll_ok {
+  // Use one comparable timeline for the entire turn, including later backfills.
+  let provider_index = (0..HARK_ORDER_FIELDS.len()).find(|&i| {
+    let mut seen = HashSet::new();
+    originals_only && messages.values().filter(|m| !before_ids.contains(&m.id))
+      .all(|m| m.provider_order[i].is_some_and(|n| seen.insert(n)))
+  });
+  let order = |m: &HarkMsgState| provider_index.and_then(|i| m.provider_order[i]).unwrap_or(m.first_seen_order);
+  let user_in_poll = |m: &&HarkMsgState| m.role.eq_ignore_ascii_case("user") && !before_ids.contains(&m.id);
+  let exp_order = if originals_only || !pre_poll_ok {
     expected_response_id
       .and_then(|exp| messages.get(exp))
-      .map(|m| m.first_seen_order)
+      .map(order)
+  } else {
+    None
+  };
+  let ambiguous_turn = originals_only && exp_order.is_some_and(|start| {
+    messages.values()
+      .filter(user_in_poll).filter(|m| order(m) == start)
+      .nth(1)
+      .is_some()
+  });
+  // Media follow-ups share the response turn, but the next user message starts a different one.
+  let next_turn = if originals_only {
+    exp_order.and_then(|start| {
+      messages.values()
+        .filter(user_in_poll).filter(|m| order(m) > start)
+        .map(order)
+        .min()
+    })
   } else {
     None
   };
@@ -1986,9 +2115,17 @@ fn evaluate_hark_poll_state_inner(
       if !m.role.eq_ignore_ascii_case("assistant") || before_ids.contains(&m.id) {
         return false;
       }
-      if !pre_poll_ok {
+      if next_turn.is_some_and(|end| order(m) >= end) {
+        return false;
+      }
+      if originals_only && pre_poll_ok && exp_order.is_none() {
+        return m.pending_approval.is_some() && m.id.starts_with("hark-approval-");
+      }
+      if originals_only || !pre_poll_ok {
         return expected_response_id.is_some_and(|exp| m.id == exp)
-          || exp_order.is_some_and(|ord| m.first_seen_order > ord);
+          || (!ambiguous_turn && exp_order.is_some_and(|ord| {
+            order(m) > ord || (originals_only && pre_poll_ok && order(m) == ord)
+          }));
       }
       true
     })
@@ -2013,8 +2150,8 @@ fn evaluate_hark_poll_state_inner(
     raw_candidates
   };
   new_assistant.sort_by(|a, b| {
-    a.first_seen_order
-      .cmp(&b.first_seen_order)
+    order(a)
+      .cmp(&order(b))
       .then_with(|| a.id.cmp(&b.id))
   });
 
@@ -2463,6 +2600,168 @@ mod tests {
   use super::*;
 
   #[test]
+  fn hark_send_rejection_requires_an_unambiguous_response() {
+    for status in [401, 429] {
+      assert!(hark_send_rejected(status, false));
+      assert!(!hark_send_rejected(status, true));
+    }
+    assert!(!hark_send_rejected(503, false));
+    assert!(!hark_send_rejected(200, false));
+  }
+
+  fn media_decision(
+    messages: &HashMap<String, HarkMsgState>,
+    before: &HashSet<String>,
+    pre_poll_ok: bool,
+  ) -> Option<HarkPollDecision> {
+    let hard = Instant::now() + Duration::from_secs(60);
+    let mut idle = hard;
+    evaluate_hark_poll_state_inner(
+      messages, before, &mut String::new(), &None, &mut idle, hard, None, Some("expected"), pre_poll_ok, true,
+    )
+  }
+
+  #[test]
+  fn media_poll_correlates_unordered_snapshot_with_the_sent_response() {
+    for followup in ["aaa", "zzz"] {
+      let mut messages = HashMap::new();
+      apply_hark_frame_val(&serde_json::json!({"type":"snapshot","messages":{
+        "old":{"role":"assistant","attachments":[{"id":"old"}]}
+      }}), &mut messages);
+      let before = messages.keys().cloned().collect();
+      apply_hark_frame_val(&serde_json::json!({"type":"snapshot","messages":{
+        "expected":{"role":"assistant","content":"done"},
+        "middle":{"role":"user"},
+        (followup):{"role":"assistant","attachments":[{"id":"original"}]},
+        "old":{"role":"assistant","attachments":[{"id":"old"}]}
+      }}), &mut messages);
+      apply_hark_frame_val(&serde_json::json!({"type":"patches","patches":[
+        {"op":"message_add","id":"next","value":{"role":"user"}},
+        {"op":"message_add","id":"unrelated","value":{"role":"assistant","attachments":[{"id":"wrong"}]}}
+      ]}), &mut messages);
+      let Some(HarkPollDecision::Complete(_, media)) = media_decision(&messages, &before, true)
+      else { panic!("expected a completed response") };
+      assert_eq!(media, vec![serde_json::json!({"id":"original"})]);
+    }
+  }
+
+  #[test]
+  fn media_poll_orders_backfilled_attachments_across_snapshots() {
+    for key in ["seq", "createdAt"] {
+      let mut messages = HashMap::new();
+      apply_hark_frame_val(&serde_json::json!({"type":"snapshot","messages":{
+        "expected":{"role":"assistant",(key):2,"content":"done"},
+        "next":{"role":"user",(key):4}
+      }}), &mut messages);
+      apply_hark_frame_val(&serde_json::json!({"type":"snapshot","messages":{
+        "prior":{"role":"assistant",(key):1,"attachments":[{"id":"prior"}]},
+        "followup":{"role":"assistant",(key):3,"attachments":[{"id":"original"}]},
+        "unrelated":{"role":"assistant",(key):5,"attachments":[{"id":"wrong"}]}
+      }}), &mut messages);
+      for pre_poll_ok in [false, true] {
+        let Some(HarkPollDecision::Complete(_, media)) = media_decision(&messages, &HashSet::new(), pre_poll_ok)
+        else { panic!("expected a completed response") };
+        assert_eq!(media, vec![serde_json::json!({"id":"original"})]);
+      }
+    }
+  }
+
+  #[test]
+  fn media_poll_uses_sequence_or_rejects_ambiguous_snapshot_followups() {
+    for ordered in [true, false] {
+      let mut messages = HashMap::new();
+      let mut frame = serde_json::json!({"type":"snapshot","messages":{
+        "z":{"role":"user","seq":1},
+        "expected":{"role":"assistant","seq":2,"content":"done","attachments":[{"id":"direct"}]},
+        "a":{"role":"assistant","seq":3,"attachments":[{"id":"original"}]},
+        "middle":{"role":"user","seq":4},
+        "unrelated":{"role":"assistant","seq":5,"attachments":[{"id":"wrong"}]}
+      }});
+      if !ordered {
+        for m in frame["messages"].as_object_mut().unwrap().values_mut() {
+          m.as_object_mut().unwrap().remove("seq");
+        }
+      }
+      apply_hark_frame_val(&frame, &mut messages);
+      let Some(HarkPollDecision::Complete(_, media)) = media_decision(&messages, &HashSet::new(), true)
+      else { panic!("expected a completed response") };
+      let ids: Vec<_> = media.iter().map(|m| m["id"].as_str().unwrap()).collect();
+      assert_eq!(ids, if ordered { vec!["direct", "original"] } else { vec!["direct"] });
+    }
+  }
+
+  #[test]
+  fn media_poll_keeps_followup_patches_within_the_expected_turn() {
+    let mut messages = HashMap::new();
+    apply_hark_frame_val(&serde_json::json!({"type":"snapshot","messages":[
+      {"id":"old","role":"assistant","attachments":[{"id":"unrelated"}]}
+    ]}), &mut messages);
+    assert!(media_decision(&messages, &HashSet::new(), true).is_none());
+    apply_hark_frame_val(&serde_json::json!({"type":"snapshot","messages":[
+      {"id":"expected","role":"assistant","content":"done"},
+      {"id":"followup","role":"assistant"},
+      {"id":"next","role":"user"},
+      {"id":"other","role":"assistant","attachments":[{"id":"wrong-turn"}]}
+    ]}), &mut messages);
+    apply_hark_frame_val(&serde_json::json!({"type":"patches","patches":[
+      {"op":"message_update","id":"followup","fields":{"attachments":[{"id":"original"}]}}
+    ]}), &mut messages);
+    for pre_poll_ok in [true, false] {
+      let Some(HarkPollDecision::Complete(_, media)) = media_decision(&messages, &HashSet::new(), pre_poll_ok)
+      else { panic!("expected the completed turn") };
+      assert_eq!(media, vec![serde_json::json!({"id":"original"})]);
+    }
+  }
+
+  #[test]
+  fn media_poll_keeps_new_windows_and_asks_approvals() {
+    for field in ["windows", "asks"] {
+      let mut messages = HashMap::new();
+      apply_hark_frame_val(&serde_json::json!({"type":"snapshot","messages":[
+        {"id":"expected","role":"assistant","jobStatus":"running"}
+      ], (field):[{"userInputRequest":{"requestId":"confirm"}}]}), &mut messages);
+      let before = HashSet::from(["hark-approval-confirm".to_string()]);
+      assert!(media_decision(&messages, &before, true).is_none());
+      assert!(matches!(media_decision(&messages, &HashSet::new(), true),
+        Some(HarkPollDecision::NeedsApproval(_, req)) if req.approval_id == "confirm"));
+      messages.remove("expected");
+      assert!(media_decision(&messages, &HashSet::new(), false).is_none());
+      assert!(matches!(media_decision(&messages, &HashSet::new(), true),
+        Some(HarkPollDecision::NeedsApproval(_, _))));
+    }
+  }
+
+  #[test]
+  fn media_request_matches_relative_preview_aliases_before_presigning() {
+    let absolute = "https://app.hark.com/images/preview.png";
+    for item in [
+      serde_json::json!({"url":"/images/preview.png","previewUrl":absolute,"s3Key":"full.png"}),
+      serde_json::json!({"downloadUrl":absolute,"thumbnail_url":"images/preview.png","s3Key":"full.png"}),
+      serde_json::json!({"url":"/images/temp/../preview.png#display","previewUrl":absolute,"s3Key":"full.png"}),
+    ] {
+      assert!(hark_direct_media_url(&item, true).is_none());
+      assert!(hark_direct_media_url(&item, false).is_some());
+    }
+    let original = serde_json::json!({"url":"/images/file.png?v=full","previewUrl":"https://app.hark.com/images/file.png?v=small"});
+    assert_eq!(hark_direct_media_url(&original, true), Some("/images/file.png?v=full"));
+  }
+
+  #[tokio::test]
+  async fn media_request_rejects_preview_only_attachments() {
+    let client = crate::platform::new_reqwest_client_builder().no_proxy().build().unwrap();
+    let items = [
+      serde_json::json!({"previewUrl":"data:image/png;base64,YQ=="}),
+      serde_json::json!({"downloadUrl":"data:image/png;base64,Yg==","previewUrl":"data:image/png;base64,Yw=="}),
+      serde_json::json!({"url":"data:image/png;base64,ZA==","thumbnailUrl":"data:image/png;base64,ZA=="}),
+    ];
+    let outputs = resolve_hark_media_items(&client, None, "", &items, true).await;
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0].kind, "image");
+    assert_eq!(outputs[0].url, "data:image/png;base64,Yg==");
+    assert_eq!(resolve_hark_media_items(&client, None, "", &items, false).await.len(), 3);
+  }
+
+  #[test]
   fn apply_hark_snapshot_and_patch_extracts_text_and_artifacts() {
     let mut map = HashMap::new();
     let snap = serde_json::json!({
@@ -2525,6 +2824,7 @@ mod tests {
         attachments: Vec::new(),
         pending_approval: None,
         first_seen_order: 1,
+        provider_order: [None; 2],
       },
     );
     split_msgs.insert(
@@ -2540,6 +2840,7 @@ mod tests {
         attachments: Vec::new(),
         pending_approval: None,
         first_seen_order: 2,
+        provider_order: [None; 2],
       },
     );
     let mut emitted = String::new();
@@ -2759,6 +3060,7 @@ mod tests {
         attachments: Vec::new(),
         pending_approval: None,
         first_seen_order: 1,
+        provider_order: [None; 2],
       },
     );
     let mut emitted_pre = String::new();
@@ -2771,6 +3073,7 @@ mod tests {
       hard,
       None,
       Some("resp-new-1"),
+      false,
       false,
     );
     assert!(res_ignore_old.is_none());
@@ -2788,6 +3091,7 @@ mod tests {
         attachments: Vec::new(),
         pending_approval: None,
         first_seen_order: 2,
+        provider_order: [None; 2],
       },
     );
     let res_match_exp = evaluate_hark_poll_state_inner(
@@ -2799,6 +3103,7 @@ mod tests {
       hard,
       None,
       Some("resp-new-1"),
+      false,
       false,
     );
     assert!(matches!(res_match_exp, Some(HarkPollDecision::Complete(ref t, _)) if t == "本轮准确回复"));
@@ -2816,6 +3121,7 @@ mod tests {
         attachments: Vec::new(),
         pending_approval: None,
         first_seen_order: 3,
+        provider_order: [None; 2],
       },
     );
     let res_multi = evaluate_hark_poll_state_inner(
@@ -2827,6 +3133,7 @@ mod tests {
       hard,
       None,
       Some("resp-new-1"),
+      false,
       false,
     );
     assert!(

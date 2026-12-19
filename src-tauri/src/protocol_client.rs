@@ -786,17 +786,23 @@ pub async fn fetch_media_response_with_timeout(
 }
 
 pub async fn read_media_bytes(response: &mut reqwest::Response, max_bytes: usize) -> Option<Vec<u8>> {
+  read_media_bytes_checked(response, max_bytes).await.ok()
+}
+
+async fn read_media_bytes_checked(
+  response: &mut reqwest::Response, max_bytes: usize,
+) -> Result<Vec<u8>, &'static str> {
   if response.content_length().is_some_and(|length| length > max_bytes as u64) {
-    return None;
+    return Err("too_large");
   }
   let mut bytes = Vec::new();
-  while let Some(chunk) = response.chunk().await.ok()? {
+  while let Some(chunk) = response.chunk().await.map_err(|_| "original_missing")? {
     if bytes.len().saturating_add(chunk.len()) > max_bytes {
-      return None;
+      return Err("too_large");
     }
     bytes.extend_from_slice(&chunk);
   }
-  (!bytes.is_empty()).then_some(bytes)
+  (!bytes.is_empty()).then_some(bytes).ok_or("original_missing")
 }
 
 pub async fn fetch_media_response(
@@ -808,6 +814,7 @@ pub async fn fetch_media_response(
   fetch_media_response_with_timeout(proxy_url, provider_id, cookie_header, media_url, 30).await
 }
 
+#[cfg(has_local_extensions)]
 pub async fn fetch_media_bytes_with_limit(
   proxy_url: Option<&url::Url>,
   provider_id: &crate::providers::ProviderId,
@@ -817,9 +824,21 @@ pub async fn fetch_media_bytes_with_limit(
   max_bytes: usize,
   timeout_secs: u64,
 ) -> Option<(Vec<u8>, String)> {
+  fetch_original_bytes(proxy_url, provider_id, cookie_header, media_url, fallback_mime, max_bytes, timeout_secs).await.ok()
+}
+
+pub(crate) async fn fetch_original_bytes(
+  proxy_url: Option<&url::Url>,
+  provider_id: &crate::providers::ProviderId,
+  cookie_header: &str,
+  media_url: &str,
+  fallback_mime: &str,
+  max_bytes: usize,
+  timeout_secs: u64,
+) -> Result<(Vec<u8>, String), &'static str> {
   let mut resp =
     fetch_media_response_with_timeout(proxy_url, provider_id, cookie_header, media_url, timeout_secs)
-      .await?;
+      .await.ok_or("original_missing")?;
   let content_type = resp
     .headers()
     .get(reqwest::header::CONTENT_TYPE)
@@ -827,8 +846,17 @@ pub async fn fetch_media_bytes_with_limit(
     .map(|s| s.split(';').next().unwrap_or(s).trim().to_string())
     .filter(|s| !s.is_empty())
     .unwrap_or_else(|| fallback_mime.to_string());
-  let bytes = read_media_bytes(&mut resp, max_bytes).await?;
-  Some((bytes, content_type))
+  let bytes = read_original_response(&mut resp, max_bytes).await?;
+  Ok((bytes, content_type))
+}
+
+pub(crate) async fn read_original_response(
+  response: &mut reqwest::Response, max_bytes: usize,
+) -> Result<Vec<u8>, &'static str> {
+  if response.status() != reqwest::StatusCode::OK || response.headers().contains_key(reqwest::header::CONTENT_RANGE) {
+    return Err("original_missing");
+  }
+  read_media_bytes_checked(response, max_bytes).await
 }
 
 pub async fn fetch_media_as_data_url(

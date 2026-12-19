@@ -157,6 +157,7 @@
     "allow-poll-wechat-ilink-qr-login",
     "allow-fetch-openai-models",
     "allow-check-desktop-control-permissions",
+    "allow-get-desktop-queue-status",
     "allow-open-desktop-permission-settings",
     "allow-update-computer-use-settings",
     "allow-stop-desktop-control",

@@ -1301,6 +1301,8 @@ pub fn detect_sensitive_file_path(path: &std::path::Path) -> Option<&'static str
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub fn classify_tool_risk(name: &str, args: &Value) -> DesktopToolRisk {
   match name {
+    "send_prompt" => DesktopToolRisk::Gui,
+    "get_request_status" | "list_attachments" | "get_attachment" => DesktopToolRisk::ReadOnly,
     "desktop_ui_tree"
     | "desktop_screenshot"
     | "desktop_browser" => DesktopToolRisk::ReadOnly,

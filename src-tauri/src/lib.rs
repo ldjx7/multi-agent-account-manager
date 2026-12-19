@@ -2004,6 +2004,7 @@ async fn get_local_mcp_status(
       supported: false,
       enabled: false,
       running: false,
+      bind_ip: std::net::Ipv4Addr::LOCALHOST,
       port: storage::default_local_mcp_port(),
       token: String::new(),
       endpoint: String::new(),
@@ -2019,6 +2020,7 @@ async fn update_local_mcp_server(
   webview: tauri::Webview,
   enabled: bool,
   port: u16,
+  bind_ip: Option<std::net::Ipv4Addr>,
   regenerate_token: Option<bool>,
 ) -> Result<LocalMcpStatus, String> {
   if webview.label() != "manager" {
@@ -2027,13 +2029,13 @@ async fn update_local_mcp_server(
   #[cfg(desktop)]
   {
     let (_snap, status) = mgr
-      .update_local_mcp_server(&app, enabled, port, regenerate_token.unwrap_or(false))
+      .update_local_mcp_server(&app, enabled, port, bind_ip, regenerate_token.unwrap_or(false))
       .await?;
     Ok(status)
   }
   #[cfg(not(desktop))]
   {
-    let _ = (app, mgr, enabled, port, regenerate_token);
+    let _ = (app, mgr, enabled, port, bind_ip, regenerate_token);
     Err("本地 MCP Server 仅支持桌面端".to_string())
   }
 }

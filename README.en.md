@@ -59,7 +59,7 @@ A cross-platform (macOS / Windows / Android / iOS) multi-account isolation, mult
   - Desktop exposes **10 native Computer Use tools** (accessibility UI tree, screenshot capture, mouse, keyboard, clipboard, app launcher, file read/write, shell execution, browser control, and sending local files back to chat), usable by **Muse / Hark / Cue as well as the Built-in Brain**.
   - Built-in **3-tier safety approval** (auto GUI + confirm Shell/file write, always ask, or auto with app blocklist), foreground app blocklist, per-run max step limit, and emergency stop shortcut **`Cmd/Ctrl+Shift+Esc`**; supports **end-to-end encrypted remote computer control** from synced phones or desktops via Self-Hosted Realtime Sync.
 - **Bidirectional MCP Bridge (Local MCP Server + External MCP Clients)**:
-  - **Local MCP Server**: Expose Diehao's desktop control tools on `127.0.0.1` via authenticated HTTP JSON-RPC 2.0 (`/mcp`), with one-click config copy for **Claude Code / Codex** (governed by your Computer Use approval policy).
+  - **Local MCP Server**: Expose Diehao's desktop and media tools (default `127.0.0.1`) via authenticated HTTP JSON-RPC 2.0 (`/mcp`), with one-click config copy for **Claude Code / Codex** (governed by your Computer Use approval policy).
   - **External MCP Clients**: Connect external **Stdio** or **HTTP (JSON / SSE + optional Bearer Token)** MCP servers (presets for Playwright, Desktop Filesystem, HTTP MCP) with one-click tool discovery for the Built-in Brain.
 - **OS-Level Multi-Account Container Isolation**: Separate UUID `WKWebsiteDataStore` on macOS & iOS (iOS 17+), isolated WebView2 `UserDataFolder` on Windows, and isolated WebView `MULTI_PROFILE` on Android.
 - **Native Lightweight Chat & Direct Protocol Channels (All Platforms)**:
@@ -199,10 +199,13 @@ For Muse/Meta or services where embedded OAuth is blocked, click **+ Add → Imp
 
 ### 11. Bidirectional MCP Bridge (Local MCP Server & External MCP Tools)
 
-Manage both directions under Desktop **Brain → MCP Tools**:
+Manage both directions under **Built-in Brain → MCP Extensions** on desktop.
 
 1. **Local MCP Server (For Claude Code / Codex)**:
-   - Enable the `127.0.0.1` HTTP JSON-RPC 2.0 MCP endpoint (`/mcp`, protocol `2024-11-05`) with custom port and Bearer Token authentication, and click **Copy Claude / Codex Config** to expose Diehao's desktop tools to external coding agents under your Computer Use approval rules.
+   - Enable the local HTTP MCP server, click **Save Local Server**, then **Copy Claude / Codex Config**. The generated Bearer token covers desktop tools, media tools and downloads. All holders share access to eligible outputs. **Reset token** invalidates the old configuration for all clients.
+   - The read-only endpoint defaults to `http://127.0.0.1:19732/mcp`. Changing **Listen IP** to an assigned private IPv4 address lets remote token holders control this computer. Enable Computer Use for both MCP and HTTP operations. Always Ask permits reads only. Generation requires GUI automation permission. HTTP is unencrypted. Protect the entire connection before using a LAN address.
+   - In Community Edition, select signed-in Muse or Hark accounts under **Built-in Brain → Model** and click **Save**. Check `tools/list` for available models. `send_prompt` uses the first eligible account for the requested provider. Busy accounts wait. Only confirmed pre-send failures can switch accounts. Reuse the same `idempotency_key` UUID on retries. Poll `get_request_status`, then use `list_attachments` or `get_attachment` to find an available original.
+   - Read the advertised `resource_uri` with `resources/read` for originals up to 11 MiB. For larger files use the relative `download_path` on the trusted Diehao HTTP origin with its configured MCP token. Never forward a hub credential. Save in the client workspace and verify `size_bytes` and `sha256`. Both methods use the existing media cache and its cleanup rules.
 2. **External MCP Clients (For Built-in Brain)**:
    - Connect **Stdio** or **HTTP (JSON / SSE + optional Bearer Token)** MCP servers (presets for **Playwright Browser**, **Desktop Filesystem**, and **HTTP MCP**), test & discover tools in one click, and let the Built-in Brain invoke them automatically.
 
