@@ -2383,6 +2383,9 @@ pub async fn send_and_stream_reply_with_meta(
     .await
     .is_err()
   {
+    if let Some(cp) = checkpoint {
+      let _ = cp(false).await;
+    }
     return ProtocolOutcome::FallbackWebView("Cue user_message 发送失败".to_string());
   }
 
