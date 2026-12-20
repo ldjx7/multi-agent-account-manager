@@ -149,6 +149,7 @@ const APP_COMMANDS: &[&str] = &[
   "poll_wechat_ilink_qr_login",
   "fetch_openai_models",
   "check_desktop_control_permissions",
+  "get_desktop_queue_status",
   "open_desktop_permission_settings",
   "update_computer_use_settings",
   "stop_desktop_control",

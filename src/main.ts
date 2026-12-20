@@ -491,6 +491,7 @@ type ModalMode =
       localBrainKeysDraft: string[];
       cuPerms?: DesktopPermissionStatus | null;
       localMcpEnabledDraft: boolean;
+      localMcpBindIpDraft: string;
       localMcpPortDraft: number;
       localMcpStatus?: LocalMcpStatus | null;
       mcpNameDraft: string;
@@ -10369,6 +10370,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     `;
 
     const localMcpSt = bModal.localMcpStatus;
+    const mcpStatusLabel = localMcpSt
+      ? (localMcpSt.running ? tHtml("运行中") : tHtml("未启动"))
+      : (localMcpSt === undefined ? tHtml("检测中") : tHtml("状态不可用"));
     const mcpServers = state.settings.mcpServers ?? [];
     const mcpListHtml =
       mcpServers.length === 0
@@ -10411,29 +10415,37 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const mcpTabHtml = `
       <div class="mcp-section-box">
         <div class="mcp-section-head">
-          <span class="mcp-section-title">${tHtml("本地 MCP Server（开放叠号能力给 Claude Code / Codex）")}</span>
-          <span class="cu-perm-pill ${localMcpSt?.running ? "ok" : "warn"}">${localMcpSt?.running ? tHtml("运行中") : tHtml("未启动")}</span>
+          <span class="mcp-section-title">${tHtml("本地 MCP Server")}</span>
+          <span class="cu-perm-pill ${localMcpSt?.running ? "ok" : "warn"}">${mcpStatusLabel}</span>
         </div>
         <label class="modal-check-row">
           <input id="mcp-local-enabled" class="setting-checkbox" type="checkbox" ${bModal.localMcpEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-          <span>${tHtml("开启本地 HTTP MCP 服务（仅监听 127.0.0.1，需开启桌面控制后调用）")}</span>
+          <span>${tHtml("开启本地 HTTP MCP 服务")}</span>
         </label>
         <div class="cu-grid-row">
+          <div class="cu-field">
+            <label class="modal-desc" for="mcp-local-bind-ip">${tHtml("监听 IP")}</label>
+            <input id="mcp-local-bind-ip" class="modal-input" type="text" placeholder="127.0.0.1" autocomplete="off" spellcheck="false" value="${escapeHtml(bModal.localMcpBindIpDraft)}" ${saving ? "disabled" : ""} />
+          </div>
           <div class="cu-field cu-field-sm">
             <label class="modal-desc" for="mcp-local-port">${tHtml("监听端口")}</label>
             <input id="mcp-local-port" class="modal-input" type="number" min="1024" max="65535" value="${bModal.localMcpPortDraft}" ${saving ? "disabled" : ""} />
           </div>
-          <div class="cu-field">
-            <label class="modal-desc">${tHtml("服务地址")}</label>
-            <input class="modal-input" readonly value="${escapeHtml(localMcpSt?.endpoint || `http://127.0.0.1:${bModal.localMcpPortDraft}/mcp`)}" />
-          </div>
+        </div>
+        <div class="modal-hint">${tHtml("所有监听地址共用 MCP 密钥。远程持有者可按电脑控制权限操作本机及生成和读取媒体。HTTP 未加密，请仅在加密链路上使用局域网地址。")}</div>
+        <div class="modal-hint">${hasProExtensions() && state.settings.localGateway?.enabled && state.settings.localGateway.pools.length
+          ? tHtml("媒体工具使用已启用的单账号网关别名。")
+          : tHtml("媒体工具使用「模型配置」中已勾选并登录的 Muse 和 Hark 账号。")}</div>
+        <div class="cu-field">
+          <label class="modal-desc" for="mcp-local-endpoint">${tHtml("服务地址")}</label>
+          <input id="mcp-local-endpoint" class="modal-input" readonly value="${escapeHtml(localMcpSt?.endpoint ?? "")}" />
         </div>
         <div class="mcp-btn-row">
           <button id="mcp-local-save-btn" class="mini-btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("保存本地服务")}</button>
-          <button id="mcp-local-regen-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("重置密钥")}</button>
-          <button id="mcp-local-copy-cfg-btn" class="mini-btn" type="button">${tHtml("复制 Claude / Codex 配置")}</button>
+          <button id="mcp-local-regen-btn" class="mini-btn" type="button" disabled>${tHtml("重置密钥")}</button>
+          <button id="mcp-local-copy-cfg-btn" class="mini-btn" type="button" disabled>${tHtml("复制 Claude / Codex 配置")}</button>
         </div>
-        ${localMcpSt?.lastError ? `<div class="mcp-test-err">${escapeHtml(localMcpSt.lastError)}</div>` : ""}
+        ${localMcpSt?.lastError ? `<div class="mcp-test-err">${escapeHtml(tBackend(localMcpSt.lastError))}</div>` : ""}
       </div>
 
       <div class="mcp-section-box">
@@ -14606,8 +14618,8 @@ async function openBrainModal(initialTab: "model" | "computer" | "mcp" | "gatewa
     localBrainKeysDraft: [...(cu?.localBrainAgentKeys ?? [])],
     cuPerms: null,
     localMcpEnabledDraft: Boolean(lm?.enabled),
+    localMcpBindIpDraft: lm?.bindIp ?? "127.0.0.1",
     localMcpPortDraft: lm?.port ?? 19732,
-    localMcpStatus: null,
     mcpNameDraft: "",
     mcpTransportDraft: "stdio",
     mcpCommandDraft: "",
@@ -14629,32 +14641,28 @@ async function openBrainModal(initialTab: "model" | "computer" | "mcp" | "gatewa
     gwPoolTestResults: {},
   };
   await setModal(targetModal);
-  if (!isMobilePlatform(snapshot?.platform)) {
-    try {
-      const [perms, queueSt, mcpSt, gwSt] = await Promise.all([
-        invoke<DesktopPermissionStatus>("check_desktop_control_permissions"),
-        invoke<DesktopQueueStatus>("get_desktop_queue_status"),
-        invoke<LocalMcpStatus>("get_local_mcp_status"),
-        hasProExtensions()
-          ? invoke<LocalGatewayStatus>("plugin:pro|get_local_gateway_status")
-          : Promise.resolve<LocalGatewayStatus | null>(null),
-      ]);
-      if (modal === targetModal) {
-        targetModal.cuPerms = perms;
-        targetModal.cuQueueStatus = queueSt;
-        targetModal.localMcpStatus = mcpSt;
-        targetModal.localMcpEnabledDraft = mcpSt.enabled;
-        targetModal.localMcpPortDraft = mcpSt.port;
-        if (gwSt) {
-          targetModal.gwStatus = gwSt;
-          targetModal.gwEnabledDraft = gwSt.enabled;
-          targetModal.gwPortDraft = gwSt.port;
-          targetModal.gwAllowLanDraft = gwSt.allowLan;
-        }
-        rerenderPreservingScroll();
-      }
-    } catch {}
+  if (!isDesktop) return;
+  const [perms, queue, mcp, gateway] = await Promise.allSettled([
+    invoke<DesktopPermissionStatus>("check_desktop_control_permissions"),
+    invoke<DesktopQueueStatus>("get_desktop_queue_status"),
+    invoke<LocalMcpStatus>("get_local_mcp_status"),
+    hasProExtensions() ? invoke<LocalGatewayStatus>("plugin:pro|get_local_gateway_status") : null,
+  ]);
+  if (modal !== targetModal) return;
+  if (perms.status === "fulfilled") targetModal.cuPerms = perms.value;
+  if (queue.status === "fulfilled") targetModal.cuQueueStatus = queue.value;
+  if (targetModal.localMcpStatus === undefined) {
+    targetModal.localMcpStatus = mcp.status === "fulfilled" ? mcp.value : null;
   }
+  if (gateway.status === "fulfilled" && gateway.value) {
+    targetModal.gwStatus = gateway.value;
+    targetModal.gwEnabledDraft = gateway.value.enabled;
+    targetModal.gwPortDraft = gateway.value.port;
+    targetModal.gwAllowLanDraft = gateway.value.allowLan;
+  }
+  const failure = [mcp, perms, queue, gateway].find((result) => result.status === "rejected");
+  if (failure) targetModal.error = String(failure.reason);
+  rerenderPreservingScroll();
 }
 
 async function openExternalAgentsModal(editAgent?: ExternalAgentRecord): Promise<void> {
@@ -16246,6 +16254,7 @@ function render(): void {
     "brain-model-input",
     "cu-max-steps-input",
     "cu-blocklist-input",
+    "mcp-local-bind-ip",
     "mcp-local-port",
     "mcp-srv-name",
     "mcp-srv-cmd",
@@ -25451,14 +25460,32 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void invoke("stop_desktop_control").catch(() => {});
   });
 
+  const resetMcpToken = document.querySelector<HTMLButtonElement>("#mcp-local-regen-btn");
+  const copyMcpConfig = document.querySelector<HTMLButtonElement>("#mcp-local-copy-cfg-btn");
+  const updateMcpButtons = () => {
+    if (modal.kind !== "brain" || !resetMcpToken || !copyMcpConfig) return;
+    const st = modal.localMcpStatus;
+    const saved = !modal.saving && st && modal.localMcpEnabledDraft === st.enabled &&
+      modal.localMcpBindIpDraft.trim() === st.bindIp && modal.localMcpPortDraft === st.port;
+    resetMcpToken.disabled = !saved;
+    copyMcpConfig.disabled = !saved || !st.running || !!st.lastError || !st.token;
+  };
+  updateMcpButtons();
   document.querySelector<HTMLInputElement>("#mcp-local-enabled")?.addEventListener("change", (ev) => {
     if (modal.kind !== "brain") return;
     modal.localMcpEnabledDraft = (ev.currentTarget as HTMLInputElement).checked;
+    updateMcpButtons();
+  });
+  document.querySelector<HTMLInputElement>("#mcp-local-bind-ip")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "brain") return;
+    modal.localMcpBindIpDraft = (ev.currentTarget as HTMLInputElement).value;
+    updateMcpButtons();
   });
   document.querySelector<HTMLInputElement>("#mcp-local-port")?.addEventListener("input", (ev) => {
     if (modal.kind !== "brain") return;
     const val = Number((ev.currentTarget as HTMLInputElement).value);
     if (Number.isFinite(val)) modal.localMcpPortDraft = Math.round(val);
+    updateMcpButtons();
   });
   const saveLocalMcp = async (regenerateToken: boolean) => {
     const cur = modal;
@@ -25469,14 +25496,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     try {
       const st = await invoke<LocalMcpStatus>("update_local_mcp_server", {
         enabled: cur.localMcpEnabledDraft,
+        bindIp: cur.localMcpBindIpDraft.trim(),
         port: Math.max(1024, Math.min(65535, cur.localMcpPortDraft || 19732)),
         regenerateToken,
       });
       if (modal === cur) {
         cur.localMcpStatus = st;
         cur.localMcpEnabledDraft = st.enabled;
+        cur.localMcpBindIpDraft = st.bindIp;
         cur.localMcpPortDraft = st.port;
-        showInlineNotice(regenerateToken ? t("本地 MCP 密钥已重置") : t("本地 MCP 服务配置已保存"));
+        if (!st.lastError) showInlineNotice(regenerateToken ? t("本地 MCP 密钥已重置") : t("本地 MCP 服务配置已保存"));
       }
     } catch (err) {
       if (modal === cur) cur.error = String(err);
@@ -25488,21 +25517,21 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#mcp-local-save-btn")?.addEventListener("click", () => {
     void saveLocalMcp(false);
   });
-  document.querySelector("#mcp-local-regen-btn")?.addEventListener("click", () => {
+  resetMcpToken?.addEventListener("click", () => {
     void saveLocalMcp(true);
   });
-  document.querySelector("#mcp-local-copy-cfg-btn")?.addEventListener("click", (ev) => {
+  copyMcpConfig?.addEventListener("click", (ev) => {
     if (modal.kind !== "brain") return;
     const st = modal.localMcpStatus;
-    const endpoint = st?.endpoint || `http://127.0.0.1:${modal.localMcpPortDraft || 19732}/mcp`;
-    const token = st?.token || "";
+    if (!st?.running || st.lastError || !st.token) return;
+    const { endpoint, token } = st;
     const jsonSnippet = JSON.stringify(
       {
         mcpServers: {
           "diehao-desktop": {
             type: "http",
             url: endpoint,
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            headers: { Authorization: `Bearer ${token}` },
           },
         },
       },

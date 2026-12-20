@@ -906,6 +906,7 @@ impl SessionManager {
     app: &AppHandle,
     enabled: bool,
     port: u16,
+    bind_ip: Option<std::net::Ipv4Addr>,
     regenerate_token: bool,
   ) -> Result<(ManagerSnapshot, crate::storage::LocalMcpStatus), String> {
     if port < 1024 {
@@ -916,6 +917,16 @@ impl SessionManager {
       let mut cfg = locked.store.settings.local_mcp.clone();
       cfg.enabled = enabled;
       cfg.port = port;
+      if let Some(ip) = bind_ip {
+        cfg.bind_ip = ip;
+      }
+      cfg.bind_address()?;
+      if enabled && cfg.bind_ip.is_private() {
+        let interfaces = if_addrs::get_if_addrs().map_err(|_| "无法读取本机网络接口")?;
+        if !interfaces.iter().any(|iface| iface.ip() == cfg.bind_ip) {
+          return Err("监听 IP 不属于本机，请检查网络设置".into());
+        }
+      }
       if regenerate_token || cfg.token.trim().is_empty() {
         cfg.token = crate::browser_bridge::generate_bridge_token();
       }
@@ -928,7 +939,7 @@ impl SessionManager {
     self.emit_snapshot(app, &snap);
     self
       .local_mcp
-      .sync_with_config(Arc::clone(self), next_cfg)
+      .sync_with_config(Arc::clone(self), app.clone(), next_cfg)
       .await;
     Ok((snap, self.local_mcp.status()))
   }

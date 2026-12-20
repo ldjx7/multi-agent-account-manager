@@ -2227,6 +2227,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-range-header"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b9da4ef94fe6551507165b22e3685e13c3bb5fbcabb64d38615c80b44c85d2be"
+
+[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3153,9 +3159,11 @@ dependencies = [
  "flate2",
  "futures-util",
  "hmac",
+ "http-range-header",
  "hyper-util",
  "if-addrs",
  "image",
+ "infer",
  "libloading 0.7.4",
  "objc2",
  "objc2-app-kit",
@@ -3183,6 +3191,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "tauri-runtime",
+ "tempfile",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",

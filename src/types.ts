@@ -249,6 +249,7 @@ export interface McpServerConfig {
 
 export interface LocalMcpServerConfig {
   enabled: boolean;
+  bindIp: string;
   port: number;
   token: string;
 }
@@ -257,6 +258,7 @@ export interface LocalMcpStatus {
   supported: boolean;
   enabled: boolean;
   running: boolean;
+  bindIp: string;
   port: number;
   token: string;
   endpoint: string;

@@ -72,6 +72,8 @@ pub(crate) use direct_chat::ResolvedBrainTarget;
 mod group_chat;
 mod group_execution;
 mod media_cache;
+#[cfg(desktop)]
+pub(crate) mod media;
 mod notes_desktop_tools;
 mod webview_lifecycle;
 
@@ -997,6 +999,7 @@ pub(crate) async fn auto_resolve_protocol_approvals(
         Some(&seen_ids),
         step_tx,
         Some(&inline_aa),
+        None,
       ))
       .await
     } else {
@@ -1563,6 +1566,7 @@ impl SessionManager {
     allow_always_scope: Option<&str>,
     progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
     allow_inline_auto: bool,
+    media_resume: Option<crate::protocol_muse::MuseMediaResume<'_>>,
   ) -> crate::protocol_client::ProtocolOutcome<crate::protocol_client::ProtocolReply> {
     let base_key = base_account_key(key);
     let _in_flight_guard = MuseInFlightGuard::enter(&self.in_flight_protocol_muse, base_key.clone());
@@ -1586,6 +1590,7 @@ impl SessionManager {
       None,
       progress_tx,
       allow_inline_auto.then_some(&muse_auto),
+      media_resume,
     ))
     .await;
     drop(_in_flight_guard);
@@ -1596,6 +1601,15 @@ impl SessionManager {
       .recent_muse_activity_ms
       .retain(|_, ts| now.saturating_sub(*ts) <= 300_000);
     res
+  }
+
+  fn watcher_muse_decision(&self, key: &AccountKey, approval: &DirectApprovalRequest) -> Option<String> {
+    if !self.auto_approve.load(Ordering::SeqCst)
+      || self.in_flight_protocol_muse.lock().ok()?.contains_key(&base_account_key(key))
+    {
+      return None;
+    }
+    pick_muse_auto_approve_decision(approval)
   }
 
   fn start_webview_auto_approve_watcher(self: &Arc<Self>, app: AppHandle) {
@@ -1807,7 +1821,7 @@ impl SessionManager {
           let _ = crate::protocol_muse::poll_and_decide_pending_approvals(
             proxy_url.as_ref(),
             &cookie_header,
-            pick_muse_auto_approve_decision,
+            |approval| mgr.watcher_muse_decision(&key, approval),
           )
           .await;
         }
@@ -2885,7 +2899,7 @@ impl SessionManager {
         if local_mcp_cfg.enabled {
           self
             .local_mcp
-            .sync_with_config(Arc::clone(self), local_mcp_cfg)
+            .sync_with_config(Arc::clone(self), app.clone(), local_mcp_cfg)
             .await;
         }
       }

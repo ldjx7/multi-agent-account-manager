@@ -59,7 +59,7 @@
   - 桌面端提供 **10 项原生电脑操控工具**（UI 树识别、截屏识图、键鼠操控、剪贴板、应用启动、文件读写、Shell 命令、浏览器控制与本机文件回传），**Muse / Hark / Cue / 内置大脑均可直接调用**（无需强制配置大脑）。
   - 内置 **三级安全审批策略**（键鼠自动+高危审批 / 每步确认 / 仅黑名单拦截）、前台应用黑名单、单次最大轮次上限与急停快捷键 **`Cmd/Ctrl+Shift+Esc`**；配合自建实时同步可开启 **端到端加密跨设备远程控电脑**（手机远程指挥电脑执行任务并回传文件）。
 - **双向 MCP 桥接（Local MCP Server + 外部 MCP 工具）**：
-  - **本地 MCP Server（对外开放）**：桌面端可在 `127.0.0.1` 启动带 Bearer Token 鉴权的 HTTP JSON-RPC 2.0 MCP 服务（`/mcp`），一键复制配置供 **Claude Code / Codex** 等外部工具调用叠号桌面能力（遵循安全审批策略）。
+  - **本地 MCP Server（对外开放）**：桌面端默认在 `127.0.0.1` 启动带 Bearer Token 鉴权的 HTTP JSON-RPC 2.0 MCP 服务（`/mcp`），一键复制配置供 **Claude Code / Codex** 等外部工具调用叠号桌面和媒体能力（遵循安全审批策略）。
   - **外部 MCP Client（对内接入）**：支持 **Stdio** 与 **HTTP（含 SSE / Bearer Token）** 两种传输协议接入外部 MCP Server（内置 Playwright 浏览器、桌面文件系统、HTTP MCP 预设），支持一键测试连接与工具发现，供内置大脑自动调用。
 - **原生级多账号隔离**：macOS 与 iOS（iOS 17+）使用独立 UUID `WKWebsiteDataStore`，Windows 使用独立 WebView2 `UserDataFolder`，Android 使用独立 WebView `MULTI_PROFILE`。
 - **原生轻量单聊 & 协议直连通道（全端）**：
@@ -296,11 +296,14 @@
 
 ### 11. 双向 MCP 桥接（Local MCP Server & 外部 MCP 扩展）
 
-在桌面端 **内置大脑 → MCP 工具** 标签页统一管理：
+在桌面端 **内置大脑 → MCP 扩展** 标签页统一管理。
 
 1. **本地 MCP Server（对外开放给 Claude Code / Codex）**：
-   - 勾选 **「开启本地 HTTP MCP 服务」**（仅监听 `127.0.0.1`，协议为 MCP JSON-RPC 2.0 `2024-11-05`，支持自定义端口与 Bearer Token 鉴权及密钥重置），点击 **「复制 Claude / Codex 配置」** 即可接入外部编码代理调用叠号桌面控制工具。
-   - 工具调用严格遵循桌面控制开关与安全审批策略（如「每次询问」模式仅允许只读工具，高危 Shell/写文件需开启完全自动模式）。
+   - 勾选 **「开启本地 HTTP MCP 服务」**，点击 **「保存本地服务」**，再点击 **「复制 Claude / Codex 配置」**。桌面工具、媒体工具和文件下载共用自动生成的 Bearer Token。持有同一密钥的客户端共享可访问的生成结果。点击 **「重置密钥」** 后，所有客户端都需要更新配置。
+   - 服务地址只读，默认为 `http://127.0.0.1:19732/mcp`。将 **「监听 IP」** 改为本机的私有 IPv4 地址并保存后，持有密钥的远程客户端也能控制本机。HTTP 未加密，请确保整条链路已加密后再使用局域网地址。
+   - MCP 工具和 HTTP 媒体操作均遵循桌面控制开关与安全审批策略，生成媒体需要允许常规桌面操作（如「每次询问」模式仅允许只读工具，高危 Shell/写文件需开启完全自动模式）。
+   - 开源版请在 **「内置大脑 → 模型配置」** 勾选已登录的 Muse 或 Hark 账号并 **「保存」**，通过 `tools/list` 查看可用模型。`send_prompt` 按选择顺序使用对应服务的首个可用账号。账号忙时会等待，仅在确认尚未发送时才可切换账号。重试时请复用同一 `idempotency_key`（UUID）。通过 `get_request_status` 轮询进度，再用 `list_attachments` 或 `get_attachment` 确认原件可用。
+   - 不超过 11 MiB 的原件可用 `resources/read` 读取返回的 `resource_uri`。较大的文件请使用预先配置的可信叠号 HTTP 地址、相对路径 `download_path` 和叠号 MCP 密钥下载，切勿转发中转服务的凭据。将文件保存在客户端工作区，并校验 `size_bytes` 和 `sha256`。两种方式沿用现有媒体缓存及清理规则。
 2. **外部 MCP Client（对内接入供内置大脑调用）**：
    - 支持 **Stdio**（本地命令行进程，如 `npx @playwright/mcp@latest`）与 **HTTP（支持 JSON / SSE 与可选 Bearer Token）** 两种接入方式，内置 **Playwright 浏览器 / 桌面文件 / HTTP MCP** 快捷预设。
    - 添加后可一键 **「测试连接」** 自动发现并展示工具列表，启用后内置大脑在对话与任务执行时自动调用对应外部 MCP 工具。

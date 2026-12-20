@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::Write;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
@@ -534,6 +535,10 @@ pub fn default_local_mcp_port() -> u16 {
   19732
 }
 
+fn default_local_mcp_bind_ip() -> Ipv4Addr {
+  Ipv4Addr::LOCALHOST
+}
+
 pub fn default_local_gateway_port() -> u16 {
   19735
 }
@@ -650,6 +655,8 @@ pub struct McpServerConfig {
 pub struct LocalMcpServerConfig {
   #[serde(default)]
   pub enabled: bool,
+  #[serde(default = "default_local_mcp_bind_ip")]
+  pub bind_ip: Ipv4Addr,
   #[serde(default = "default_local_mcp_port")]
   pub port: u16,
   #[serde(default)]
@@ -660,9 +667,32 @@ impl Default for LocalMcpServerConfig {
   fn default() -> Self {
     Self {
       enabled: false,
+      bind_ip: default_local_mcp_bind_ip(),
       port: default_local_mcp_port(),
       token: String::new(),
     }
+  }
+}
+
+impl LocalMcpServerConfig {
+  pub fn bind_address(&self) -> Result<SocketAddrV4, String> {
+    if !self.bind_ip.is_loopback() && !self.bind_ip.is_private() {
+      return Err("请填写回环地址或本机的私有 IPv4 地址".into());
+    }
+    Ok(SocketAddrV4::new(self.bind_ip, self.port))
+  }
+
+  pub fn for_sync(&self) -> Self {
+    Self { bind_ip: Ipv4Addr::LOCALHOST, ..self.clone() }
+  }
+
+  pub fn apply_synced(&mut self, mut incoming: Self) {
+    // A restored profile must never select or activate a LAN interface.
+    incoming.bind_ip = self.bind_ip;
+    if !self.bind_ip.is_loopback() && !self.enabled {
+      incoming.enabled = false;
+    }
+    *self = incoming;
   }
 }
 
@@ -672,6 +702,7 @@ pub struct LocalMcpStatus {
   pub supported: bool,
   pub enabled: bool,
   pub running: bool,
+  pub bind_ip: Ipv4Addr,
   pub port: u16,
   pub token: String,
   pub endpoint: String,
@@ -3616,7 +3647,8 @@ pub fn load_or_migrate_store(path: &Path) -> LoadedAccountsStore {
 #[cfg(test)]
 mod tests {
   use super::{
-    format_cue_role_uuid, migrate_from_value, parse_cue_role_uuid, GroupWorkflowMode, STORE_VERSION,
+    format_cue_role_uuid, migrate_from_value, parse_cue_role_uuid, GroupWorkflowMode,
+    LocalMcpServerConfig, STORE_VERSION,
   };
   use serde_json::json;
 
@@ -4473,6 +4505,35 @@ mod tests {
     assert_eq!(store.group_chats[0].task_cards[0].id, "c-ok");
     assert_eq!(store.group_chats[0].relay_templates.len(), 1);
     assert_eq!(store.group_chats[0].relay_templates[0].id, "t-ok");
+  }
+
+  #[test]
+  fn local_mcp_bind_ip_defaults_to_loopback_and_stays_on_this_device() {
+    let legacy: LocalMcpServerConfig = serde_json::from_value(json!({"enabled":true,"port":19876})).unwrap();
+    assert_eq!(legacy.bind_address().unwrap(), "127.0.0.1:19876".parse().unwrap());
+    let mut cfg = legacy.clone();
+    for ip in ["10.0.0.7", "172.16.2.1", "192.168.2.3"] {
+      cfg.bind_ip = ip.parse().unwrap();
+      assert_eq!(cfg.bind_address().unwrap().ip(), &cfg.bind_ip);
+      assert_eq!(cfg.for_sync(), legacy);
+      let stored = serde_json::to_value(&cfg).unwrap();
+      assert_eq!(stored["bindIp"], ip);
+      assert_eq!(serde_json::from_value::<LocalMcpServerConfig>(stored).unwrap(), cfg);
+    }
+    let mut restored = legacy.clone();
+    restored.apply_synced(cfg.clone());
+    assert_eq!(restored, legacy);
+    cfg.enabled = false;
+    cfg.apply_synced(legacy);
+    assert!(!cfg.enabled);
+    assert!(cfg.bind_ip.is_private());
+    for ip in ["0.0.0.0", "169.254.1.1", "172.32.1.1", "203.0.113.1", "255.255.255.255"] {
+      cfg.bind_ip = ip.parse().unwrap();
+      assert!(cfg.bind_address().is_err());
+    }
+    for invalid in ["", "host.local", "::", "http://127.0.0.1", "127.0.0.1:19732"] {
+      assert!(serde_json::from_value::<LocalMcpServerConfig>(json!({"bindIp":invalid})).is_err());
+    }
   }
 
   #[test]

@@ -1,5 +1,11 @@
 use super::*;
 
+pub(super) const INLINE_LIMIT: usize = 15 * 1024 * 1024;
+
+pub(super) fn http_media_limit(kind: &str) -> usize {
+  if kind == "image" { 10 * 1024 * 1024 } else { 25 * 1024 * 1024 }
+}
+
 impl SessionManager {
   pub(super) fn safe_media_cache_ext(mime: Option<&str>, name: Option<&str>, url: &str) -> &'static str {
     for raw in [name.unwrap_or(""), url.split(['?', '#']).next().unwrap_or("")] {
@@ -86,6 +92,14 @@ impl SessionManager {
       }
       if m.contains("svg") {
         return "svg";
+      }
+      match m.split(';').next().unwrap_or_default().trim() {
+        "image/bmp" => return "bmp",
+        "image/avif" => return "avif",
+        "image/heic" => return "heic",
+        "image/heif" => return "heif",
+        "image/x-icon" => return "ico",
+        _ => {}
       }
       if m.contains("mp4") {
         return "mp4";
@@ -507,6 +521,15 @@ impl SessionManager {
     }
   }
 
+  pub(super) fn write_media_cache_file(dir: &Path, ext: &str, bytes: &[u8]) -> std::io::Result<String> {
+    use std::io::Write;
+    let name = format!("{}.{}", Uuid::new_v4().simple(), ext);
+    let mut file = std::fs::File::create_new(dir.join(&name))?;
+    file.write_all(bytes)?;
+    file.flush()?;
+    Ok(name)
+  }
+
   pub(super) async fn cache_group_media_attachments(
     app_data_dir: &Path,
     provider_id: &ProviderId,
@@ -534,7 +557,7 @@ impl SessionManager {
 
       if let Some((mime, bytes)) = Self::decode_data_url_bytes(&trimmed_url) {
         fetched_mime = Some(mime);
-        if bytes.len() <= 15 * 1024 * 1024 {
+        if bytes.len() <= INLINE_LIMIT {
           bytes_opt = Some(bytes);
         }
       } else if let Some(mut response) = crate::protocol_client::fetch_media_response(
@@ -571,7 +594,7 @@ impl SessionManager {
             }
           }
         }
-        let max_bytes = if item.kind == "image" { 10 } else { 25 } * 1024 * 1024;
+        let max_bytes = http_media_limit(&item.kind);
         bytes_opt = crate::protocol_client::read_media_bytes(&mut response, max_bytes).await;
       }
 
@@ -589,9 +612,7 @@ impl SessionManager {
           item.name.as_deref(),
           &trimmed_url,
         );
-        let cache_name = format!("{}.{}", Uuid::new_v4().simple(), ext);
-        let cache_path = cache_dir.join(&cache_name);
-        if std::fs::write(&cache_path, &bytes).is_ok() {
+        if let Ok(cache_name) = Self::write_media_cache_file(&cache_dir, ext, &bytes) {
           wrote_file = true;
           item.local_path = Some(cache_name);
           item.size_bytes = Some(bytes.len() as u64);
@@ -908,11 +929,21 @@ impl SessionManager {
     app: &AppHandle,
     safe_name: &str,
   ) -> Result<PathBuf, String> {
+    self.resolve_media_cache_file(Some(app), safe_name).await?
+      .ok_or_else(|| "缓存媒体文件不存在".to_string())
+  }
+
+  pub(super) async fn resolve_media_cache_file(
+    &self,
+    app: Option<&AppHandle>,
+    safe_name: &str,
+  ) -> Result<Option<PathBuf>, String> {
+    let safe_name = Self::validate_media_cache_filename(safe_name)?;
     let (app_data_dir, blob_sha_opt, sh_cfg) = {
       let locked = self.inner.lock().await;
       let path = locked.app_data_dir.join("media_cache").join(safe_name);
-      if path.exists() {
-        return Ok(path);
+      if path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(Some(path));
       }
       let find_sha = |msgs: &[GroupChatMessage]| -> Option<String> {
         msgs.iter().find_map(|msg| {
@@ -945,15 +976,15 @@ impl SessionManager {
     };
 
     let path = app_data_dir.join("media_cache").join(safe_name);
-    let Some(sha256) = blob_sha_opt else {
-      return Err("缓存媒体文件不存在".to_string());
+    let (Some(sha256), Some(app)) = (blob_sha_opt, app) else {
+      return Ok(None);
     };
     if sh_cfg.provider != CloudSyncProvider::SelfHosted
       || sh_cfg.url.trim().is_empty()
       || sh_cfg.auth_token.trim().is_empty()
       || sh_cfg.sync_passphrase.trim().chars().count() < 4
     {
-      return Err("缓存媒体文件不存在".to_string());
+      return Ok(None);
     }
 
     let bytes = crate::self_hosted_sync::download_encrypted_blob(
@@ -973,7 +1004,7 @@ impl SessionManager {
       let _ = std::fs::remove_file(&tmp_path);
     }
     Self::prune_media_cache_dir(&cache_dir);
-    Ok(path)
+    Ok(Some(path))
   }
 
   pub async fn load_cached_media(

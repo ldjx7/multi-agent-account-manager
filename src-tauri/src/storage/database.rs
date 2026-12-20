@@ -505,6 +505,12 @@ impl Database {
       SCHEMA => Reader::load(&transaction, false)?,
       _ => return Err("数据库版本不兼容，请使用更新版本的叠号".into()),
     };
+    #[cfg(desktop)]
+    transaction.execute_batch(
+      "CREATE TABLE IF NOT EXISTS media_requests (
+        id TEXT PRIMARY KEY NOT NULL, retry_id TEXT NOT NULL UNIQUE, payload TEXT NOT NULL
+      );",
+    )?;
     transaction.commit()?;
     connection.execute_batch("PRAGMA journal_mode=WAL;")?;
     if migrated {
@@ -536,6 +542,16 @@ impl Database {
 }
 
 impl AccountStorage {
+  #[cfg(desktop)]
+  pub(crate) fn media_receipts<T>(
+    &self,
+    operation: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+  ) -> Result<T, &'static str> {
+    let database = self.database.as_ref().ok_or("storage_unavailable")?
+      .lock().map_err(|_| "storage_unavailable")?;
+    operation(&database.connection).map_err(|_| "storage_unavailable")
+  }
+
   pub(super) fn open(legacy: &Path) -> (Self, AccountsStoreFile, Option<String>) {
     let directory = legacy.parent().unwrap_or_else(|| Path::new("."));
     match Database::open(directory) {
