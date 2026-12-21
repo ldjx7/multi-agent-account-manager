@@ -69,6 +69,7 @@ const APP_COMMANDS: &[&str] = &[
   "send_keep_alive_chitchat",
   "set_modal_active",
   "get_window_last_input_tick",
+  "focus_manager_webview",
   "set_ui_zoom",
   "set_desktop_drawer_open",
   "set_desktop_left_pane_width",

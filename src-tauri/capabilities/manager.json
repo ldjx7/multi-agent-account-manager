@@ -74,6 +74,7 @@
     "allow-switch-account",
     "allow-set-modal-active",
     "allow-get-window-last-input-tick",
+    "allow-focus-manager-webview",
     "allow-set-ui-zoom",
     "allow-set-desktop-drawer-open",
     "allow-set-desktop-left-pane-width",
