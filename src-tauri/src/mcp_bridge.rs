@@ -848,6 +848,7 @@ impl LocalMcpServerRuntime {
   pub async fn sync_with_config(
     self: &Arc<Self>,
     mgr: Arc<SessionManager>,
+    app: tauri::AppHandle,
     mut next_cfg: LocalMcpServerConfig,
   ) {
     let _guard = self.lifecycle_lock.lock().await;
@@ -888,6 +889,7 @@ impl LocalMcpServerRuntime {
     self.running.store(true, Ordering::SeqCst);
     let rt = Arc::clone(self);
     let expected_token = next_cfg.token.clone();
+    let account_api_enabled = crate::local_account_api::is_account_api_enabled(&next_cfg);
     let handle = tauri::async_runtime::spawn(async move {
       loop {
         tokio::select! {
@@ -896,9 +898,17 @@ impl LocalMcpServerRuntime {
             match accepted {
               Ok((stream, _)) => {
                 let mgr_conn = Arc::clone(&mgr);
+                let app_conn = app.clone();
                 let tok = expected_token.clone();
                 tauri::async_runtime::spawn(async move {
-                  let _ = handle_local_mcp_http(stream, mgr_conn, &tok).await;
+                  let _ = handle_local_mcp_http(
+                    stream,
+                    mgr_conn,
+                    Some(app_conn),
+                    &tok,
+                    account_api_enabled,
+                  )
+                  .await;
                 });
               }
               Err(err) => {
@@ -1037,12 +1047,31 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<(String, HashMap<St
   Ok((req_line, headers, body))
 }
 
-async fn handle_local_mcp_http(
+pub(crate) async fn handle_local_mcp_http(
   mut stream: TcpStream,
   mgr: Arc<SessionManager>,
+  app: Option<tauri::AppHandle>,
   expected_token: &str,
+  account_api_enabled: bool,
 ) -> Result<(), String> {
   let (req_line, headers, body) = read_http_request(&mut stream).await?;
+  let (method, path, query) = crate::local_account_api::parse_request_target(&req_line)
+    .unwrap_or(("", "", None));
+  let is_api_route = path == "/api" || path.starts_with("/api/");
+
+  if is_api_route {
+    let host = headers.get("host").map(String::as_str);
+    if !crate::local_account_api::is_loopback_host(host) {
+      let _ = write_http_response(
+        &mut stream,
+        "403 Forbidden",
+        r#"{"error":"forbidden_host"}"#,
+      )
+      .await;
+      return Ok(());
+    }
+  }
+
   let auth_header = headers.get("authorization").map(String::as_str).unwrap_or("");
   let presented_token = auth_header
     .strip_prefix("Bearer ")
@@ -1053,6 +1082,18 @@ async fn handle_local_mcp_http(
     let _ = write_http_response(&mut stream, "401 Unauthorized", r#"{"error":"unauthorized"}"#).await;
     return Ok(());
   }
+
+  if is_api_route {
+    if !account_api_enabled {
+      let _ = write_http_response(&mut stream, "404 Not Found", r#"{"error":"not_found"}"#).await;
+      return Ok(());
+    }
+    let (status, resp_body) =
+      crate::local_account_api::dispatch(&mgr, app.as_ref(), method, path, query, &body).await;
+    let _ = write_http_response(&mut stream, status, &resp_body).await;
+    return Ok(());
+  }
+
   if req_line.starts_with("GET ") {
     let _ = write_http_response(
       &mut stream,

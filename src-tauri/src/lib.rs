@@ -8,6 +8,8 @@ mod group_transport;
 #[cfg(desktop)]
 mod im_channel;
 #[cfg(desktop)]
+mod local_account_api;
+#[cfg(desktop)]
 mod mcp_bridge;
 mod note_agent;
 mod observability;
