@@ -52,6 +52,113 @@ body,
   background: var(--list-bg);
 }
 
+.maam-lock-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 2147483647;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 14, 22, 0.96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: #e5e7eb;
+  font-family: inherit;
+}
+
+.maam-lock-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  width: 300px;
+  max-width: calc(100vw - 32px);
+  padding: 28px 24px;
+  border-radius: 16px;
+  background: rgba(20, 26, 38, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  text-align: center;
+}
+
+.maam-lock-icon {
+  font-size: 40px;
+  line-height: 1.1;
+}
+
+.maam-lock-title {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.maam-lock-err {
+  min-height: 18px;
+  font-size: 12px;
+  color: #f87171;
+}
+
+.keepalive-window-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.keepalive-window-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--stage-bg);
+  color: var(--text-main);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.keepalive-window-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.keepalive-window-remove:hover {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+}
+
+.keepalive-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.keepalive-time-input {
+  width: auto;
+  min-width: 112px;
+  flex: 1 1 112px;
+  font-variant-numeric: tabular-nums;
+}
+
+.keepalive-add-sep {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 @keyframes maam-spin {
   to {
     transform: rotate(360deg);

@@ -2749,7 +2749,11 @@ function getLockIdleMin(): number {
   try { const n = Math.round(Number(localStorage.getItem(LOCK_IDLE_KEY) ?? '0')); return Number.isFinite(n) ? Math.min(240, Math.max(0, n)) : 0; } catch { return 0; }
 }
 async function syncLockWebviews(): Promise<void> {
-  try { snapshot = await invoke<ManagerSnapshot>('set_modal_active', { active: appLocked || modal.kind !== 'none' }); } catch {}
+  const shouldHide = computeDesktopOverlayShouldHide();
+  lastSyncedDesktopOverlayActive = shouldHide;
+  try {
+    await invoke<void>("set_modal_active", { active: shouldHide });
+  } catch {}
 }
 function lockApp(): boolean {
   if (appLocked) return true;
@@ -2770,13 +2774,13 @@ function showLockOverlay(): void {
   if (document.getElementById('maam-lock-overlay')) return;
   const el = document.createElement('div');
   el.id = 'maam-lock-overlay';
-  el.setAttribute('style', 'position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(10,14,22,0.97);backdrop-filter:blur(12px);color:#e5e7eb;font-family:inherit');
-  el.innerHTML = `<form id='maam-lock-form' style='display:flex;flex-direction:column;gap:12px;width:280px;text-align:center'>
-    <div style='font-size:40px'>🔒</div>
-    <div style='font-size:18px;font-weight:600'>${tHtml('已锁定')}</div>
+  el.className = 'maam-lock-overlay';
+  el.innerHTML = `<form id='maam-lock-form' class='maam-lock-form'>
+    <div class='maam-lock-icon'>🔒</div>
+    <div class='maam-lock-title'>${tHtml('已锁定')}</div>
     <input id='maam-lock-input' type='password' autocomplete='off' class='modal-input' placeholder='${tHtml('输入锁定密码解锁')}' />
     <button type='submit' class='btn primary'>${tHtml('解锁')}</button>
-    <div id='maam-lock-err' style='min-height:18px;font-size:12px;color:#f87171'></div>
+    <div id='maam-lock-err' class='maam-lock-err'></div>
   </form>`;
   document.body.appendChild(el);
   const input = el.querySelector<HTMLInputElement>('#maam-lock-input');
@@ -2817,6 +2821,204 @@ setInterval(async () => {
   if (!appLocked && Date.now() - lockLastActivityAt > min * 60_000) lockApp();
 }, 5_000);
 const KEEPALIVE_ROUND_PAUSE_MS = 60_000;
+const KEEPALIVE_SCHEDULE_ENABLED_KEY = "maam_keepalive_schedule_enabled";
+const KEEPALIVE_SCHEDULE_WINDOWS_KEY = "maam_keepalive_schedule_windows";
+const KEEPALIVE_SCHEDULE_DEFAULT_TEXT = "09:00-12:00, 14:00-18:00";
+let keepAliveStartedBySchedule = false;
+let dismissedKeepAliveWindowKey: string | null = null;
+let keepAliveAddStartDraft = "09:00";
+let keepAliveAddEndDraft = "18:00";
+
+interface KeepAliveTimeWindow {
+  startMin: number;
+  endMin: number;
+  label: string;
+}
+
+function parseHhMmToMinutes(raw: string): number | null {
+  const m = raw.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isInteger(h) || !Number.isInteger(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
+  return h * 60 + min;
+}
+
+function formatMinutesHhMm(total: number): string {
+  const h = Math.floor(total / 60) % 24;
+  const m = total % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function parseKeepAliveScheduleWindows(raw: string): KeepAliveTimeWindow[] {
+  const out: KeepAliveTimeWindow[] = [];
+  const parts = raw.split(/[\n,;，；]+/).map((s) => s.trim()).filter(Boolean);
+  for (const part of parts) {
+    const segs = part.split(/\s*[-~～至]\s*/);
+    if (segs.length !== 2) continue;
+    const startMin = parseHhMmToMinutes(segs[0]);
+    const endMin = parseHhMmToMinutes(segs[1]);
+    if (startMin === null || endMin === null || startMin === endMin) continue;
+    out.push({
+      startMin,
+      endMin,
+      label: `${formatMinutesHhMm(startMin)}-${formatMinutesHhMm(endMin)}`,
+    });
+  }
+  return out;
+}
+
+function getKeepAliveScheduleEnabled(): boolean {
+  try {
+    return localStorage.getItem(KEEPALIVE_SCHEDULE_ENABLED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setKeepAliveScheduleEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(KEEPALIVE_SCHEDULE_ENABLED_KEY, enabled ? "1" : "0");
+  } catch {}
+}
+
+function getKeepAliveScheduleText(): string {
+  try {
+    const raw = localStorage.getItem(KEEPALIVE_SCHEDULE_WINDOWS_KEY);
+    return raw !== null ? raw : KEEPALIVE_SCHEDULE_DEFAULT_TEXT;
+  } catch {
+    return KEEPALIVE_SCHEDULE_DEFAULT_TEXT;
+  }
+}
+
+function getKeepAliveScheduleWindows(): KeepAliveTimeWindow[] {
+  return parseKeepAliveScheduleWindows(getKeepAliveScheduleText());
+}
+
+function saveKeepAliveScheduleWindows(list: KeepAliveTimeWindow[]): void {
+  const seen = new Set<string>();
+  const deduped: KeepAliveTimeWindow[] = [];
+  for (const w of list) {
+    if (seen.has(w.label)) continue;
+    seen.add(w.label);
+    deduped.push(w);
+  }
+  deduped.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+  const normalized = deduped.map((w) => w.label).join(", ");
+  try {
+    localStorage.setItem(KEEPALIVE_SCHEDULE_WINDOWS_KEY, normalized);
+  } catch {}
+}
+
+function addKeepAliveScheduleWindow(startRaw: string, endRaw: string): string | null {
+  const startMin = parseHhMmToMinutes(startRaw);
+  const endMin = parseHhMmToMinutes(endRaw);
+  if (startMin === null || endMin === null) {
+    return t("请选择有效的起止时间");
+  }
+  if (startMin === endMin) {
+    return t("起始时间与终止时间不能相同");
+  }
+  const label = `${formatMinutesHhMm(startMin)}-${formatMinutesHhMm(endMin)}`;
+  const cur = getKeepAliveScheduleWindows();
+  if (cur.some((w) => w.label === label)) {
+    return t("该时段已存在");
+  }
+  cur.push({ startMin, endMin, label });
+  saveKeepAliveScheduleWindows(cur);
+  evaluateKeepAliveSchedule();
+  return null;
+}
+
+function removeKeepAliveScheduleWindow(label: string): void {
+  const next = getKeepAliveScheduleWindows().filter((w) => w.label !== label);
+  saveKeepAliveScheduleWindows(next);
+  evaluateKeepAliveSchedule();
+}
+
+function formatKeepAliveWindowDisplay(w: KeepAliveTimeWindow): string {
+  const [start, end] = w.label.split("-");
+  return w.startMin > w.endMin ? `${start} – ${t("次日")} ${end}` : `${start} – ${end}`;
+}
+
+function getActiveKeepAliveWindowKey(now = new Date()): string | null {
+  if (!getKeepAliveScheduleEnabled()) return null;
+  const windows = parseKeepAliveScheduleWindows(getKeepAliveScheduleText());
+  if (windows.length === 0) return null;
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const fmtDate = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  for (const w of windows) {
+    if (w.startMin < w.endMin) {
+      if (nowMin >= w.startMin && nowMin < w.endMin) {
+        return `${fmtDate(now)}|${w.label}`;
+      }
+    } else if (nowMin >= w.startMin) {
+      return `${fmtDate(now)}|${w.label}`;
+    } else if (nowMin < w.endMin) {
+      const prev = new Date(now.getTime() - 86_400_000);
+      return `${fmtDate(prev)}|${w.label}`;
+    }
+  }
+  return null;
+}
+
+function startKeepAliveRotation(bySchedule = false): void {
+  if (keepAliveRunning) return;
+  if (!bySchedule) {
+    dismissedKeepAliveWindowKey = null;
+  }
+  keepAliveRunning = true;
+  keepAliveStartedBySchedule = bySchedule;
+  const g = ++keepAliveGen;
+  rerenderPreservingScroll();
+  void runKeepAliveRotation(g).finally(() => {
+    if (g === keepAliveGen) {
+      keepAliveRunning = false;
+      keepAliveStartedBySchedule = false;
+      keepAliveProgress = "";
+      rerenderPreservingScroll();
+    }
+  });
+}
+
+function stopKeepAliveRotation(): void {
+  if (!keepAliveRunning) return;
+  keepAliveRunning = false;
+  keepAliveStartedBySchedule = false;
+  keepAliveGen++;
+  keepAliveProgress = "";
+  rerenderPreservingScroll();
+}
+
+function evaluateKeepAliveSchedule(): void {
+  if (!snapshot) return;
+  const enabled = getKeepAliveScheduleEnabled();
+  if (!enabled) {
+    dismissedKeepAliveWindowKey = null;
+    if (keepAliveStartedBySchedule && keepAliveRunning) {
+      stopKeepAliveRotation();
+    }
+    return;
+  }
+  const activeKey = getActiveKeepAliveWindowKey();
+  if (!activeKey) {
+    dismissedKeepAliveWindowKey = null;
+    if (keepAliveRunning && keepAliveStartedBySchedule) {
+      stopKeepAliveRotation();
+    }
+    return;
+  }
+  if (!keepAliveRunning && dismissedKeepAliveWindowKey !== activeKey) {
+    startKeepAliveRotation(true);
+  }
+}
+
+setInterval(() => {
+  evaluateKeepAliveSchedule();
+}, 15_000);
 
 async function waitKeepAliveAccountLoaded(
   key: AccountKey,
@@ -3928,6 +4130,7 @@ function waitNextFramePainted(): Promise<void> {
 
 function computeDesktopOverlayShouldHide(): boolean {
   return (
+    appLocked ||
     modal.kind !== "none" ||
     hasActiveExtensionModal() ||
     Boolean(findDesktopExtensionTab(desktopTab)?.hidesNativeWebview) ||
@@ -7110,6 +7313,7 @@ function renderDesktopContactsTab(
       <button id="sort-quota-btn" class="wx-tool-chip" title="${tHtml("按剩余额度降序排列 {0}", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_SORT}<span>${tHtml("额度排序")}</span></button>
       ${canSortByResetTime ? `<button id="sort-reset-btn" class="wx-tool-chip" title="${tHtml("按重置时间从早到晚排列 {0}", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_SORT}<span>${tHtml("重置排序")}</span></button>` : ""}
       <button id="sync-all-btn" class="wx-tool-chip" title="${tHtml("刷新全平台可用额度")}" type="button">${ICON_REFRESH}<span>${tHtml("刷额度")}</span></button>
+      <button id="export-quota-btn" class="wx-tool-chip" title="${tHtml("导出所有账号额度明细 (CSV)")}" type="button">${ICON_UPDATE}<span>${tHtml("导出额度")}</span></button>
       <button id="open-dashboard-btn" class="wx-tool-chip ${alertCount > 0 ? "has-alert" : ""}" title="${tHtml("额度与登录态总览看板")}" type="button"><span>${tHtml("总览")}</span>${alertCount > 0 ? `<span class="wx-tool-alert-dot">${alertCount > 99 ? "99+" : alertCount}</span>` : ""}</button>
       <button class="wx-tool-chip" data-desktop-quick-action="custom-provider" title="${tHtml("添加自定义隔离网页站点")}" type="button">${ICON_PLUS}<span>${tHtml("自定义站点")}</span></button>
     </div>
@@ -11420,6 +11624,41 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </div>
         <input id="modal-keepalive-dwell-input" class="modal-input" type="number" min="5" max="30" step="1" value="${getKeepAliveDwellSec()}" />
         <div class="modal-hint">${tHtml("账号确认加载完成后再停留的时间（5–30 秒），修改立即生效，下一个账号起按新值计时。")}</div>
+      </div>
+      <label class="setting-row" for="modal-keepalive-schedule-checkbox">
+        <span class="setting-label">${tHtml("启用定时保活（按以下时段自动启停保活）")}</span>
+        <input id="modal-keepalive-schedule-checkbox" class="setting-checkbox" type="checkbox" ${getKeepAliveScheduleEnabled() ? "checked" : ""} />
+      </label>
+      <div class="setting-field">
+        <div class="setting-field-head">
+          <label class="modal-desc">${tHtml("定时保活时段（支持多个时段）")}</label>
+        </div>
+        ${(() => {
+          const wins = getKeepAliveScheduleWindows();
+          if (wins.length === 0) {
+            return `<div class="modal-hint">${tHtml("暂未添加时段，请使用下方起止时间添加。")}</div>`;
+          }
+          return `<div class="keepalive-window-chips">
+            ${wins
+              .map(
+                (w) =>
+                  `<span class="keepalive-window-chip"><span>${escapeHtml(formatKeepAliveWindowDisplay(w))}</span><button type="button" class="keepalive-window-remove" data-remove-keepalive-window="${escapeHtml(w.label)}" title="${tHtml("删除该时段")}" aria-label="${tHtml("删除该时段")}">×</button></span>`
+              )
+              .join("")}
+          </div>`;
+        })()}
+        <div class="keepalive-add-row">
+          <input id="modal-keepalive-start-input" class="modal-input keepalive-time-input" type="time" step="60" value="${escapeHtml(keepAliveAddStartDraft)}" aria-label="${tHtml("起始时间")}" />
+          <span class="keepalive-add-sep">${tHtml("至")}</span>
+          <input id="modal-keepalive-end-input" class="modal-input keepalive-time-input" type="time" step="60" value="${escapeHtml(keepAliveAddEndDraft)}" aria-label="${tHtml("终止时间")}" />
+          <button id="modal-keepalive-add-btn" class="btn secondary" type="button">${tHtml("添加时段")}</button>
+        </div>
+        <div class="preset-chips">
+          <button class="preset-chip" type="button" data-add-keepalive-preset="09:00-12:00">+ 09:00-12:00</button>
+          <button class="preset-chip" type="button" data-add-keepalive-preset="14:00-18:00">+ 14:00-18:00</button>
+          <button class="preset-chip" type="button" data-add-keepalive-preset="22:00-06:00">+ 22:00-${tHtml("次日")}06:00</button>
+        </div>
+        <div class="modal-hint">${tHtml("添加或删除时段立即生效（支持跨夜如 22:00 至 06:00），锁屏状态下也会正常执行保活。")}</div>
       </div>
       <label class="setting-row" for="modal-isolate-proxy-checkbox">
         <span class="setting-label">${tHtml("同代理仅保活当前账号（防多号同 IP 限流）")}</span>
@@ -19307,6 +19546,10 @@ function render(): void {
     "modal-proxy-input",
     "modal-timezone-input",
     "modal-shortcut-input",
+    "modal-lock-idle-input",
+    "modal-keepalive-dwell-input",
+    "modal-keepalive-start-input",
+    "modal-keepalive-end-input",
     "modal-diag-summary-input",
     "modal-broadcast-prompt",
     "modal-max-warm-input",
@@ -22145,22 +22388,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#rail-keepalive-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     if (keepAliveRunning) {
-      keepAliveRunning = false;
-      keepAliveGen++;
-      keepAliveProgress = "";
-      rerenderPreservingScroll();
+      const activeKey = keepAliveStartedBySchedule ? getActiveKeepAliveWindowKey() : null;
+      if (activeKey) {
+        dismissedKeepAliveWindowKey = activeKey;
+      }
+      stopKeepAliveRotation();
+      if (activeKey) {
+        showInlineNotice(t("已结束本次保活，将在下个保活时段自动恢复"));
+      }
       return;
     }
-    keepAliveRunning = true;
-    const g = ++keepAliveGen;
-    rerenderPreservingScroll();
-    void runKeepAliveRotation(g).finally(() => {
-      if (g === keepAliveGen) {
-        keepAliveRunning = false;
-        keepAliveProgress = "";
-        rerenderPreservingScroll();
-      }
-    });
+    startKeepAliveRotation(false);
   });
   document.querySelector('#rail-lock-btn')?.addEventListener('click', (ev) => {
     ev.stopPropagation();
@@ -26035,6 +26273,77 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelector("#export-quota-btn")?.addEventListener("click", () => {
+    const accounts = snapshot?.accounts ?? [];
+    if (accounts.length === 0) {
+      showInlineNotice(t("暂无可导出的账号"));
+      return;
+    }
+    const providerMap = new Map((snapshot?.providers ?? []).map((p) => [p.id, localizeProviderShortName(p)]));
+    const csvCell = (val: unknown): string => {
+      const s = String(val ?? "");
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const headers = [
+      t("平台"),
+      t("账号名称"),
+      t("登录状态"),
+      t("模式"),
+      t("已用百分比"),
+      t("主额度"),
+      t("额外额度"),
+      t("重置时间"),
+      "UUID",
+    ];
+    const rows = accounts.map((acc) => {
+      const providerLabel = providerMap.get(acc.providerId) || acc.providerId;
+      const authLabel =
+        acc.authState === "authenticated"
+          ? t("已登录")
+          : acc.authState === "logged_out"
+            ? t("已失效")
+            : t("待检测");
+      const modeLabel = acc.lightweightChat ? t("协议") : t("网页");
+      const usedPct =
+        typeof acc.quotaPercent === "number" && Number.isFinite(acc.quotaPercent)
+          ? `${acc.quotaPercent}%`
+          : "";
+      const planVal = acc.quotaDetail?.planValue || acc.quotaText || "";
+      const extraVal = acc.quotaDetail?.extraValue ?? "";
+      const resetVal =
+        formatShortResetText(acc.quotaDetail?.planSubtext ?? null) ||
+        acc.quotaDetail?.planSubtext ||
+        "";
+      return [
+        providerLabel,
+        acc.alias,
+        authLabel,
+        modeLabel,
+        usedPct,
+        planVal,
+        extraVal,
+        resetVal,
+        acc.uuid,
+      ]
+        .map(csvCell)
+        .join(",");
+    });
+    const csv = [headers.map(csvCell).join(","), ...rows].join("\r\n");
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const filename = `accounts-quota-${stamp}.csv`;
+    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showInlineNotice(t("已导出 {0} 个账号的额度明细", String(accounts.length)));
+  });
   document.querySelector("#sort-quota-btn")?.addEventListener("click", async () => {
     if (modal.kind !== "none" || state.conflicts.length > 0) return;
     const candidates = state.accounts.filter((a) => a.providerId === provider.id);
@@ -28112,6 +28421,51 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector<HTMLInputElement>("#modal-keepalive-dwell-input")?.addEventListener("change", (ev) => {
     const input = ev.currentTarget as HTMLInputElement;
     input.value = String(setKeepAliveDwellSec(Number(input.value)));
+  });
+  document.querySelector<HTMLInputElement>("#modal-keepalive-schedule-checkbox")?.addEventListener("change", (ev) => {
+    setKeepAliveScheduleEnabled((ev.currentTarget as HTMLInputElement).checked);
+    evaluateKeepAliveSchedule();
+  });
+  document.querySelector<HTMLInputElement>("#modal-keepalive-start-input")?.addEventListener("input", (ev) => {
+    keepAliveAddStartDraft = (ev.currentTarget as HTMLInputElement).value || "09:00";
+  });
+  document.querySelector<HTMLInputElement>("#modal-keepalive-end-input")?.addEventListener("input", (ev) => {
+    keepAliveAddEndDraft = (ev.currentTarget as HTMLInputElement).value || "18:00";
+  });
+  document.querySelector("#modal-keepalive-add-btn")?.addEventListener("click", () => {
+    const startEl = document.querySelector<HTMLInputElement>("#modal-keepalive-start-input");
+    const endEl = document.querySelector<HTMLInputElement>("#modal-keepalive-end-input");
+    const sVal = startEl?.value || keepAliveAddStartDraft;
+    const eVal = endEl?.value || keepAliveAddEndDraft;
+    keepAliveAddStartDraft = sVal;
+    keepAliveAddEndDraft = eVal;
+    const err = addKeepAliveScheduleWindow(sVal, eVal);
+    if (err) {
+      showInlineNotice(err);
+      return;
+    }
+    rerenderPreservingScroll();
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-remove-keepalive-window]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const label = btn.dataset.removeKeepaliveWindow;
+      if (!label) return;
+      removeKeepAliveScheduleWindow(label);
+      rerenderPreservingScroll();
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-add-keepalive-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const raw = btn.dataset.addKeepalivePreset || "";
+      const [sVal, eVal] = raw.split("-");
+      if (!sVal || !eVal) return;
+      const err = addKeepAliveScheduleWindow(sVal, eVal);
+      if (err) {
+        showInlineNotice(err);
+        return;
+      }
+      rerenderPreservingScroll();
+    });
   });
   document.querySelector<HTMLInputElement>("#modal-isolate-proxy-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
