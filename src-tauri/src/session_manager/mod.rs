@@ -462,7 +462,7 @@ pub(crate) struct InnerState {
   storage: AccountStorage,
   pub(crate) app_data_dir: PathBuf,
   pub(crate) store: AccountsStoreFile,
-  conflicts: Vec<ConflictItem>,
+  pub(crate) conflicts: Vec<ConflictItem>,
   selected_provider_id: ProviderId,
   active_slot: Option<ActiveSessionSlot>,
   last_active_per_provider: HashMap<ProviderId, AccountKey>,
@@ -2889,7 +2889,7 @@ impl SessionManager {
         if local_mcp_cfg.enabled {
           self
             .local_mcp
-            .sync_with_config(Arc::clone(self), local_mcp_cfg)
+            .sync_with_config(Arc::clone(self), app.clone(), local_mcp_cfg)
             .await;
         }
       }

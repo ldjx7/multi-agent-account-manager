@@ -3311,6 +3311,14 @@ fn parse_cookie_expiry_secs(val: &serde_json::Value) -> Option<i64> {
   None
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CookiePushOutcome {
+  Accepted,
+  Replaced,
+  Invalid,
+  DisallowedDomain(String),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_validated_imported_cookie(
   out: &mut Vec<ImportedCookieSpec>,
@@ -3327,17 +3335,17 @@ fn push_validated_imported_cookie(
   http_only: bool,
   same_site: Option<String>,
   max_age_secs: Option<i64>,
-) {
+) -> CookiePushOutcome {
   let name = raw_name.trim();
   if name.is_empty()
     || !name
       .bytes()
       .all(|b| b.is_ascii_graphic() && !matches!(b, b';' | b'='))
   {
-    return;
+    return CookiePushOutcome::Invalid;
   }
   if raw_value.bytes().any(|b| matches!(b, b'\r' | b'\n' | 0)) {
-    return;
+    return CookiePushOutcome::Invalid;
   }
   let value = raw_value.to_string();
 
@@ -3347,14 +3355,16 @@ fn push_validated_imported_cookie(
     .filter(|d| !d.is_empty())
     .unwrap_or_else(|| default_clean.clone());
   let check_host = domain.trim_start_matches('.');
-  if check_host.is_empty()
-    || (!allow_any_host
-      && !crate::providers::host_matches(check_host, &default_clean)
-      && !allowed_hosts
-        .iter()
-        .any(|allowed| crate::providers::host_matches(check_host, allowed)))
+  if check_host.is_empty() {
+    return CookiePushOutcome::Invalid;
+  }
+  if !allow_any_host
+    && !crate::providers::host_matches(check_host, &default_clean)
+    && !allowed_hosts
+      .iter()
+      .any(|allowed| crate::providers::host_matches(check_host, allowed))
   {
-    return;
+    return CookiePushOutcome::DisallowedDomain(check_host.to_string());
   }
 
   let raw_p = raw_path.map(|p| p.trim()).unwrap_or("/");
@@ -3404,10 +3414,12 @@ fn push_validated_imported_cookie(
   let key = (name.to_string(), domain, path);
   if let Some(&idx) = seen.get(&key) {
     out[idx] = spec;
+    CookiePushOutcome::Replaced
   } else {
     let idx = out.len();
     seen.insert(key, idx);
     out.push(spec);
+    CookiePushOutcome::Accepted
   }
 }
 
@@ -3466,13 +3478,33 @@ fn resolve_header_base_domain(default_host: &str, allowed_hosts: &[String]) -> S
     .unwrap_or(default_clean)
 }
 
+fn record_push_outcome(
+  outcome: CookiePushOutcome,
+  stats: &mut ImportedCookieParseStats,
+  skipped_domain_set: &mut std::collections::BTreeSet<String>,
+) {
+  match outcome {
+    CookiePushOutcome::Accepted | CookiePushOutcome::Replaced => {}
+    CookiePushOutcome::Invalid => {
+      stats.invalid_count += 1;
+      stats.skipped_count += 1;
+    }
+    CookiePushOutcome::DisallowedDomain(dom) => {
+      stats.skipped_count += 1;
+      if !dom.is_empty() {
+        skipped_domain_set.insert(dom);
+      }
+    }
+  }
+}
+
 fn parse_imported_cookies_inner(
   raw: &str,
   default_host: &str,
   allowed_hosts: &[String],
   allow_any_host: bool,
   now_secs: i64,
-) -> Result<Vec<ImportedCookieSpec>, String> {
+) -> Result<ParsedImportedCookies, String> {
   let trimmed = raw.trim();
   if trimmed.is_empty() {
     return Err("请先粘贴要导入的 Cookie 内容".to_string());
@@ -3480,6 +3512,8 @@ fn parse_imported_cookies_inner(
 
   let mut out = Vec::new();
   let mut seen = std::collections::HashMap::new();
+  let mut stats = ImportedCookieParseStats::default();
+  let mut skipped_domain_set = std::collections::BTreeSet::new();
   let base_domain = resolve_header_base_domain(default_host, allowed_hosts);
 
   if trimmed.starts_with('[') || trimmed.starts_with('{') {
@@ -3498,12 +3532,18 @@ fn parse_imported_cookies_inner(
     };
     for item in arr {
       let Some(obj) = item.as_object() else {
+        stats.invalid_count += 1;
+        stats.skipped_count += 1;
         continue;
       };
       let Some(name) = obj.get("name").and_then(|v| v.as_str()) else {
+        stats.invalid_count += 1;
+        stats.skipped_count += 1;
         continue;
       };
       let Some(value) = obj.get("value").and_then(json_cookie_value_to_string) else {
+        stats.invalid_count += 1;
+        stats.skipped_count += 1;
         continue;
       };
       let exp_val = obj
@@ -3515,6 +3555,8 @@ fn parse_imported_cookies_inner(
         .filter(|expiry| *expiry > 0)
       {
         if exp_secs <= now_secs {
+          stats.expired_count += 1;
+          stats.skipped_count += 1;
           continue;
         }
         Some((exp_secs - now_secs).clamp(60, 365 * 86_400))
@@ -3540,7 +3582,7 @@ fn parse_imported_cookies_inner(
           .or_else(|| obj.get("same_site"))
           .and_then(|v| v.as_str()),
       );
-      push_validated_imported_cookie(
+      let outcome = push_validated_imported_cookie(
         &mut out,
         &mut seen,
         default_host,
@@ -3556,6 +3598,7 @@ fn parse_imported_cookies_inner(
         same_site,
         max_age_secs,
       );
+      record_push_outcome(outcome, &mut stats, &mut skipped_domain_set);
     }
   } else {
     let has_netscape_tabs = raw.lines().any(|line| {
@@ -3586,6 +3629,8 @@ fn parse_imported_cookies_inner(
         };
         let parts: Vec<&str> = effective.splitn(7, '\t').collect();
         if parts.len() != 7 {
+          stats.invalid_count += 1;
+          stats.skipped_count += 1;
           continue;
         }
         let domain = parts[0].trim();
@@ -3594,6 +3639,8 @@ fn parse_imported_cookies_inner(
         let secure = parts[3].trim().eq_ignore_ascii_case("true") || parts[3].trim() == "1";
         let expiry = parts[4].trim().parse::<i64>().unwrap_or(0);
         if expiry > 0 && expiry <= now_secs {
+          stats.expired_count += 1;
+          stats.skipped_count += 1;
           continue;
         }
         let max_age_secs = if expiry > now_secs {
@@ -3603,7 +3650,7 @@ fn parse_imported_cookies_inner(
         };
         let name = parts[5];
         let value = parts[6];
-        push_validated_imported_cookie(
+        let outcome = push_validated_imported_cookie(
           &mut out,
           &mut seen,
           default_host,
@@ -3619,6 +3666,7 @@ fn parse_imported_cookies_inner(
           None,
           max_age_secs,
         );
+        record_push_outcome(outcome, &mut stats, &mut skipped_domain_set);
       }
     } else {
       let has_set_cookie_lines = raw.lines().any(|line| {
@@ -3659,6 +3707,8 @@ fn parse_imported_cookies_inner(
             continue;
           };
           let Some((raw_name, raw_val)) = first.split_once('=') else {
+            stats.invalid_count += 1;
+            stats.skipped_count += 1;
             continue;
           };
           let mut domain: Option<String> = None;
@@ -3719,13 +3769,15 @@ fn parse_imported_cookies_inner(
             }
           }
           if expired {
+            stats.expired_count += 1;
+            stats.skipped_count += 1;
             continue;
           }
           let is_host_prefix = raw_name.trim().starts_with("__Host-");
           let dom_opt = if is_host_prefix { None } else { domain.as_deref() };
           let dom_cookie = Some(dom_opt.is_some());
           let _ = &base_domain;
-          push_validated_imported_cookie(
+          let outcome = push_validated_imported_cookie(
             &mut out,
             &mut seen,
             default_host,
@@ -3741,6 +3793,7 @@ fn parse_imported_cookies_inner(
             same_site,
             max_age_secs.or(Some(30 * 86_400)),
           );
+          record_push_outcome(outcome, &mut stats, &mut skipped_domain_set);
         }
       } else {
         for segment in trimmed.split([';', '\r', '\n']) {
@@ -3752,6 +3805,8 @@ fn parse_imported_cookies_inner(
             s = s[7..].trim();
           }
           let Some((raw_name, raw_val)) = s.split_once('=') else {
+            stats.invalid_count += 1;
+            stats.skipped_count += 1;
             continue;
           };
           let name_low = raw_name.trim().to_ascii_lowercase();
@@ -3775,7 +3830,7 @@ fn parse_imported_cookies_inner(
           } else {
             (Some(base_domain.as_str()), Some(true))
           };
-          push_validated_imported_cookie(
+          let outcome = push_validated_imported_cookie(
             &mut out,
             &mut seen,
             default_host,
@@ -3791,6 +3846,7 @@ fn parse_imported_cookies_inner(
             Some("lax".to_string()),
             Some(30 * 86_400),
           );
+          record_push_outcome(outcome, &mut stats, &mut skipped_domain_set);
         }
       }
     }
@@ -3799,7 +3855,40 @@ fn parse_imported_cookies_inner(
   if out.is_empty() {
     return Err("未解析到适用于当前服务的有效 Cookie，请检查粘贴格式或域名".to_string());
   }
-  Ok(out)
+  let mut domain_set = std::collections::BTreeSet::new();
+  for spec in &out {
+    domain_set.insert(spec.domain.clone());
+  }
+  stats.accepted_count = out.len();
+  stats.domains = domain_set.into_iter().collect();
+  stats.skipped_domains = skipped_domain_set.into_iter().collect();
+  Ok(ParsedImportedCookies { specs: out, stats })
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportedCookieParseStats {
+  pub accepted_count: usize,
+  pub skipped_count: usize,
+  pub expired_count: usize,
+  pub invalid_count: usize,
+  pub domains: Vec<String>,
+  pub skipped_domains: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedImportedCookies {
+  pub specs: Vec<ImportedCookieSpec>,
+  pub stats: ImportedCookieParseStats,
+}
+
+pub fn parse_imported_cookies_with_stats(
+  raw: &str,
+  default_host: &str,
+  allowed_hosts: &[String],
+  now_secs: i64,
+) -> Result<ParsedImportedCookies, String> {
+  parse_imported_cookies_inner(raw, default_host, allowed_hosts, false, now_secs)
 }
 
 pub fn parse_imported_cookies(
@@ -3809,6 +3898,7 @@ pub fn parse_imported_cookies(
   now_secs: i64,
 ) -> Result<Vec<ImportedCookieSpec>, String> {
   parse_imported_cookies_inner(raw, default_host, allowed_hosts, false, now_secs)
+    .map(|parsed| parsed.specs)
 }
 
 #[cfg(desktop)]
@@ -3819,6 +3909,7 @@ pub fn parse_imported_cookies_unrestricted(
   now_secs: i64,
 ) -> Result<Vec<ImportedCookieSpec>, String> {
   parse_imported_cookies_inner(raw, default_host, &[], true, now_secs)
+    .map(|parsed| parsed.specs)
 }
 
 fn is_valid_identity_email_str(s: &str) -> bool {
@@ -6550,6 +6641,54 @@ mod tests {
       assert_eq!(tauri_ck.name(), "__Host-sess");
       assert_eq!(tauri_ck.value(), "tok1");
     }
+  }
+
+  #[test]
+  fn parse_imported_cookies_with_stats_reports_accepted_skipped_and_domains() {
+    let allowed = vec!["muse.ai".to_string(), "meta.com".to_string()];
+    let now = 1_700_000_000i64;
+
+    let json_raw = r#"[
+      {"name":"__Host-sess","value":"secret-tok-1","domain":".muse.ai","path":"/","secure":true,"httpOnly":true,"expirationDate":1700086400},
+      {"name":"auth_ck","value":"secret-tok-2","domain":".meta.com","expirationDate":1700086400},
+      {"name":"expired_ck","value":"dead","domain":"muse.ai","expirationDate":1699999999},
+      {"name":"other_site","value":"bad","domain":".google.com","expirationDate":1700086400},
+      {"name":"bad name","value":"nope","domain":"muse.ai","expirationDate":1700086400},
+      "not-an-object"
+    ]"#;
+    let parsed = parse_imported_cookies_with_stats(json_raw, "muse.ai", &allowed, now).unwrap();
+    assert_eq!(parsed.specs.len(), 2);
+    assert_eq!(parsed.stats.accepted_count, 2);
+    assert_eq!(parsed.stats.expired_count, 1);
+    assert_eq!(parsed.stats.invalid_count, 2);
+    assert_eq!(parsed.stats.skipped_count, 4);
+    assert_eq!(parsed.stats.domains, vec![".meta.com".to_string(), "muse.ai".to_string()]);
+    assert_eq!(parsed.stats.skipped_domains, vec!["google.com".to_string()]);
+    let stats_json = serde_json::to_string(&parsed.stats).unwrap();
+    assert!(!stats_json.contains("secret-tok-1"));
+    assert!(!stats_json.contains("__Host-sess"));
+
+    let netscape = format!(
+      "# Netscape HTTP Cookie File\n#HttpOnly_.muse.ai\tTRUE\t/\tTRUE\t{}\thatch_sess\tval123\n.google.com\tTRUE\t/\tTRUE\t{}\tNID\tignored\n.muse.ai\tTRUE\t/\tTRUE\t{}\told\tdead\nbadline\n",
+      now + 3600,
+      now + 3600,
+      now - 10,
+    );
+    let parsed_net = parse_imported_cookies_with_stats(&netscape, "muse.ai", &allowed, now).unwrap();
+    assert_eq!(parsed_net.stats.accepted_count, 1);
+    assert_eq!(parsed_net.stats.expired_count, 1);
+    assert_eq!(parsed_net.stats.invalid_count, 1);
+    assert_eq!(parsed_net.stats.skipped_count, 3);
+    assert_eq!(parsed_net.stats.domains, vec![".muse.ai".to_string()]);
+    assert_eq!(parsed_net.stats.skipped_domains, vec!["google.com".to_string()]);
+
+    let set_cookie = "Set-Cookie: hatch_sess=ok; Domain=.muse.ai; Path=/; Secure; HttpOnly\nSet-Cookie: old=1; Domain=.muse.ai; Max-Age=0\nSet-Cookie: foreign=1; Domain=.google.com; Path=/\nmalformed_no_eq\n";
+    let parsed_sc = parse_imported_cookies_with_stats(set_cookie, "muse.ai", &allowed, now).unwrap();
+    assert_eq!(parsed_sc.stats.accepted_count, 1);
+    assert_eq!(parsed_sc.stats.expired_count, 1);
+    assert_eq!(parsed_sc.stats.invalid_count, 1);
+    assert_eq!(parsed_sc.stats.skipped_count, 3);
+    assert_eq!(parsed_sc.stats.skipped_domains, vec!["google.com".to_string()]);
   }
 
   #[test]

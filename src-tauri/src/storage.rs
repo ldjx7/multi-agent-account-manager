@@ -654,6 +654,8 @@ pub struct LocalMcpServerConfig {
   pub port: u16,
   #[serde(default)]
   pub token: String,
+  #[serde(default)]
+  pub account_api_enabled: bool,
 }
 
 impl Default for LocalMcpServerConfig {
@@ -662,6 +664,7 @@ impl Default for LocalMcpServerConfig {
       enabled: false,
       port: default_local_mcp_port(),
       token: String::new(),
+      account_api_enabled: false,
     }
   }
 }
