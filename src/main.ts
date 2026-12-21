@@ -2503,6 +2503,9 @@ function acceptSnapshot(nextSnap: ManagerSnapshot): boolean {
     return false;
   }
   snapshot = nextSnap;
+  if (nextSnap.activeAccount && !nextSnap.switchingAccount) {
+    recordKeepAliveActive(nextSnap.activeAccount);
+  }
   return true;
 }
 let proLicenseStatus: ProLicenseStatusSnapshot | null = null;
@@ -2612,6 +2615,38 @@ let keepAliveProgress = "";
 const keepAliveSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const KEEPALIVE_LOAD_TIMEOUT_MS = 90_000;
 const KEEPALIVE_DWELL_STORAGE_KEY = "maam_keepalive_dwell_sec";
+const KEEPALIVE_LAST_ACTIVE_KEY = "maam_keepalive_last_active_ms";
+let keepAliveLastActiveCache: Record<string, number> | null = null;
+function getKeepAliveLastActiveMap(): Record<string, number> {
+  if (keepAliveLastActiveCache) return keepAliveLastActiveCache;
+  try {
+    const raw = localStorage.getItem(KEEPALIVE_LAST_ACTIVE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object") {
+        const out: Record<string, number> = {};
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+          if (typeof v === "number" && Number.isFinite(v) && v > 0) out[k] = v;
+        }
+        keepAliveLastActiveCache = out;
+        return out;
+      }
+    }
+  } catch {}
+  keepAliveLastActiveCache = {};
+  return keepAliveLastActiveCache;
+}
+function getKeepAliveLastActiveMs(key: AccountKey): number {
+  return getKeepAliveLastActiveMap()[`${key.providerId}:${key.uuid}`] ?? 0;
+}
+function recordKeepAliveActive(key: AccountKey): void {
+  const map = getKeepAliveLastActiveMap();
+  const id = `${key.providerId}:${key.uuid}`;
+  const now = Date.now();
+  if (now - (map[id] ?? 0) < 3_000) return;
+  map[id] = now;
+  try { localStorage.setItem(KEEPALIVE_LAST_ACTIVE_KEY, JSON.stringify(map)); } catch {}
+}
 const KEEPALIVE_DWELL_MIN_SEC = 5;
 const KEEPALIVE_DWELL_MAX_SEC = 30;
 const KEEPALIVE_DWELL_DEFAULT_SEC = 15;
@@ -2751,8 +2786,23 @@ async function waitKeepAliveAccountLoaded(
 
 async function runKeepAliveRotation(gen: number): Promise<void> {
   while (gen === keepAliveGen) {
-    const list: AccountKey[] = (snapshot?.accounts ?? []).map((a) => ({ providerId: a.providerId, uuid: a.uuid }));
-    if (list.length === 0) return;
+    const rawAccounts = snapshot?.accounts ?? [];
+    if (rawAccounts.length === 0) return;
+    // 冻结/闲置时间最久（上次活跃时间最早）的账号优先保活
+    const list: AccountKey[] = rawAccounts
+      .map((a, idx) => ({
+        providerId: a.providerId,
+        uuid: a.uuid,
+        lastActiveMs: getKeepAliveLastActiveMs({ providerId: a.providerId, uuid: a.uuid }),
+        createdAtMs: a.createdAtMs ?? 0,
+        idx,
+      }))
+      .sort((a, b) =>
+        (a.lastActiveMs - b.lastActiveMs) ||
+        (a.createdAtMs - b.createdAtMs) ||
+        (a.idx - b.idx)
+      )
+      .map((a) => ({ providerId: a.providerId, uuid: a.uuid }));
     for (let i = 0; i < list.length; i++) {
       if (gen !== keepAliveGen) return;
       if (modal.kind !== "none" || (snapshot?.conflicts.length ?? 0) > 0) {
@@ -2768,6 +2818,16 @@ async function runKeepAliveRotation(gen: number): Promise<void> {
       if (!ok) continue;
       const res = await waitKeepAliveAccountLoaded(key, gen);
       if (res === "stopped") return;
+      if (res === "ok" && snapshot?.settings.keepAliveChitchatEnabled) {
+        await invoke<boolean>("send_keep_alive_chitchat", {
+          providerId: key.providerId,
+          uuid: key.uuid,
+        }).catch(() => false);
+        if (gen !== keepAliveGen) return;
+      }
+      if (res === "ok") {
+        recordKeepAliveActive(key);
+      }
       { const dwellUntil = Date.now() + getKeepAliveDwellSec() * 1000; while (Date.now() < dwellUntil) { if (gen !== keepAliveGen) return; await keepAliveSleep(500); } }
     }
     keepAliveProgress = t("等待下一轮");
@@ -9439,10 +9499,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </label>
       <div class="modal-hint">${tHtml("开启后，未配独立代理或共用同一代理的同平台账号仅保持当前活跃窗口，切号自动释放旧窗口；关闭则恢复全部后台预热保活。")}</div>
       <label class="setting-row" for="modal-keep-alive-chitchat-checkbox">
-        <span class="setting-label">${tHtml("保活时随机聊两句（仅 Cue / Muse 原生协议账号）")}</span>
+        <span class="setting-label">${tHtml("保活时随机聊两句（自动发送消息池消息）")}</span>
         <input id="modal-keep-alive-chitchat-checkbox" class="setting-checkbox" type="checkbox" ${modal.keepAliveChitchatEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
-      <div class="modal-hint">${tHtml("开启后，每次切换到一个 Cue 或 Muse 原生协议账号时，会随机发一条日常寒暄消息（如日期、周末、天气等）给 AI，帮助保持账号活跃。")}</div>
+      <div class="modal-hint">${tHtml("开启后，启用「保活」并切换账号加载完成时，会随机发送一条消息池中的日常寒暄消息（支持网页版与原生协议账号），帮助保持账号活跃。")}</div>
       <div class="setting-field">
         <div class="setting-field-head">
           <label class="modal-desc" for="modal-max-warm-input">${tHtml("后台保活窗口上限")}</label>
@@ -29013,6 +29073,25 @@ async function bootstrap(): Promise<void> {
         } else {
           await setModal({ kind: "command-palette", query: "" });
           document.querySelector<HTMLInputElement>("#cmd-palette-input")?.focus();
+        }
+        return;
+      }
+      if (ev.shiftKey && ev.key.toLowerCase() === "m") {
+        ev.preventDefault();
+        if (modal.kind === "add" && modal.providerId === "muse") {
+          await setModal({ kind: "none" });
+        } else {
+          await setModal({
+            kind: "add",
+            providerId: "muse",
+            draft: "",
+            proxyDraft: "",
+            proxyViaRelayDraft: false,
+            proxyPoolIdDraft: "",
+            proxyPoolNodeIdDraft: "",
+            timezoneDraft: "",
+            cookieDraft: "",
+          });
         }
         return;
       }

@@ -471,40 +471,102 @@ impl SessionManager {
     let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
     let key = AccountKey { provider_id, uuid };
-    let result = self.switch_account_internal(app, key.clone(), false).await;
-    if result.is_ok() {
-      self.maybe_trigger_keep_alive_chitchat(app, &key);
-    }
-    result
+    self.switch_account_internal(app, key, false).await
   }
 
-  #[cfg(desktop)]
-  fn maybe_trigger_keep_alive_chitchat(self: &Arc<Self>, app: &AppHandle, key: &AccountKey) {
-    if !(key.provider_id.is_cue() || key.provider_id.is_muse()) {
-      return;
+  pub async fn send_keep_alive_chitchat(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+  ) -> Result<bool, String> {
+    let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let key = AccountKey {
+      provider_id: provider_id.clone(),
+      uuid: uuid.clone(),
+    };
+
+    let (enabled, authed, use_native_direct, wv_label_opt, app_data_dir) = {
+      let locked = self.inner.lock().await;
+      let enabled = locked.store.settings.keep_alive_chitchat_enabled;
+      let acc_opt = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid);
+      let authed = acc_opt.is_some_and(|a| a.auth_state == AuthState::Authenticated);
+      let use_native_direct = acc_opt.is_some_and(Self::uses_native_direct_stage);
+      #[cfg(desktop)]
+      let wv_label_opt = locked.warm_pool.get(&key).map(|e| e.webview_label.clone());
+      #[cfg(not(desktop))]
+      let wv_label_opt: Option<String> = None;
+      (
+        enabled,
+        authed,
+        use_native_direct,
+        wv_label_opt,
+        locked.app_data_dir.clone(),
+      )
+    };
+
+    if !enabled || !authed {
+      return Ok(false);
     }
-    let mgr = Arc::clone(self);
-    let app = app.clone();
-    let key = key.clone();
-    tauri::async_runtime::spawn(async move {
-      let (enabled, authed) = {
-        let locked = mgr.inner.lock().await;
-        let enabled = locked.store.settings.keep_alive_chitchat_enabled;
-        let authed = locked
-          .store
-          .accounts
-          .iter()
-          .any(|a| a.provider_id == key.provider_id && a.uuid == key.uuid && a.auth_state == AuthState::Authenticated);
-        (enabled, authed)
-      };
-      if !enabled || !authed {
-        return;
+
+    let msg = pick_keep_alive_chitchat_message();
+    if use_native_direct {
+      if provider_id.is_cue()
+        || provider_id.is_muse()
+        || provider_id.is_hark()
+        || provider_id.is_xiaodou()
+        || provider_id.is_dot()
+        || provider_id.is_gemini()
+      {
+        self
+          .send_direct_message(app, provider_id.as_str(), &uuid, msg, None)
+          .await?;
+        return Ok(true);
       }
-      let msg = pick_keep_alive_chitchat_message();
-      let _ = mgr
-        .send_direct_message(&app, key.provider_id.as_str(), &key.uuid, msg, None)
-        .await;
-    });
+      return Ok(false);
+    }
+
+    #[cfg(desktop)]
+    {
+      let Some(wv_label) = wv_label_opt else {
+        return Ok(false);
+      };
+      let Some(wv) = app.get_webview(&wv_label) else {
+        return Ok(false);
+      };
+      let host = wv
+        .url()
+        .ok()
+        .and_then(|u| u.host_str().map(|s| s.to_string()))
+        .unwrap_or_default();
+      let adapter = crate::site_adapters::resolve_adapter_for_host(&app_data_dir, &host);
+      let job_id = format!("keepalive-{}", now_ms());
+      let send_js = build_group_send_js(&adapter, &job_id, msg);
+      for attempt in 0..10 {
+        let Some(res) = Self::eval_json_callback(&wv, &send_js).await else {
+          return Ok(false);
+        };
+        let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+        if ok {
+          return Ok(true);
+        }
+        let status_str = res.get("status").and_then(|v| v.as_str()).unwrap_or("error");
+        if status_str != "no_composer" || attempt == 9 {
+          return Ok(false);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+      }
+    }
+
+    #[cfg(not(desktop))]
+    let _ = app_data_dir;
+
+    Ok(false)
   }
 
   pub async fn switch_account_by_index(

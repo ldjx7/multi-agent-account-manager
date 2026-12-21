@@ -65,6 +65,7 @@ const APP_COMMANDS: &[&str] = &[
   "reveal_downloaded_file",
   "pick_download_directory",
   "switch_account",
+  "send_keep_alive_chitchat",
   "set_modal_active",
   "get_window_last_input_tick",
   "set_ui_zoom",

@@ -1361,6 +1361,16 @@ async fn switch_account(
 }
 
 #[tauri::command]
+async fn send_keep_alive_chitchat(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  provider_id: String,
+  uuid: String,
+) -> Result<bool, String> {
+  mgr.send_keep_alive_chitchat(&app, &provider_id, &uuid).await
+}
+
+#[tauri::command]
 async fn set_modal_active(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -4050,6 +4060,7 @@ pub fn run() {
       reveal_downloaded_file,
       pick_download_directory,
       switch_account,
+      send_keep_alive_chitchat,
       set_modal_active,
       get_window_last_input_tick,
       set_ui_zoom,
