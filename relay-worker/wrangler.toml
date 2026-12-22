@@ -2,8 +2,9 @@ name = "maam-sync-relay"
 main = "src/index.js"
 compatibility_date = "2026-01-01"
 
+# 改为你自己的自定义域名
 routes = [
-  { pattern = "sync.ldjx7.qzz.io", custom_domain = true }
+  { pattern = "sync.example.com", custom_domain = true }
 ]
 
 [[durable_objects.bindings]]

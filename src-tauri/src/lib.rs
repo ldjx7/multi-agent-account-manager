@@ -28,7 +28,6 @@ mod site_adapters;
 mod storage;
 mod sync_bundle;
 mod updater;
-mod welfare;
 
 use platform::ProxyTestResult;
 use session_manager::{
@@ -3572,72 +3571,6 @@ async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn get_community_qr(force: Option<bool>) -> Result<updater::CommunityQrInfo, String> {
-  updater::fetch_community_qr(force.unwrap_or(false)).await
-}
-
-#[tauri::command]
-async fn get_special_thanks(force: Option<bool>) -> Result<updater::SpecialThanksInfo, String> {
-  updater::fetch_special_thanks(force.unwrap_or(false)).await
-}
-
-#[tauri::command]
-async fn get_sponsors(
-  manager: State<'_, Arc<SessionManager>>,
-  force: Option<bool>,
-) -> Result<welfare::SponsorsPayload, String> {
-  Ok(manager.get_sponsors(force.unwrap_or(false)).await)
-}
-
-#[tauri::command]
-async fn get_current_lottery(
-  manager: State<'_, Arc<SessionManager>>,
-  force: Option<bool>,
-) -> Result<welfare::LotteryCurrentPayload, String> {
-  Ok(manager.get_current_lottery(force.unwrap_or(false)).await)
-}
-
-#[tauri::command]
-async fn get_my_wins(
-  manager: State<'_, Arc<SessionManager>>,
-) -> Result<welfare::MyWinsPayload, String> {
-  Ok(manager.get_my_wins().await)
-}
-
-#[tauri::command]
-async fn claim_lottery_win(
-  manager: State<'_, Arc<SessionManager>>,
-  win_id: String,
-) -> Result<welfare::LotteryWinItem, String> {
-  manager.claim_lottery_win(win_id).await
-}
-
-#[tauri::command]
-async fn join_lottery(
-  manager: State<'_, Arc<SessionManager>>,
-  round_id: Option<String>,
-) -> Result<welfare::LotteryJoinResult, String> {
-  manager.join_lottery(round_id).await
-}
-
-#[tauri::command]
-async fn send_account_email_code(
-  manager: State<'_, Arc<SessionManager>>,
-  email: String,
-) -> Result<String, String> {
-  manager.send_account_email_code(email).await
-}
-
-#[tauri::command]
-async fn bind_account_email(
-  manager: State<'_, Arc<SessionManager>>,
-  email: String,
-  code: String,
-) -> Result<String, String> {
-  manager.bind_account_email(email, code).await
-}
-
-#[tauri::command]
 async fn window_control(
   app: AppHandle,
   webview: tauri::Webview,
@@ -4407,15 +4340,6 @@ pub fn run() {
       reset_site_adapter_overrides,
       check_for_updates,
       download_and_install_update,
-      get_community_qr,
-      get_special_thanks,
-      get_sponsors,
-      get_current_lottery,
-      get_my_wins,
-      claim_lottery_win,
-      join_lottery,
-      send_account_email_code,
-      bind_account_email,
       window_control,
       open_external_url,
       export_sync_bundle,

@@ -4513,7 +4513,6 @@ impl SessionManager {
       locked.self_hosted_sync_status = self.self_hosted_rt.status();
       Self::snapshot_from_locked(&locked)
     };
-    crate::welfare::invalidate_all_welfare_caches().await;
     self.emit_snapshot(app, &snap);
     Ok(snap)
   }
@@ -4737,8 +4736,6 @@ impl SessionManager {
         .self_hosted_rt
         .sync_with_config(Arc::clone(self), app.clone(), cfg);
     }
-
-    crate::welfare::invalidate_all_welfare_caches().await;
     let snap = self.get_snapshot().await;
     self.emit_snapshot(app, &snap);
     Ok(snap)
@@ -4849,66 +4846,7 @@ impl SessionManager {
       locked.self_hosted_sync_status = self.self_hosted_rt.status();
       Self::snapshot_from_locked(&locked)
     };
-    crate::welfare::invalidate_all_welfare_caches().await;
     self.emit_snapshot(app, &snap);
     Ok(snap)
-  }
-
-  async fn resolve_optional_welfare_server_and_token(&self) -> (Option<String>, Option<String>) {
-    let locked = self.inner.lock().await;
-    let acct = &locked.store.cloud_account;
-    if acct.is_logged_in() {
-      return (
-        Some(acct.server_url.clone()),
-        Some(acct.access_token.clone()),
-      );
-    }
-    let w = &locked.store.settings.webdav;
-    if w.provider == CloudSyncProvider::SelfHosted && !w.url.trim().is_empty() {
-      let tok = (!w.auth_token.trim().is_empty()).then(|| w.auth_token.clone());
-      return (Some(w.url.clone()), tok);
-    }
-    (None, None)
-  }
-
-  pub async fn get_sponsors(&self, force: bool) -> crate::welfare::SponsorsPayload {
-    let (fallback_url, token) = self.resolve_optional_welfare_server_and_token().await;
-    crate::welfare::fetch_sponsors(fallback_url.as_deref(), token.as_deref(), force).await
-  }
-
-  pub async fn get_current_lottery(&self, force: bool) -> crate::welfare::LotteryCurrentPayload {
-    let (fallback_url, token) = self.resolve_optional_welfare_server_and_token().await;
-    crate::welfare::fetch_current_lottery(fallback_url.as_deref(), token.as_deref(), force).await
-  }
-
-  pub async fn get_my_wins(&self) -> crate::welfare::MyWinsPayload {
-    let (fallback_url, token) = self.resolve_optional_welfare_server_and_token().await;
-    crate::welfare::fetch_my_wins(fallback_url.as_deref(), token.as_deref()).await
-  }
-
-  pub async fn claim_lottery_win(
-    &self,
-    win_id: String,
-  ) -> Result<crate::welfare::LotteryWinItem, String> {
-    let (url, token, _) = self.resolve_logged_account_credentials().await?;
-    crate::welfare::claim_lottery_win(&url, &token, &win_id).await
-  }
-
-  pub async fn join_lottery(
-    &self,
-    round_id: Option<String>,
-  ) -> Result<crate::welfare::LotteryJoinResult, String> {
-    let (url, token, _) = self.resolve_logged_account_credentials().await?;
-    crate::welfare::join_lottery(&url, &token, round_id).await
-  }
-
-  pub async fn send_account_email_code(&self, email: String) -> Result<String, String> {
-    let (url, token, _) = self.resolve_logged_account_credentials().await?;
-    crate::welfare::send_account_email_code(&url, &token, &email).await
-  }
-
-  pub async fn bind_account_email(&self, email: String, code: String) -> Result<String, String> {
-    let (url, token, _) = self.resolve_logged_account_credentials().await?;
-    crate::welfare::bind_account_email(&url, &token, &email, &code).await
   }
 }

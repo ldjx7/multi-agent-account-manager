@@ -1,0 +1,230 @@
+.inline-modal {
+  position: absolute;
+  inset: 56px 0 0 0;
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  z-index: 30;
+}
+
+.inline-modal.animate-in {
+  animation: maam-fade-in 0.14s ease-out;
+}
+
+.modal-card {
+  min-width: 0;
+  max-width: 100%;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+}
+
+.modal-title {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text-main);
+}
+
+.modal-desc {
+  font-size: 12px;
+  color: var(--text-sub);
+  line-height: 1.55;
+}
+
+.modal-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  font-size: 13px;
+  color: var(--text-main);
+  background: #f8fafc;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.modal-input::placeholder {
+  color: var(--text-muted);
+}
+
+.modal-input:focus {
+  background: #ffffff;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.modal-input:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.modal-hint {
+  margin-top: -4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.btn {
+  height: 33px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text-main);
+  font-size: 12.5px;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.btn:hover {
+  background: #f8fafc;
+}
+
+.btn.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 100, 224, 0.18);
+}
+
+.btn.primary:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+
+.btn.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #ffffff;
+}
+
+.btn.danger:hover {
+  background: var(--danger-hover);
+}
+
+.right-placeholder {
+  flex: 1;
+  height: 100%;
+  background: var(--stage-bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 36px;
+  text-align: center;
+}
+
+@media (max-width: 420px) {
+  .desktop-shell .right-placeholder {
+    display: none;
+  }
+}
+
+.stage-card {
+  max-width: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 13px;
+}
+
+.stage-logo-orbit {
+  position: relative;
+  width: 72px;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stage-orbit-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 21px;
+  border: 2.5px solid rgba(0, 100, 224, 0.13);
+  border-top-color: var(--primary);
+  border-right-color: rgba(0, 100, 224, 0.5);
+  animation: maam-spin 0.85s cubic-bezier(0.45, 0.15, 0.55, 0.85) infinite;
+}
+
+.stage-logo-tile {
+  width: 54px;
+  height: 54px;
+  border-radius: 15px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.stage-logo-tile img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+
+.stage-logo-tile img.full-bleed {
+  width: 54px;
+  height: 54px;
+  object-fit: cover;
+}
+
+.placeholder-title {
+  font-size: 16.5px;
+  font-weight: 650;
+  color: var(--text-main);
+  letter-spacing: -0.01em;
+}
+
+.placeholder-desc {
+  font-size: 12.5px;
+  color: var(--text-sub);
+  line-height: 1.65;
+}
+
+.progress-track {
+  width: 184px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(0, 100, 224, 0.11);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.progress-bar {
+  width: 45%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #60a5fa, var(--primary));
+  animation: maam-progress 1.1s ease-in-out infinite;
+}
+

@@ -773,7 +773,7 @@ mod tests {
     let w2 = mk(ProviderId::cue(), "3");
     let workers = vec![
       cw(w1, "A", "brave.heart.jie@gmail.com", "Muse", Some("结构设计")),
-      cw(w2, "B", "ldjx.tc@gmail.com", "Cue", None),
+      cw(w2, "B", "test.user@example.com", "Cue", None),
     ];
 
     let prompt = build_commander_system_instruction(1, 2, "帮我做一份Rust学习计划", &workers, true);

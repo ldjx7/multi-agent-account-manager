@@ -2628,7 +2628,7 @@ mod tests {
     assert!(normalize_cloudflare_slot_target("https://sync.example.workers.dev", "bad/slot", "12345678").is_err());
 
     assert_eq!(
-      normalize_github_gist_id("https://gist.github.com/ldjx7/0123456789abcdef0123456789abcdef")
+      normalize_github_gist_id("https://gist.github.com/emily-carter-tech/0123456789abcdef0123456789abcdef")
         .unwrap()
         .as_deref(),
       Some("0123456789abcdef0123456789abcdef")

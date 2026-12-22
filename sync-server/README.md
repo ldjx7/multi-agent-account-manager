@@ -5,18 +5,18 @@ Supports user/device authentication, optimistic-locked encrypted snapshots, incr
 
 ## Quick Start (Docker)
 
-Uses prebuilt multi-arch image `ghcr.io/ldjx7/diehao-sync-server:latest` (`linux/amd64`, `linux/arm64`):
+Build and run locally with the provided multi-arch Dockerfile:
 
 ```bash
 cd sync-server
-docker compose up -d
+docker compose up -d --build
 ```
 
 Server listens on `http://0.0.0.0:8787` by default. Put Nginx / Caddy / Cloudflare Tunnel with HTTPS in front for public access.
 
 ## One-Click Deploy (Cloudflare Workers)
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/ldjx7/multi-agent-account-manager/tree/main/sync-server-cf)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/emily-carter-tech/multi-agent-account-manager/tree/main/sync-server-cf)
 
 After deploying, adjust `ALLOW_REGISTER` / `INVITE_CODE` or bind a custom domain in the Cloudflare Dashboard (`sync-server-cf/`).
 

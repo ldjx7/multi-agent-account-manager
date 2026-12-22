@@ -2291,7 +2291,7 @@ mod tests {
     };
     let members = vec![
       (1, k1.clone(), "Muse".to_string(), "brave@gmail.com".to_string(), true, true),
-      (2, k2.clone(), "Hark".to_string(), "ldjx@gmail.com".to_string(), false, true),
+      (2, k2.clone(), "Hark".to_string(), "hark.user@example.com".to_string(), false, true),
       (3, k3.clone(), "Cue".to_string(), "cue主号".to_string(), false, true),
     ];
     assert_eq!(resolve_im_group_mentions("@1 @3 请回答", &members), (false, vec![k1.clone(), k3.clone()]));

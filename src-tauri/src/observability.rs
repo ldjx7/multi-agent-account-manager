@@ -746,8 +746,8 @@ Cookie: __Secure-session=super_secret_cookie_val; cf_clearance=xyz\n\
 Set-Cookie: sid=abc; HttpOnly\n\
 Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjMifQ.signaturepart\n\
 payload {\"accessToken\":\"sk-abc1234567890def\",\"password\":\"mySecret!\",\"cookie\":\"k=v\"} token=DHPRO1.abcdef1234567890\n\
-proxy=http://alice:pass123@127.0.0.1:7890 user=ldjx@example.com phone=13800138000\n\
-paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administrator\\AppData";
+proxy=http://alice:pass123@127.0.0.1:7890 user=alice@example.com phone=13800138000\n\
+paths /Users/alice/Library/Application Support /home/bob/data C:\\Users\\Administrator\\AppData";
 
     let clean = sanitize_diagnostic_text(raw);
 
@@ -758,9 +758,9 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
     assert!(!clean.contains("mySecret!"));
     assert!(!clean.contains("DHPRO1.abcdef1234567890"));
     assert!(!clean.contains("pass123"));
-    assert!(!clean.contains("ldjx@example.com"));
+    assert!(!clean.contains("alice@example.com"));
     assert!(!clean.contains("13800138000"));
-    assert!(!clean.contains("/Users/ldjx/"));
+    assert!(!clean.contains("/Users/alice/"));
     assert!(!clean.contains("/home/bob/"));
     assert!(!clean.contains("C:\\Users\\Administrator\\"));
 

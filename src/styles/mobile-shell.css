@@ -1,0 +1,301 @@
+.mobile-shell .account-list {
+  padding: 10px 12px 24px;
+  gap: 8px;
+}
+
+.mobile-shell .account-row {
+  padding: 9px 12px;
+  gap: 6px;
+}
+
+.mobile-shell .action-icon-btn {
+  width: 30px;
+  height: 30px;
+}
+
+.mobile-group-back-btn {
+  width: 30px;
+  height: 30px;
+  font-size: 16px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.mobile-shell .group-chat-stage {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.mobile-shell .group-chat-header {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 8px 12px;
+  gap: 6px;
+}
+
+.mobile-shell .group-header-main {
+  width: 100%;
+}
+
+.mobile-shell .group-header-title-row {
+  width: 100%;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.mobile-shell .group-chat-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+}
+
+.mobile-shell .group-header-actions {
+  width: 100%;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 6px;
+  padding-bottom: 1px;
+}
+
+.mobile-shell .group-header-actions::-webkit-scrollbar,
+.mobile-shell .group-member-bar::-webkit-scrollbar,
+.mobile-shell .group-workflow-bar::-webkit-scrollbar,
+.mobile-shell .group-target-chips.grouped::-webkit-scrollbar,
+.mobile-shell .cue-direct-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.mobile-shell .group-header-actions .btn,
+.mobile-shell .cue-direct-actions .btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 999px;
+}
+
+.mobile-shell .group-member-bar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.mobile-shell .member-category-group {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  padding: 2px 6px 2px 3px;
+  border-radius: 999px;
+}
+
+.mobile-shell .group-member-chip {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  max-width: 170px;
+}
+
+.mobile-shell .group-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-shell .group-messages {
+  padding: 12px 10px 24px;
+  gap: 10px;
+}
+
+.mobile-shell .group-msg {
+  max-width: 94%;
+  gap: 8px;
+}
+
+.mobile-shell .group-msg.user {
+  max-width: 88%;
+}
+
+.mobile-shell .group-msg-col,
+.mobile-shell .group-msg-main {
+  max-width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mobile-shell .chat-user-avatar,
+.mobile-shell .cue-direct-modal .group-msg-avatar,
+.mobile-shell .cue-direct-stage .group-msg-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+
+.mobile-shell .group-bubble {
+  font-size: 14px;
+  padding: 9px 13px;
+  border-radius: 15px;
+  max-width: 100%;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.mobile-shell .cue-direct-modal .group-msg-name {
+  display: none;
+}
+
+.mobile-shell .group-composer {
+  padding: 8px 10px max(env(safe-area-inset-bottom, 0px), 18px);
+  gap: 6px;
+}
+
+.mobile-shell .group-workflow-bar {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 6px;
+  padding: 0;
+}
+
+.mobile-shell .workflow-mode-group,
+.mobile-shell .workflow-hops-group {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.mobile-shell .group-target-chips.grouped {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 6px;
+}
+
+.mobile-shell .target-category-group,
+.mobile-shell .target-category-items {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.mobile-shell .group-target-chip {
+  max-width: 145px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mobile-shell .group-composer-hint {
+  display: none;
+}
+
+.mobile-shell .group-input-row {
+  gap: 6px;
+  align-items: flex-end;
+}
+
+.mobile-shell .composer-input-box {
+  min-height: 36px;
+  border-radius: 18px;
+}
+
+.mobile-shell .composer-input-box .group-chat-input {
+  height: auto;
+  min-height: 34px;
+  max-height: 112px;
+  line-height: 20px;
+  padding: 7px 12px;
+  border-radius: 0;
+  font-size: 14px;
+  resize: none;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+.mobile-shell .direct-attach-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  padding: 0;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.mobile-shell .group-send-btn {
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 18px;
+  font-size: 13.5px;
+  flex-shrink: 0;
+}
+
+.mobile-shell .inline-modal.direct-fullscreen-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: auto;
+  z-index: 80;
+  padding: 0;
+  overflow: hidden;
+  background: var(--stage-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+}
+
+:root.ios-kb-open .mobile-shell .inline-modal.direct-fullscreen-overlay {
+  top: var(--ios-vv-top, 0px);
+  bottom: auto;
+  height: var(--ios-vv-height, 100%);
+}
+
+.mobile-shell .inline-modal.direct-fullscreen-overlay .cue-direct-modal {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+  background: var(--stage-bg);
+}
+
+.mobile-shell .cue-direct-header {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: calc(max(env(safe-area-inset-top, 0px), 32px) + 6px) 12px 10px;
+}
+
+.mobile-shell .cue-direct-identity {
+  width: 100%;
+  gap: 8px;
+}
+
+.mobile-shell .cue-direct-sub {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-shell .cue-direct-actions {
+  width: 100%;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 6px;
+  padding-bottom: 1px;
+}
+
+.mobile-chat-back-btn {
+  width: 32px;
+  height: 32px;
+  font-size: 17px;
+  font-weight: 700;
+  flex-shrink: 0;
+  border-radius: 10px;
+}
+

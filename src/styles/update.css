@@ -1,0 +1,249 @@
+.rail-footer {
+  margin-top: auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+@keyframes maam-update-pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  75%,
+  100% {
+    transform: scale(2.35);
+    opacity: 0;
+  }
+}
+
+.rail-util-btn {
+  width: 52px;
+  padding: 5px 4px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-sub);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  position: relative;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.rail-util-btn:hover {
+  background: var(--rail-hover);
+  color: var(--text-main);
+}
+
+.rail-util-btn.has-update {
+  color: var(--primary);
+  background: rgba(0, 100, 224, 0.1);
+  border-color: rgba(0, 100, 224, 0.24);
+}
+
+.rail-util-btn.has-update:hover {
+  background: rgba(0, 100, 224, 0.16);
+  border-color: rgba(0, 100, 224, 0.36);
+}
+
+.rail-util-btn.has-update .rail-util-label {
+  font-weight: 620;
+}
+
+.rail-util-label {
+  font-size: 10.5px;
+  font-weight: 560;
+  line-height: 1.1;
+}
+
+.update-trigger-btn {
+  position: relative;
+}
+
+.update-trigger-btn.has-update {
+  color: var(--primary);
+  border-color: rgba(0, 100, 224, 0.3);
+  background: #eff6ff;
+}
+
+.update-dot {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #ef4444;
+  box-shadow: 0 0 0 2px var(--rail-bg);
+  pointer-events: none;
+}
+
+.update-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: #ef4444;
+  animation: maam-update-pulse 2.2s ease-out infinite;
+}
+
+.warn-dot {
+  position: absolute;
+  top: 4px;
+  right: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #f59e0b;
+  box-shadow: 0 0 0 2px var(--rail-bg);
+  pointer-events: none;
+}
+
+.update-trigger-btn .update-dot {
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 0 1.5px var(--list-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .update-dot::after {
+    animation: none;
+    opacity: 0;
+  }
+}
+
+.update-version-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.update-version-pill {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: var(--text-main);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.update-version-pill.latest {
+  background: #e6f0ff;
+  color: var(--primary);
+}
+
+.update-size-label {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-notes {
+  max-height: 136px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: #f8fafc;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-sub);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.update-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.update-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-sub);
+}
+
+.update-progress-pct {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--primary);
+  white-space: nowrap;
+}
+
+.update-progress-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(0, 100, 224, 0.12);
+  overflow: hidden;
+  position: relative;
+}
+
+.update-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3b82f6, var(--primary));
+  transition: width 0.16s ease;
+}
+
+.update-progress-fill.indeterminate {
+  width: 45%;
+  animation: maam-progress 1.1s ease-in-out infinite;
+}
+
+.update-error-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.pool-sub-error {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.update-outcome-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.modal-footer {
+  flex-wrap: wrap;
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
