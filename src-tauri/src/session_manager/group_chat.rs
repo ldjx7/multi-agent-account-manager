@@ -884,6 +884,7 @@ impl SessionManager {
       let _ = crate::desktop_tools::take_group_followup_attachments(&m.id);
     }
     self.cancel_group_cue_watchers_for_group(&group_id);
+    self.cancel_group_muse_watchers_for_group(&group_id);
     self.cancel_group_dot_watchers_for_group(&group_id);
     if is_group_view {
       Self::set_group_window_title(app, next_title.as_deref());
@@ -928,7 +929,7 @@ impl SessionManager {
     self.emit_snapshot(app, &snap);
     self
       .local_mcp
-      .sync_with_config(Arc::clone(self), next_cfg)
+      .sync_with_config(app.clone(), Arc::clone(self), next_cfg)
       .await;
     Ok((snap, self.local_mcp.status()))
   }
@@ -1403,6 +1404,7 @@ impl SessionManager {
     let snap = Self::snapshot_from_locked(&locked);
     drop(locked);
     self.cancel_group_cue_watchers_for_group(&group_id);
+    self.cancel_group_muse_watchers_for_group(&group_id);
     self.cancel_group_dot_watchers_for_group(&group_id);
     Ok(snap)
   }
@@ -1451,6 +1453,7 @@ impl SessionManager {
       }
     }
     self.cancel_group_cue_watchers_for_group(&group_id);
+    self.cancel_group_muse_watchers_for_group(&group_id);
     self.cancel_group_dot_watchers_for_group(&group_id);
     locked
       .group_context_synced
@@ -2236,20 +2239,19 @@ impl SessionManager {
       return None;
     }
 
-    if let Some(reply) = self
-      .run_group_member_turn(
-        app,
-        group_id,
-        member_key,
-        msg_id,
-        user_msg_id,
-        raw_user_content,
-        stage_instruction,
-        fallback_stage_instruction,
-        attachment,
-        hop_depth,
-      )
-      .await
+    if let Some(reply) = Box::pin(self.run_group_member_turn(
+      app,
+      group_id,
+      member_key,
+      msg_id,
+      user_msg_id,
+      raw_user_content,
+      stage_instruction,
+      fallback_stage_instruction,
+      attachment,
+      hop_depth,
+    ))
+    .await
     {
       let mut locked = self.inner.lock().await;
       locked.group_channel_last_account.insert(
@@ -2422,11 +2424,44 @@ impl SessionManager {
       }));
       next += 1;
     }
-    Some(replies.into_iter()
-      .filter(|reply| reply.status == GroupReplyStatus::Done && !reply.content.trim().is_empty())
-      .map(|reply| reply.content.as_str())
-      .collect::<Vec<_>>()
-      .join("\n\n"))
+    let mut media_names: Vec<String> = Vec::new();
+    let mut text_parts: Vec<&str> = Vec::new();
+    for reply in replies {
+      if reply.status != GroupReplyStatus::Done {
+        continue;
+      }
+      if !reply.content.trim().is_empty() {
+        text_parts.push(reply.content.as_str());
+      }
+      for m in &reply.media {
+        if m.local_path.as_deref().is_some_and(|s| !s.trim().is_empty())
+          || m.name.as_deref().is_some_and(|s| !s.trim().is_empty())
+        {
+          let label = m
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| m.local_path.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .unwrap_or("attachment")
+            .to_string();
+          if !media_names.contains(&label) {
+            media_names.push(label);
+          }
+        }
+      }
+    }
+    let mut joined = text_parts.join("\n\n");
+    if !media_names.is_empty() {
+      let note = format!("[已附带产出文件: {}]", media_names.join(", "));
+      if joined.is_empty() {
+        joined = note;
+      } else {
+        joined.push_str("\n\n");
+        joined.push_str(&note);
+      }
+    }
+    Some(joined)
   }
 
   pub(super) fn commander_worker_results(
@@ -2725,12 +2760,15 @@ impl SessionManager {
     group_id: String,
     msg_id: String,
     resume_commander: bool,
+    force_retry: bool,
   ) -> Result<ManagerSnapshot, String> {
       if resume_commander {
         return self.continue_group_commander(app, &group_id, &msg_id).await;
       }
-      if let Some(snapshot) = self.recover_unconfirmed_group_reply(app, &group_id, &msg_id).await? {
-        return Ok(snapshot);
+      if !force_retry {
+        if let Some(snapshot) = self.recover_unconfirmed_group_reply(app, &group_id, &msg_id).await? {
+          return Ok(snapshot);
+        }
       }
       let (snap, member_key, task, hop_depth, auto_ch, run_msg_id) = {
         let mut locked = self.inner.lock().await;
@@ -2758,7 +2796,7 @@ impl SessionManager {
         ) {
           return Err("仅支持重试失败的任务或重新汇总".to_string());
         }
-        if target_msg.task.as_ref().is_some_and(|task| task.submission_unconfirmed) {
+        if !force_retry && target_msg.task.as_ref().is_some_and(|task| task.submission_unconfirmed) {
           return Err("原请求可能已提交，请先在原会话确认执行结果".to_string());
         }
         let member_key = target_msg
@@ -2804,6 +2842,11 @@ impl SessionManager {
           };
           GroupReplyTask::new(&parent.id, prompt, GroupTaskKind::Reply)
         };
+        if force_retry {
+          task.submission_unconfirmed = false;
+          task.dot_receipt = None;
+          task.submitted_prompt = None;
+        }
         let stage_label = target_msg.stage_label.as_deref();
         if task.instruction.is_none() && Self::is_group_review_stage(stage_label) {
           let mut earlier_stages = group.messages[..msg_idx].iter().filter(|message| {
@@ -2960,6 +3003,155 @@ impl SessionManager {
       return self.recover_unconfirmed_group_reply(app, &group_id, &msg_id).await?
         .ok_or_else(|| "当前消息没有待同步的 Dot 请求".to_string());
     }
+    let muse_sync_ctx = {
+      let mut locked = self.inner.lock().await;
+      let candidate = locked
+        .store
+        .group_chats
+        .iter()
+        .find(|group| group.id == group_id)
+        .and_then(|group| {
+          let message = group.messages.iter().find(|m| m.id == msg_id && m.role == "assistant")?;
+          let member_key = message.sender.clone()?;
+          if !member_key.provider_id.is_muse() {
+            return None;
+          }
+          let previous_status = message.status;
+          let bound_url = group
+            .thread_bindings
+            .iter()
+            .find(|tb| tb.member == member_key)
+            .map(|tb| tb.thread_url.clone());
+          Some((member_key, previous_status, bound_url))
+        });
+      if let Some((member_key, previous_status, bound_url)) = candidate {
+        if !locked.conflicts.is_empty() {
+          return Err("存在 UUID 归属冲突，请先处理冲突后再同步".to_string());
+        }
+        let acc = Self::find_group_member_account_locked(&locked, &member_key)
+          .ok_or_else(|| "未找到该成员对应的账号记录".to_string())?
+          .clone();
+        if acc.auth_state == AuthState::LoggedOut {
+          return Err("该成员当前未登录，请先完成登录授权".to_string());
+        }
+        let proxy_url = Self::resolve_account_effective_proxy(&locked.store, &acc)?;
+        let app_data_dir = locked.app_data_dir.clone();
+        let member_lock = Arc::clone(
+          locked
+            .group_member_locks
+            .entry(base_account_key(&member_key))
+            .or_default(),
+        );
+        Some((member_key, previous_status, bound_url, proxy_url, app_data_dir, member_lock))
+      } else {
+        None
+      }
+    };
+    if let Some((member_key, previous_status, bound_url, proxy_url, app_data_dir, member_lock)) =
+      muse_sync_ctx
+    {
+      if matches!(
+        previous_status,
+        GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming
+      ) {
+        return Err("该消息仍在生成中，请稍候".to_string());
+      }
+      let _member_guard = member_lock
+        .try_lock()
+        .map_err(|_| "该成员正在处理其他任务，请稍后再同步".to_string())?;
+      let base_key = base_account_key(&member_key);
+      let cookie_header = self
+        .read_protocol_cookie_header_for_key(app, &base_key)
+        .await
+        .unwrap_or_default();
+      if cookie_header.trim().is_empty() {
+        return Err("未读取到 Muse 登录 Cookie，请先检查账号登录状态".to_string());
+      }
+      let session_id = bound_url
+        .as_deref()
+        .and_then(crate::protocol_muse::parse_muse_session_id_from_thread_url);
+      match crate::protocol_muse::sync_session_reply_or_approval(
+        proxy_url.as_ref(),
+        &cookie_header,
+        session_id.as_deref(),
+      )
+      .await
+      {
+        crate::protocol_client::ProtocolOutcome::NeedsApproval {
+          thread_url,
+          approval,
+          ..
+        } => {
+          if let Some(new_thread) = thread_url {
+            self
+              .save_group_thread_url_binding(app, &group_id, &member_key, new_thread)
+              .await;
+          }
+          self
+            .update_group_message_approval_state(
+              app,
+              &group_id,
+              &msg_id,
+              GroupReplyStatus::WaitingApproval,
+              None,
+              Some(None),
+              Some(Some(approval)),
+              true,
+            )
+            .await;
+          return Ok(self.get_snapshot().await);
+        }
+        crate::protocol_client::ProtocolOutcome::Ok(reply) => {
+          if let Some(new_thread) = reply.thread_url {
+            self
+              .save_group_thread_url_binding(app, &group_id, &member_key, new_thread)
+              .await;
+          }
+          let has_media = !reply.media.is_empty();
+          if has_media {
+            let cached = Self::cache_group_media_attachments(
+              &app_data_dir,
+              &member_key.provider_id,
+              proxy_url.as_ref(),
+              &cookie_header,
+              reply.media,
+            )
+            .await;
+            self
+              .update_group_message_media(app, &group_id, &msg_id, cached)
+              .await;
+          }
+          let final_text = reply.text.trim().to_string();
+          if final_text.is_empty() && !has_media {
+            return Err("Muse 服务端暂未生成可同步的回复内容".to_string());
+          }
+          self
+            .update_group_message_state(
+              app,
+              &group_id,
+              &msg_id,
+              GroupReplyStatus::Done,
+              Some(final_text),
+              Some(None),
+              true,
+            )
+            .await;
+          drop(_member_guard);
+          if previous_status != GroupReplyStatus::Done {
+            self
+              .resume_group_workflow_after_recovery(app, &group_id, &msg_id)
+              .await;
+          }
+          return Ok(self.get_snapshot().await);
+        }
+        crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
+          return Err(msg);
+        }
+        crate::protocol_client::ProtocolOutcome::FallbackWebView(msg) => {
+          return Err(msg);
+        }
+      }
+    }
     #[cfg(not(desktop))]
     {
       let _ = (app, group_id, msg_id);
@@ -3109,7 +3301,7 @@ impl SessionManager {
     let tx_inner = Arc::clone(&tx_cell);
     webview
       .eval_with_callback(js, move |raw| {
-        if let Some(sender) = tx_inner.lock().unwrap().take() {
+        if let Some(sender) = tx_inner.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = sender.send(raw);
         }
       })
@@ -3984,6 +4176,26 @@ impl SessionManager {
     let is_webview_parallel = !member_key.provider_id.is_external()
       && group.workflow_mode == GroupWorkflowMode::Parallel
       && stage_clean.is_none();
+    let cur_user_text = group
+      .messages
+      .iter()
+      .find(|m| m.id == user_msg_id)
+      .map(|m| m.content.as_str())
+      .unwrap_or("");
+    let recent_group_users: Vec<&str> = group
+      .messages
+      .iter()
+      .rev()
+      .filter(|m| m.role == "user" && m.id != user_msg_id)
+      .take(2)
+      .map(|m| m.content.as_str())
+      .collect();
+    let workflow_section =
+      if Self::should_inject_studio_workflow_prompt(cur_user_text, &recent_group_users) {
+        Some(Self::build_studio_workflow_prompt().to_string())
+      } else {
+        None
+      };
     let note_section = if locked.store.settings.ai_note_access_enabled {
       Some(note_agent::build_note_index_prompt(&locked.store.notes))
     } else {
@@ -4167,6 +4379,9 @@ impl SessionManager {
       }
       if let Some(ref ns) = note_section {
         sys_sections.push(ns.clone());
+      }
+      if let Some(ref wf) = workflow_section {
+        sys_sections.push(wf.clone());
       }
       if let Some(ref ds) = desktop_section {
         sys_sections.push(ds.clone());
@@ -4364,6 +4579,9 @@ impl SessionManager {
     if include_note_section {
       if let Some(ns) = note_section {
         sys_sections.push(ns);
+      }
+      if let Some(wf) = workflow_section {
+        sys_sections.push(wf);
       }
       if let Some(ds) = desktop_section {
         sys_sections.push(ds);
