@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-plugin-fingerprint-env-status"
+description = "Enables the get_plugin_fingerprint_env_status command without any pre-configured scope."
+commands.allow = ["get_plugin_fingerprint_env_status"]
+
+[[permission]]
+identifier = "deny-get-plugin-fingerprint-env-status"
+description = "Denies the get_plugin_fingerprint_env_status command without any pre-configured scope."
+commands.deny = ["get_plugin_fingerprint_env_status"]

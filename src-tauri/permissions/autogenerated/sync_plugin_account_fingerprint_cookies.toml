@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sync-plugin-account-fingerprint-cookies"
+description = "Enables the sync_plugin_account_fingerprint_cookies command without any pre-configured scope."
+commands.allow = ["sync_plugin_account_fingerprint_cookies"]
+
+[[permission]]
+identifier = "deny-sync-plugin-account-fingerprint-cookies"
+description = "Denies the sync_plugin_account_fingerprint_cookies command without any pre-configured scope."
+commands.deny = ["sync_plugin_account_fingerprint_cookies"]

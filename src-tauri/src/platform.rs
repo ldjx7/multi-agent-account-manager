@@ -5235,6 +5235,7 @@ pub fn new_reqwest_client_builder_with_alpn(alpn_http1_only: bool) -> reqwest::C
   static TLS_CFG_H1: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
   static TLS_CFG_H2: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
   let build_cfg = |http1_only: bool| -> Arc<rustls::ClientConfig> {
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let mut root_store = rustls::RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -5244,9 +5245,9 @@ pub fn new_reqwest_client_builder_with_alpn(alpn_http1_only: bool) -> reqwest::C
         let _ = root_store.add(cert);
       }
     }
-    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-      rustls::crypto::ring::default_provider(),
-    ))
+    #[allow(deprecated)]
+    let ring_provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut tls = rustls::ClientConfig::builder_with_provider(ring_provider)
     .with_safe_default_protocol_versions()
     .expect("valid default TLS versions")
     .with_root_certificates(root_store)

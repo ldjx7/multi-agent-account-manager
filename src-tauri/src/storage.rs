@@ -587,6 +587,7 @@ impl Default for LocalGatewayConfig {
   }
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalGatewayStatus {
@@ -605,6 +606,7 @@ pub struct LocalGatewayStatus {
   pub last_error: Option<String>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalGatewayPoolTestResult {
@@ -704,6 +706,7 @@ pub struct TranslateTextResult {
   pub account_name: Option<String>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchAccountCookieItem {
@@ -712,6 +715,7 @@ pub struct BatchAccountCookieItem {
   pub raw_cookies: String,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchImportAccountItemResult {
@@ -724,6 +728,7 @@ pub struct BatchImportAccountItemResult {
   pub error: Option<String>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchImportAccountsResult {

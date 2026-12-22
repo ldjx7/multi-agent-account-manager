@@ -1,7 +1,11 @@
+use crate::plugin_codec_sandbox::{
+  self, AsyncStreamCodecSession, CodecCheckAuthResult, CodecHttpRequestPlan, CodecQuotaResult,
+  CodecResponseResult,
+};
 use crate::protocol_client::{DirectUploadAttachment, ProtocolOutcome, ProtocolReply};
 use crate::providers::{
-  builtin_provider_specs, host_matches, is_valid_plugin_id, sync_plugin_providers, ProviderId,
-  ProviderInfo, ProviderSpec,
+  builtin_provider_specs, host_matches, is_valid_plugin_id, sync_plugin_providers,
+  PluginSettingField, ProviderId, ProviderInfo, ProviderSpec,
 };
 use crate::site_adapters::{sync_plugin_site_adapters, SiteAdapterConfig};
 use crate::storage::now_ms;
@@ -66,6 +70,8 @@ pub struct PluginAuthConfig {
   pub required_cookie_names: Vec<String>,
   #[serde(default)]
   pub readable_cookie_names: Vec<String>,
+  #[serde(default)]
+  pub require_fingerprint_browser: bool,
 }
 
 fn default_auth_type() -> String {
@@ -186,6 +192,19 @@ pub struct ProtocolSpec {
   pub timeout_secs: Option<u64>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginUiConfig {
+  #[serde(default)]
+  pub icon_full_bleed: Option<bool>,
+  #[serde(default)]
+  pub icon_mono_dark: bool,
+  #[serde(default)]
+  pub accent_color: Option<String>,
+  #[serde(default)]
+  pub pin_to_sidebar: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentPluginManifest {
@@ -210,6 +229,14 @@ pub struct AgentPluginManifest {
   pub entry_url: String,
   #[serde(default)]
   pub homepage_url: Option<String>,
+  #[serde(default)]
+  pub icon: Option<String>,
+  #[serde(default)]
+  pub icon_dark: Option<String>,
+  #[serde(default)]
+  pub ui: PluginUiConfig,
+  #[serde(default)]
+  pub settings_schema: Vec<PluginSettingField>,
   #[serde(default)]
   pub capabilities: Vec<String>,
   #[serde(default)]
@@ -263,6 +290,10 @@ pub struct InstalledAgentPlugin {
   #[serde(default)]
   pub icon_data_url: Option<String>,
   #[serde(default)]
+  pub icon_dark_data_url: Option<String>,
+  #[serde(default)]
+  pub has_protocol_script: bool,
+  #[serde(default)]
   pub installed_at_ms: u64,
   #[serde(default)]
   pub platform_supported: bool,
@@ -297,6 +328,8 @@ pub struct PluginMarketItem {
   pub sha256: Option<String>,
   #[serde(default)]
   pub entry_url: String,
+  #[serde(default)]
+  pub capabilities: Vec<String>,
   #[serde(default)]
   pub auth: PluginAuthConfig,
   #[serde(default)]
@@ -394,8 +427,33 @@ pub struct AgentPluginsSnapshot {
   pub platform: String,
   pub allow_unverified_plugins: bool,
   pub official_market_configured: bool,
+  #[serde(default)]
+  pub fingerprint_browser_available: bool,
   pub installed: Vec<InstalledAgentPlugin>,
   pub sources: Vec<ThirdPartyPluginSource>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginFingerprintEnvStatus {
+  pub pro_enabled: bool,
+  pub license_active: bool,
+  pub kernel_installed: bool,
+  pub is_fingerprint_chromium: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub kernel_label: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginFingerprintLaunchResult {
+  pub slot_id: String,
+  pub profile_name: String,
+  pub target_url: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub tab_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -405,6 +463,13 @@ pub struct GrantedPluginPermissions {
   pub readable_cookies: Vec<String>,
   #[serde(default)]
   pub allow_local_bridge: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginAccountSettingsSnapshot {
+  pub values: HashMap<String, String>,
+  pub secret_configured: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -420,6 +485,9 @@ pub struct LocalPluginPreview {
   pub cookie_hosts: Vec<String>,
   pub readable_cookie_names: Vec<String>,
   pub allow_local_bridge: bool,
+  pub prefers_fingerprint_browser: bool,
+  pub has_protocol_script: bool,
+  pub settings_field_count: usize,
   pub platform_supported: bool,
   pub already_installed_version: Option<String>,
   pub added_allowed_hosts: Vec<String>,
@@ -432,6 +500,7 @@ pub struct LocalPluginPreview {
 struct LoadedPluginRuntime {
   record: InstalledAgentPlugin,
   protocol: Option<ProtocolSpec>,
+  protocol_script: Option<String>,
 }
 
 static ACTIVE_PLUGIN_RUNTIMES: OnceLock<RwLock<HashMap<String, LoadedPluginRuntime>>> =
@@ -773,6 +842,88 @@ fn validate_and_normalize_manifest(manifest: &mut AgentPluginManifest) -> Result
   }
   manifest.auth.readable_cookie_names = clean_readable;
 
+  let mut clean_caps = Vec::new();
+  for cap in &manifest.capabilities {
+    let norm = cap.trim().to_ascii_lowercase();
+    if !norm.is_empty() && norm.len() <= 48 && !clean_caps.iter().any(|c| c == &norm) {
+      clean_caps.push(norm);
+    }
+  }
+  manifest.capabilities = clean_caps;
+
+  for icon_opt in [&mut manifest.icon, &mut manifest.icon_dark] {
+    if let Some(raw_name) = icon_opt.clone() {
+      let clean = raw_name.trim().to_string();
+      if clean.is_empty() {
+        *icon_opt = None;
+      } else {
+        let low = clean.to_ascii_lowercase();
+        let ok_ext = low.ends_with(".svg") || low.ends_with(".png") || low.ends_with(".webp");
+        let ok_chars = clean
+          .bytes()
+          .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+        if !ok_ext || !ok_chars || clean.contains("..") || clean.len() > 64 {
+          return Err(format!("无效的图标文件名: {raw_name}"));
+        }
+        *icon_opt = Some(clean);
+      }
+    }
+  }
+
+  if let Some(ref color) = manifest.ui.accent_color {
+    let clean = color.trim();
+    if clean.is_empty() {
+      manifest.ui.accent_color = None;
+    } else {
+      let valid_hex = clean.len() == 7
+        && clean.starts_with('#')
+        && clean[1..].bytes().all(|b| b.is_ascii_hexdigit());
+      if !valid_hex {
+        return Err(format!("ui.accentColor 必须是 #RRGGBB 格式: {color}"));
+      }
+      manifest.ui.accent_color = Some(clean.to_string());
+    }
+  }
+
+  if manifest.settings_schema.len() > 24 {
+    return Err("settingsSchema 最多声明 24 个配置字段".to_string());
+  }
+  let mut seen_setting_keys: Vec<String> = Vec::new();
+  for field in &mut manifest.settings_schema {
+    let key = field.key.trim().to_string();
+    let valid_key = !key.is_empty()
+      && key.len() <= 48
+      && key
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    if !valid_key {
+      return Err(format!("settingsSchema 字段 key 无效: {}", field.key));
+    }
+    if seen_setting_keys.iter().any(|k| k == &key) {
+      return Err(format!("settingsSchema 存在重复字段 key: {key}"));
+    }
+    seen_setting_keys.push(key.clone());
+    field.key = key;
+    field.label = field.label.trim().to_string();
+    if field.label.is_empty() {
+      field.label = field.key.clone();
+    }
+    let ft = field.field_type.trim().to_ascii_lowercase();
+    field.field_type = match ft.as_str() {
+      "" | "text" => "text".to_string(),
+      "secret" | "password" => "secret".to_string(),
+      "select" => {
+        if field.options.is_empty() {
+          return Err(format!("settingsSchema 下拉字段 {} 缺少 options", field.key));
+        }
+        "select".to_string()
+      }
+      "boolean" | "bool" => "boolean".to_string(),
+      "number" | "int" | "float" => "number".to_string(),
+      other => return Err(format!("settingsSchema 不支持的字段类型: {other}")),
+    };
+  }
+
   if manifest.mode == "local_bridge" {
     if !manifest.permissions.allow_local_bridge {
       return Err("local_bridge 模式必须声明 permissions.allowLocalBridge = true".to_string());
@@ -877,16 +1028,57 @@ fn has_svg_inline_event_handler(lower_svg: &str) -> bool {
 
 fn is_allowed_archive_entry_name(name: &str) -> bool {
   let low = name.to_ascii_lowercase();
-  matches!(
+  if matches!(
     low.as_str(),
     "manifest.json"
       | "adapter.json"
       | "protocol.json"
+      | "protocol.js"
       | "icon.svg"
       | "icon.png"
       | "icon.webp"
+      | "icon-dark.svg"
+      | "icon-dark.png"
+      | "icon-dark.webp"
       | "readme.md"
-  )
+  ) {
+    return true;
+  }
+  let is_root_icon = (low.ends_with(".svg") || low.ends_with(".png") || low.ends_with(".webp"))
+    && low.len() <= 64
+    && low
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+  is_root_icon
+}
+
+fn validate_protocol_script_bytes(bytes: &[u8]) -> Result<(), String> {
+  if !allow_unverified_plugins() && current_platform() == "ios" {
+    return Err("iOS App Store 渠道不支持动态协议脚本 protocol.js".to_string());
+  }
+  let text =
+    std::str::from_utf8(bytes).map_err(|_| "protocol.js 必须是 UTF-8 文本".to_string())?;
+  let _ = plugin_codec_sandbox::validate_codec_script(text)?;
+  Ok(())
+}
+
+fn extract_icon_from_raw_files(
+  raw_files: &HashMap<String, Vec<u8>>,
+  declared: Option<&str>,
+  fallbacks: &[&str],
+) -> Result<Option<String>, String> {
+  if let Some(name) = declared {
+    let key = name.to_ascii_lowercase();
+    if let Some(bytes) = raw_files.get(&key) {
+      return Ok(Some(sanitize_and_encode_icon(&key, bytes)?));
+    }
+  }
+  for name in fallbacks {
+    if let Some(bytes) = raw_files.get(*name) {
+      return Ok(Some(sanitize_and_encode_icon(name, bytes)?));
+    }
+  }
+  Ok(None)
 }
 
 fn normalize_zip_entry_path(raw: &str) -> Result<String, String> {
@@ -904,6 +1096,8 @@ fn normalize_zip_entry_path(raw: &str) -> Result<String, String> {
 struct ExtractedPackageFiles {
   manifest: AgentPluginManifest,
   icon_data_url: Option<String>,
+  icon_dark_data_url: Option<String>,
+  has_protocol_script: bool,
   raw_files: HashMap<String, Vec<u8>>,
   sha256: String,
 }
@@ -996,11 +1190,12 @@ fn parse_dhpkg_zip_bytes(zip_bytes: &[u8]) -> Result<ExtractedPackageFiles, Stri
     .map_err(|e| format!("解析 manifest.json 失败: {e}"))?;
   validate_and_normalize_manifest(&mut manifest)?;
 
-  if raw_files.contains_key("protocol.js") {
-    return Err(
-      "DAP v1 暂未开放 protocol.js 脚本运行时，请改用 protocol.json 或 local_bridge 模式".to_string(),
-    );
-  }
+  let has_protocol_script = if let Some(js_bytes) = raw_files.get("protocol.js") {
+    validate_protocol_script_bytes(js_bytes)?;
+    true
+  } else {
+    false
+  };
 
   if let Some(adapter_bytes) = raw_files.get("adapter.json") {
     let mut cfg: SiteAdapterConfig = serde_json::from_slice(adapter_bytes)
@@ -1020,25 +1215,28 @@ fn parse_dhpkg_zip_bytes(zip_bytes: &[u8]) -> Result<ExtractedPackageFiles, Stri
     true
   } else {
     false
-  };
+  } || has_protocol_script;
 
   if manifest.mode == "protocol" && !has_protocol {
-    return Err("protocol 模式插件必须提供 protocol.json 或 manifest.protocol".to_string());
+    return Err("protocol 模式插件必须提供 protocol.json、protocol.js 或 manifest.protocol".to_string());
   }
 
-  let icon_data_url = if let Some(b) = raw_files.get("icon.svg") {
-    Some(sanitize_and_encode_icon("icon.svg", b)?)
-  } else if let Some(b) = raw_files.get("icon.png") {
-    Some(sanitize_and_encode_icon("icon.png", b)?)
-  } else if let Some(b) = raw_files.get("icon.webp") {
-    Some(sanitize_and_encode_icon("icon.webp", b)?)
-  } else {
-    None
-  };
+  let icon_data_url = extract_icon_from_raw_files(
+    &raw_files,
+    manifest.icon.as_deref(),
+    &["icon.svg", "icon.png", "icon.webp"],
+  )?;
+  let icon_dark_data_url = extract_icon_from_raw_files(
+    &raw_files,
+    manifest.icon_dark.as_deref(),
+    &["icon-dark.svg", "icon-dark.png", "icon-dark.webp"],
+  )?;
 
   Ok(ExtractedPackageFiles {
     manifest,
     icon_data_url,
+    icon_dark_data_url,
+    has_protocol_script,
     raw_files,
     sha256,
   })
@@ -1091,6 +1289,8 @@ fn parse_single_json_package(json_bytes: &[u8]) -> Result<ExtractedPackageFiles,
   Ok(ExtractedPackageFiles {
     manifest,
     icon_data_url: None,
+    icon_dark_data_url: None,
+    has_protocol_script: false,
     raw_files,
     sha256,
   })
@@ -1141,24 +1341,60 @@ fn parse_dev_directory_package(dir: &Path) -> Result<ExtractedPackageFiles, Stri
     false
   };
 
-  if dir.join("protocol.js").is_file() {
-    return Err(
-      "DAP v1 暂未开放 protocol.js 脚本运行时，请改用 protocol.json 或 local_bridge 模式".to_string(),
-    );
-  }
+  let has_protocol_script = if dir.join("protocol.js").is_file() {
+    let bytes =
+      fs::read(dir.join("protocol.js")).map_err(|e| format!("读取 protocol.js 失败: {e}"))?;
+    validate_protocol_script_bytes(&bytes)?;
+    hasher.update(&bytes);
+    raw_files.insert("protocol.js".to_string(), bytes);
+    true
+  } else {
+    false
+  };
 
+  let has_protocol = has_protocol || has_protocol_script;
   if manifest.mode == "protocol" && !has_protocol {
-    return Err("protocol 模式插件必须提供 protocol.json 或 manifest.protocol".to_string());
+    return Err("protocol 模式插件必须提供 protocol.json、protocol.js 或 manifest.protocol".to_string());
   }
 
   let mut icon_data_url = None;
-  for icon_name in ["icon.svg", "icon.png", "icon.webp"] {
+  let mut light_candidates: Vec<String> = Vec::new();
+  if let Some(ref declared) = manifest.icon {
+    light_candidates.push(declared.clone());
+  }
+  for fallback in ["icon.svg", "icon.png", "icon.webp"] {
+    if !light_candidates.iter().any(|x| x.eq_ignore_ascii_case(fallback)) {
+      light_candidates.push(fallback.to_string());
+    }
+  }
+  for icon_name in &light_candidates {
     let p = dir.join(icon_name);
     if p.is_file() {
       let bytes = fs::read(&p).map_err(|e| format!("读取图标 {icon_name} 失败: {e}"))?;
       icon_data_url = Some(sanitize_and_encode_icon(icon_name, &bytes)?);
       hasher.update(&bytes);
-      raw_files.insert(icon_name.to_string(), bytes);
+      raw_files.insert(icon_name.to_ascii_lowercase(), bytes);
+      break;
+    }
+  }
+
+  let mut icon_dark_data_url = None;
+  let mut dark_candidates: Vec<String> = Vec::new();
+  if let Some(ref declared) = manifest.icon_dark {
+    dark_candidates.push(declared.clone());
+  }
+  for fallback in ["icon-dark.svg", "icon-dark.png", "icon-dark.webp"] {
+    if !dark_candidates.iter().any(|x| x.eq_ignore_ascii_case(fallback)) {
+      dark_candidates.push(fallback.to_string());
+    }
+  }
+  for icon_name in &dark_candidates {
+    let p = dir.join(icon_name);
+    if p.is_file() {
+      let bytes = fs::read(&p).map_err(|e| format!("读取暗色图标 {icon_name} 失败: {e}"))?;
+      icon_dark_data_url = Some(sanitize_and_encode_icon(icon_name, &bytes)?);
+      hasher.update(&bytes);
+      raw_files.insert(icon_name.to_ascii_lowercase(), bytes);
       break;
     }
   }
@@ -1167,6 +1403,8 @@ fn parse_dev_directory_package(dir: &Path) -> Result<ExtractedPackageFiles, Stri
   Ok(ExtractedPackageFiles {
     manifest,
     icon_data_url,
+    icon_dark_data_url,
+    has_protocol_script,
     raw_files,
     sha256,
   })
@@ -1305,6 +1543,20 @@ pub fn is_platform_supported(platforms: &[String], mode: &str) -> bool {
   platforms.iter().any(|p| p.eq_ignore_ascii_case(cur))
 }
 
+pub fn requires_fingerprint_browser(provider_id: &ProviderId) -> bool {
+  let Some(plugin_id) = provider_id.plugin_id() else {
+    return false;
+  };
+  let Ok(guard) = active_runtimes().read() else {
+    return false;
+  };
+  guard.get(plugin_id).is_some_and(|rt| {
+    rt.record.enabled
+      && !rt.record.revoked
+      && rt.record.manifest.auth.require_fingerprint_browser
+  })
+}
+
 pub fn is_protocol_capable(provider_id: &ProviderId) -> bool {
   let Some(plugin_id) = provider_id.plugin_id() else {
     return false;
@@ -1395,6 +1647,15 @@ pub fn reload_and_sync_plugins(app_data_dir: &Path) -> AgentPluginsSnapshot {
     }
     .filter(|p| validate_protocol_spec(&rec.manifest, p).is_ok());
 
+    let protocol_script = if dir.join("protocol.js").is_file() {
+      fs::read(dir.join("protocol.js"))
+        .ok()
+        .filter(|b| validate_protocol_script_bytes(b).is_ok())
+        .and_then(|b| String::from_utf8(b).ok())
+    } else {
+      None
+    };
+
     let Some(pid) = ProviderId::from_plugin_id(&rec.id) else {
       continue;
     };
@@ -1437,7 +1698,20 @@ pub fn reload_and_sync_plugins(app_data_dir: &Path) -> AgentPluginsSnapshot {
         plugin_mode: Some(rec.manifest.mode.clone()),
         plugin_auth_type: Some(rec.manifest.auth.r#type.clone()),
         login_url: rec.manifest.auth.login_url.clone(),
+        prefers_fingerprint_browser: rec.manifest.auth.require_fingerprint_browser
+          || rec
+            .manifest
+            .capabilities
+            .iter()
+            .any(|c| c.eq_ignore_ascii_case("fingerprint_browser")),
+        require_fingerprint_browser: rec.manifest.auth.require_fingerprint_browser,
         icon_data_url: rec.icon_data_url.clone(),
+        icon_dark_data_url: rec.icon_dark_data_url.clone(),
+        icon_full_bleed: rec.manifest.ui.icon_full_bleed,
+        icon_mono_dark: rec.manifest.ui.icon_mono_dark,
+        accent_color: rec.manifest.ui.accent_color.clone(),
+        pin_to_sidebar: rec.manifest.ui.pin_to_sidebar,
+        plugin_settings_schema: rec.manifest.settings_schema.clone(),
       },
       allowed_hosts: rec.manifest.permissions.allowed_hosts.clone(),
       cookie_hosts_override: Some(cookie_hosts),
@@ -1451,6 +1725,7 @@ pub fn reload_and_sync_plugins(app_data_dir: &Path) -> AgentPluginsSnapshot {
       LoadedPluginRuntime {
         record: rec.clone(),
         protocol,
+        protocol_script,
       },
     );
   }
@@ -1465,6 +1740,7 @@ pub fn reload_and_sync_plugins(app_data_dir: &Path) -> AgentPluginsSnapshot {
     platform: cur_platform,
     allow_unverified_plugins: allow_unverified_plugins(),
     official_market_configured: official_server_base_url().is_some(),
+    fingerprint_browser_available: false,
     installed: store.installed,
     sources: store.sources,
   }
@@ -1480,6 +1756,7 @@ pub fn get_plugins_snapshot(app_data_dir: &Path) -> AgentPluginsSnapshot {
     platform: current_platform().to_string(),
     allow_unverified_plugins: allow_unverified_plugins(),
     official_market_configured: official_server_base_url().is_some(),
+    fingerprint_browser_available: false,
     installed: store.installed,
     sources: store.sources,
   }
@@ -1906,6 +2183,8 @@ fn commit_extracted_plugin(
     granted_readable_cookies: granted_cookies,
     granted_local_bridge: granted_bridge,
     icon_data_url: extracted.icon_data_url,
+    icon_dark_data_url: extracted.icon_dark_data_url,
+    has_protocol_script: extracted.has_protocol_script,
     installed_at_ms: now_ms(),
     platform_supported: true,
     manifest: extracted.manifest,
@@ -2029,6 +2308,7 @@ pub async fn install_plugin_from_market(
 fn build_local_preview(
   app_data_dir: &Path,
   manifest: &AgentPluginManifest,
+  has_protocol_script: bool,
 ) -> LocalPluginPreview {
   let store = load_store(app_data_dir);
   let existing = store.installed.iter().find(|p| p.id == manifest.id);
@@ -2079,6 +2359,12 @@ fn build_local_preview(
     cookie_hosts: manifest.permissions.cookie_hosts.clone(),
     readable_cookie_names: manifest.auth.readable_cookie_names.clone(),
     allow_local_bridge: manifest.permissions.allow_local_bridge,
+    prefers_fingerprint_browser: manifest
+      .capabilities
+      .iter()
+      .any(|c| c.eq_ignore_ascii_case("fingerprint_browser")),
+    has_protocol_script,
+    settings_field_count: manifest.settings_schema.len(),
     platform_supported: is_platform_supported(&manifest.platforms, &manifest.mode),
     already_installed_version: existing.map(|ex| ex.version.clone()),
     added_allowed_hosts,
@@ -2107,7 +2393,11 @@ pub fn preview_local_plugin_package(
   } else {
     parse_dhpkg_zip_bytes(&bytes)?
   };
-  Ok(build_local_preview(app_data_dir, &extracted.manifest))
+  Ok(build_local_preview(
+    app_data_dir,
+    &extracted.manifest,
+    extracted.has_protocol_script,
+  ))
 }
 
 pub fn preview_dev_plugin_directory(
@@ -2120,7 +2410,154 @@ pub fn preview_dev_plugin_directory(
   let canonical_dir = fs::canonicalize(dir_path.trim())
     .map_err(|e| format!("无效的插件开发目录: {e}"))?;
   let extracted = parse_dev_directory_package(&canonical_dir)?;
-  Ok(build_local_preview(app_data_dir, &extracted.manifest))
+  Ok(build_local_preview(
+    app_data_dir,
+    &extracted.manifest,
+    extracted.has_protocol_script,
+  ))
+}
+
+const PLUGIN_SETTING_KV_PREFIX: &str = "setting.";
+
+fn resolve_plugin_settings_strings(
+  manifest: &AgentPluginManifest,
+  kv: &HashMap<String, String>,
+) -> HashMap<String, String> {
+  let mut out = HashMap::new();
+  for field in &manifest.settings_schema {
+    let kv_key = format!("{PLUGIN_SETTING_KV_PREFIX}{}", field.key);
+    let val = kv
+      .get(&kv_key)
+      .cloned()
+      .or_else(|| field.default_value.clone())
+      .unwrap_or_default();
+    out.insert(field.key.clone(), val);
+  }
+  out
+}
+
+fn resolve_plugin_settings_json(
+  manifest: &AgentPluginManifest,
+  kv: &HashMap<String, String>,
+) -> Value {
+  let mut obj = serde_json::Map::new();
+  for field in &manifest.settings_schema {
+    let kv_key = format!("{PLUGIN_SETTING_KV_PREFIX}{}", field.key);
+    let raw = kv
+      .get(&kv_key)
+      .cloned()
+      .or_else(|| field.default_value.clone())
+      .unwrap_or_default();
+    let val = match field.field_type.as_str() {
+      "boolean" => Value::Bool(matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "true" | "1" | "yes"
+      )),
+      "number" => raw
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .and_then(serde_json::Number::from_f64)
+        .map(Value::Number)
+        .unwrap_or_else(|| Value::String(raw)),
+      _ => Value::String(raw),
+    };
+    obj.insert(field.key.clone(), val);
+  }
+  Value::Object(obj)
+}
+
+pub fn get_plugin_account_settings(
+  app_data_dir: &Path,
+  provider_id: &ProviderId,
+  account_uuid: &str,
+) -> Result<PluginAccountSettingsSnapshot, String> {
+  let runtime = load_active_plugin_runtime(provider_id)?;
+  let kv = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
+  let mut values = HashMap::new();
+  let mut secret_configured = Vec::new();
+  for field in &runtime.record.manifest.settings_schema {
+    let kv_key = format!("{PLUGIN_SETTING_KV_PREFIX}{}", field.key);
+    if field.field_type == "secret" {
+      if kv.get(&kv_key).is_some_and(|v| !v.is_empty()) {
+        secret_configured.push(field.key.clone());
+      }
+      values.insert(field.key.clone(), String::new());
+    } else {
+      let val = kv
+        .get(&kv_key)
+        .cloned()
+        .or_else(|| field.default_value.clone())
+        .unwrap_or_default();
+      values.insert(field.key.clone(), val);
+    }
+  }
+  Ok(PluginAccountSettingsSnapshot {
+    values,
+    secret_configured,
+  })
+}
+
+pub fn save_plugin_account_settings(
+  app_data_dir: &Path,
+  provider_id: &ProviderId,
+  account_uuid: &str,
+  values: HashMap<String, String>,
+  clear_secrets: Vec<String>,
+) -> Result<PluginAccountSettingsSnapshot, String> {
+  let runtime = load_active_plugin_runtime(provider_id)?;
+  let mut kv = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
+  for field in &runtime.record.manifest.settings_schema {
+    let kv_key = format!("{PLUGIN_SETTING_KV_PREFIX}{}", field.key);
+    let incoming = values.get(&field.key).map(|s| s.trim().to_string());
+    if field.field_type == "secret" {
+      if clear_secrets.iter().any(|k| k == &field.key) {
+        kv.remove(&kv_key);
+      } else if let Some(val) = incoming {
+        if !val.is_empty() {
+          kv.insert(kv_key, val);
+        }
+      }
+      continue;
+    }
+    let Some(val) = incoming else {
+      continue;
+    };
+    if val.is_empty() {
+      if field.required && field.default_value.as_deref().unwrap_or("").is_empty() {
+        return Err(format!("配置项「{}」不能为空", field.label));
+      }
+      kv.remove(&kv_key);
+      continue;
+    }
+    match field.field_type.as_str() {
+      "select" => {
+        if !field.options.iter().any(|opt| opt.value == val) {
+          return Err(format!("配置项「{}」的值不在可选范围内", field.label));
+        }
+        kv.insert(kv_key, val);
+      }
+      "boolean" => {
+        let norm = if matches!(val.to_ascii_lowercase().as_str(), "true" | "1" | "yes") {
+          "true"
+        } else {
+          "false"
+        };
+        kv.insert(kv_key, norm.to_string());
+      }
+      "number" => {
+        if val.parse::<f64>().is_err() {
+          return Err(format!("配置项「{}」必须为数字", field.label));
+        }
+        kv.insert(kv_key, val);
+      }
+      _ => {
+        kv.insert(kv_key, val);
+      }
+    }
+  }
+  save_kv_map(app_data_dir, &runtime.record.id, account_uuid, &kv)?;
+  get_plugin_account_settings(app_data_dir, provider_id, account_uuid)
 }
 
 pub fn save_plugin_account_api_key(
@@ -2389,6 +2826,85 @@ struct TemplateVars<'a> {
   uploaded_file_urls: &'a [String],
   granted_cookies: &'a HashMap<String, String>,
   kv: &'a HashMap<String, String>,
+  settings: &'a HashMap<String, String>,
+}
+
+fn apply_sandbox_kv_updates(
+  kv_map: &mut HashMap<String, String>,
+  updates: &HashMap<String, String>,
+) -> bool {
+  let mut changed = false;
+  for (k, v) in updates {
+    let key = k.trim();
+    if key.is_empty()
+      || key == "apiKey"
+      || key.starts_with(PLUGIN_SETTING_KV_PREFIX)
+      || key.len() > 64
+    {
+      continue;
+    }
+    kv_map.insert(key.to_string(), v.clone());
+    changed = true;
+  }
+  changed
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_sandbox_ctx_json(
+  manifest: &AgentPluginManifest,
+  prompt: &str,
+  thread_id: &str,
+  model: &str,
+  attachments_text: &str,
+  api_key: &str,
+  uploaded_file_ids: &[String],
+  uploaded_file_urls: &[String],
+  granted_cookies: &HashMap<String, String>,
+  kv_map: &HashMap<String, String>,
+) -> Value {
+  let public_kv: HashMap<String, String> = kv_map
+    .iter()
+    .filter(|(k, _)| *k != "apiKey" && !k.starts_with(PLUGIN_SETTING_KV_PREFIX))
+    .map(|(k, v)| (k.clone(), v.clone()))
+    .collect();
+  let settings_json = resolve_plugin_settings_json(manifest, kv_map);
+  serde_json::json!({
+    "prompt": prompt,
+    "threadId": thread_id,
+    "model": model,
+    "attachmentsText": attachments_text,
+    "apiKey": api_key,
+    "uploadedFileIds": uploaded_file_ids,
+    "uploadedFileUrls": uploaded_file_urls,
+    "cookies": granted_cookies,
+    "kv": public_kv,
+    "settings": settings_json,
+  })
+}
+
+fn build_sandbox_response_json(
+  status: u16,
+  final_url: &str,
+  headers: &reqwest::header::HeaderMap,
+  raw_text: &str,
+) -> Value {
+  let mut header_map = serde_json::Map::new();
+  for (k, v) in headers {
+    if k.as_str().eq_ignore_ascii_case("set-cookie") {
+      continue;
+    }
+    if let Ok(s) = v.to_str() {
+      header_map.insert(k.as_str().to_ascii_lowercase(), Value::String(s.to_string()));
+    }
+  }
+  let parsed_json = serde_json::from_str::<Value>(raw_text).unwrap_or(Value::Null);
+  serde_json::json!({
+    "status": status,
+    "finalUrl": final_url,
+    "headers": Value::Object(header_map),
+    "text": raw_text,
+    "json": parsed_json,
+  })
 }
 
 fn render_template_string(template: &str, vars: &TemplateVars<'_>) -> String {
@@ -2424,6 +2940,10 @@ fn render_template_string(template: &str, vars: &TemplateVars<'_>) -> String {
         }
       } else if let Some(kv_key) = token.strip_prefix("kv.") {
         if let Some(val) = vars.kv.get(kv_key.trim()) {
+          out.push_str(val);
+        }
+      } else if let Some(setting_key) = token.strip_prefix("setting.") {
+        if let Some(val) = vars.settings.get(setting_key.trim()) {
           out.push_str(val);
         }
       } else {
@@ -2869,43 +3389,120 @@ pub async fn check_plugin_auth(
       }
     });
 
-  let Some(req_spec) = check_req else {
-    return ProtocolOutcome::Ok(PluginAuthStatus::default());
-  };
-
   let mut granted_cookies = HashMap::new();
   for name in &runtime.record.granted_readable_cookies {
     if let Some(val) = all_cookies.get(name) {
       granted_cookies.insert(name.clone(), val.clone());
     }
   }
-  let vars = TemplateVars {
-    prompt: "",
-    thread_id: "",
-    model: runtime
-      .protocol
-      .as_ref()
-      .and_then(|p| p.default_model.as_deref())
-      .unwrap_or(""),
-    attachments_text: "",
-    api_key: &api_key,
-    uploaded_file_ids: &[],
-    uploaded_file_urls: &[],
-    granted_cookies: &granted_cookies,
-    kv: &kv_map,
+  let settings_strings = resolve_plugin_settings_strings(&runtime.record.manifest, &kv_map);
+  let effective_model = settings_strings
+    .get("model")
+    .filter(|m| !m.trim().is_empty())
+    .map(String::as_str)
+    .or_else(|| runtime.protocol.as_ref().and_then(|p| p.default_model.as_deref()))
+    .unwrap_or("");
+  let sandbox_ctx = build_sandbox_ctx_json(
+    &runtime.record.manifest,
+    "",
+    "",
+    effective_model,
+    "",
+    &api_key,
+    &[],
+    &[],
+    &granted_cookies,
+    &kv_map,
+  );
+  let mut kv_dirty = false;
+
+  let script_plan: Option<CodecHttpRequestPlan> = if let Some(ref script) = runtime.protocol_script {
+    match plugin_codec_sandbox::invoke_hook_json(
+      script.clone(),
+      "buildCheckAuthRequest",
+      vec![sandbox_ctx.clone()],
+    )
+    .await
+    {
+      Ok(Some(val)) => match serde_json::from_value::<CodecHttpRequestPlan>(val) {
+        Ok(plan) => {
+          if apply_sandbox_kv_updates(&mut kv_map, &plan.kv_set) {
+            kv_dirty = true;
+          }
+          Some(plan)
+        }
+        Err(e) => return ProtocolOutcome::FallbackWebView(format!("buildCheckAuthRequest 返回格式无效: {e}")),
+      },
+      Ok(None) => None,
+      Err(err) => return ProtocolOutcome::FallbackWebView(err),
+    }
+  } else {
+    None
   };
-  let rendered_url = render_template_string(&req_spec.url, &vars);
-  let target_url = match validate_hop_url(&runtime.record.manifest, &rendered_url, is_local_bridge) {
-    Ok(u) => u,
-    Err(err) => return ProtocolOutcome::FallbackWebView(err),
-  };
-  let method = reqwest::Method::from_bytes(req_spec.method.trim().to_ascii_uppercase().as_bytes())
-    .unwrap_or(reqwest::Method::GET);
-  let mut rendered_headers = HashMap::new();
-  for (k, v) in &req_spec.headers {
-    rendered_headers.insert(k.clone(), render_template_string(v, &vars));
-  }
-  let rendered_body = req_spec.body.as_ref().map(|b| render_template_value(b, &vars));
+
+  let (method, target_url, rendered_headers, rendered_body, auth_status_codes, check_req_opt) =
+    if let Some(plan) = script_plan {
+      let target_url = match validate_hop_url(&runtime.record.manifest, &plan.url, is_local_bridge) {
+        Ok(u) => u,
+        Err(err) => return ProtocolOutcome::FallbackWebView(err),
+      };
+      let method = reqwest::Method::from_bytes(
+        plan
+          .method
+          .as_deref()
+          .unwrap_or("GET")
+          .trim()
+          .to_ascii_uppercase()
+          .as_bytes(),
+      )
+      .unwrap_or(reqwest::Method::GET);
+      (
+        method,
+        target_url,
+        plan.headers,
+        plan.body,
+        plan.auth_status_codes,
+        None,
+      )
+    } else {
+      let Some(req_spec) = check_req else {
+        return ProtocolOutcome::Ok(PluginAuthStatus::default());
+      };
+      let vars = TemplateVars {
+        prompt: "",
+        thread_id: "",
+        model: effective_model,
+        attachments_text: "",
+        api_key: &api_key,
+        uploaded_file_ids: &[],
+        uploaded_file_urls: &[],
+        granted_cookies: &granted_cookies,
+        kv: &kv_map,
+        settings: &settings_strings,
+      };
+      let rendered_url = render_template_string(&req_spec.url, &vars);
+      let target_url = match validate_hop_url(&runtime.record.manifest, &rendered_url, is_local_bridge) {
+        Ok(u) => u,
+        Err(err) => return ProtocolOutcome::FallbackWebView(err),
+      };
+      let method = reqwest::Method::from_bytes(req_spec.method.trim().to_ascii_uppercase().as_bytes())
+        .unwrap_or(reqwest::Method::GET);
+      let mut rendered_headers = HashMap::new();
+      for (k, v) in &req_spec.headers {
+        rendered_headers.insert(k.clone(), render_template_string(v, &vars));
+      }
+      let rendered_body = req_spec.body.as_ref().map(|b| render_template_value(b, &vars));
+      let codes = req_spec.auth_status_codes.clone();
+      (
+        method,
+        target_url,
+        rendered_headers,
+        rendered_body,
+        codes,
+        Some(req_spec),
+      )
+    };
+
   let client = match build_plugin_no_redirect_client(proxy_url, 20, is_local_bridge) {
     Ok(c) => c,
     Err(err) => return ProtocolOutcome::FallbackWebView(err),
@@ -2927,16 +3524,68 @@ pub async fn check_plugin_auth(
   };
 
   let status_code = resp.status().as_u16();
+  let final_url = resp.url().to_string();
+  let resp_headers = resp.headers().clone();
+  let is_http_ok = resp.status().is_success();
+  let raw = resp.text().await.unwrap_or_default();
+
+  if let Some(ref script) = runtime.protocol_script {
+    let resp_json = build_sandbox_response_json(status_code, &final_url, &resp_headers, &raw);
+    match plugin_codec_sandbox::invoke_hook_json(
+      script.clone(),
+      "parseCheckAuthResponse",
+      vec![resp_json, sandbox_ctx],
+    )
+    .await
+    {
+      Ok(Some(val)) => {
+        let parsed: CodecCheckAuthResult = match serde_json::from_value(val) {
+          Ok(p) => p,
+          Err(e) => {
+            return ProtocolOutcome::FallbackWebView(format!("parseCheckAuthResponse 返回格式无效: {e}"))
+          }
+        };
+        if apply_sandbox_kv_updates(&mut kv_map, &parsed.kv_set) {
+          kv_dirty = true;
+        }
+        if kv_dirty {
+          let _ = save_kv_map(app_data_dir, &runtime.record.id, account_uuid, &kv_map);
+        }
+        if let Some(msg) = parsed.needs_auth {
+          return ProtocolOutcome::NeedsAuth(msg);
+        }
+        if parsed.authenticated == Some(false) {
+          return ProtocolOutcome::NeedsAuth(
+            parsed.error.unwrap_or_else(|| {
+              format!("{} 登录态已失效，请重新登录", runtime.record.manifest.short_name)
+            }),
+          );
+        }
+        if let Some(err) = parsed.error {
+          return ProtocolOutcome::FallbackWebView(err);
+        }
+        return ProtocolOutcome::Ok(PluginAuthStatus {
+          display_name: parsed.display_name,
+          avatar_url: parsed
+            .avatar_url
+            .filter(|u| crate::protocol_client::is_safe_public_url(u, true)),
+        });
+      }
+      Ok(None) => {}
+      Err(err) => return ProtocolOutcome::FallbackWebView(err),
+    }
+  }
+
   if status_code == 401
     || status_code == 403
-    || req_spec.auth_status_codes.contains(&status_code)
+    || auth_status_codes.contains(&status_code)
   {
     return ProtocolOutcome::NeedsAuth(format!(
       "{} 登录态失效 (HTTP {status_code})，请重新登录",
       runtime.record.manifest.short_name
     ));
   }
-  if !resp.status().is_success() {
+  if !is_http_ok {
     return ProtocolOutcome::FallbackWebView(format!(
       "{} 登录校验返回 HTTP {status_code}",
       runtime.record.manifest.short_name
@@ -2944,34 +3593,36 @@ pub async fn check_plugin_auth(
   }
 
   let mut status = PluginAuthStatus::default();
-  let raw = resp.text().await.unwrap_or_default();
   if let Ok(json) = serde_json::from_str::<Value>(&raw) {
-    if let Some(err_txt) = extract_string_by_path(&json, req_spec.error_path.as_deref()) {
-      return ProtocolOutcome::NeedsAuth(err_txt);
-    }
-    status.display_name = extract_string_by_path(
-      &json,
-      req_spec
-        .display_name_path
-        .as_deref()
-        .or(Some("displayName | name | email | user.name | user.email | data.name | data.email")),
-    );
-    status.avatar_url = extract_string_by_path(
-      &json,
-      req_spec
-        .avatar_url_path
-        .as_deref()
-        .or(Some("avatarUrl | avatar | user.avatar | data.avatar")),
-    )
-    .filter(|u| crate::protocol_client::is_safe_public_url(u, true));
-    for (kv_k, kv_path) in &req_spec.kv_extract {
-      if let Some(kv_val) = extract_string_by_path(&json, Some(kv_path)) {
-        kv_map.insert(kv_k.clone(), kv_val);
+    if let Some(ref req_spec) = check_req_opt {
+      if let Some(err_txt) = extract_string_by_path(&json, req_spec.error_path.as_deref()) {
+        return ProtocolOutcome::NeedsAuth(err_txt);
+      }
+      status.display_name = extract_string_by_path(
+        &json,
+        req_spec
+          .display_name_path
+          .as_deref()
+          .or(Some("displayName | name | email | user.name | user.email | data.name | data.email")),
+      );
+      status.avatar_url = extract_string_by_path(
+        &json,
+        req_spec
+          .avatar_url_path
+          .as_deref()
+          .or(Some("avatarUrl | avatar | user.avatar | data.avatar")),
+      )
+      .filter(|u| crate::protocol_client::is_safe_public_url(u, true));
+      for (kv_k, kv_path) in &req_spec.kv_extract {
+        if let Some(kv_val) = extract_string_by_path(&json, Some(kv_path)) {
+          kv_map.insert(kv_k.clone(), kv_val);
+          kv_dirty = true;
+        }
       }
     }
-    if !req_spec.kv_extract.is_empty() && !kv_map.is_empty() {
-      let _ = save_kv_map(app_data_dir, &runtime.record.id, account_uuid, &kv_map);
-    }
+  }
+  if kv_dirty && !kv_map.is_empty() {
+    let _ = save_kv_map(app_data_dir, &runtime.record.id, account_uuid, &kv_map);
   }
   ProtocolOutcome::Ok(status)
 }
@@ -2988,7 +3639,6 @@ pub async fn fetch_plugin_quota(
   if is_local_bridge && (!runtime.record.granted_local_bridge || current_platform() != "desktop") {
     return None;
   }
-  let req_spec = runtime.protocol.as_ref()?.fetch_quota.clone()?;
   let all_cookies = parse_cookie_map(cookie_header);
   let mut granted_cookies = HashMap::new();
   for name in &runtime.record.granted_readable_cookies {
@@ -2998,30 +3648,88 @@ pub async fn fetch_plugin_quota(
   }
   let mut kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
   let api_key = kv_map.get("apiKey").cloned().unwrap_or_default();
-  let vars = TemplateVars {
-    prompt: "",
-    thread_id: "",
-    model: runtime
-      .protocol
-      .as_ref()
-      .and_then(|p| p.default_model.as_deref())
-      .unwrap_or(""),
-    attachments_text: "",
-    api_key: &api_key,
-    uploaded_file_ids: &[],
-    uploaded_file_urls: &[],
-    granted_cookies: &granted_cookies,
-    kv: &kv_map,
+  let settings_strings = resolve_plugin_settings_strings(&runtime.record.manifest, &kv_map);
+  let effective_model = settings_strings
+    .get("model")
+    .filter(|m| !m.trim().is_empty())
+    .map(String::as_str)
+    .or_else(|| runtime.protocol.as_ref().and_then(|p| p.default_model.as_deref()))
+    .unwrap_or("");
+  let sandbox_ctx = build_sandbox_ctx_json(
+    &runtime.record.manifest,
+    "",
+    "",
+    effective_model,
+    "",
+    &api_key,
+    &[],
+    &[],
+    &granted_cookies,
+    &kv_map,
+  );
+  let mut kv_dirty = false;
+
+  let script_plan: Option<CodecHttpRequestPlan> = if let Some(ref script) = runtime.protocol_script {
+    match plugin_codec_sandbox::invoke_hook_json(
+      script.clone(),
+      "buildQuotaRequest",
+      vec![sandbox_ctx.clone()],
+    )
+    .await
+    {
+      Ok(Some(val)) => {
+        let plan: CodecHttpRequestPlan = serde_json::from_value(val).ok()?;
+        if apply_sandbox_kv_updates(&mut kv_map, &plan.kv_set) {
+          kv_dirty = true;
+        }
+        Some(plan)
+      }
+      _ => None,
+    }
+  } else {
+    None
   };
-  let rendered_url = render_template_string(&req_spec.url, &vars);
-  let target_url = validate_hop_url(&runtime.record.manifest, &rendered_url, is_local_bridge).ok()?;
-  let method = reqwest::Method::from_bytes(req_spec.method.trim().to_ascii_uppercase().as_bytes())
-    .unwrap_or(reqwest::Method::GET);
-  let mut rendered_headers = HashMap::new();
-  for (k, v) in &req_spec.headers {
-    rendered_headers.insert(k.clone(), render_template_string(v, &vars));
-  }
-  let rendered_body = req_spec.body.as_ref().map(|b| render_template_value(b, &vars));
+
+  let (method, target_url, rendered_headers, rendered_body, req_spec_opt) =
+    if let Some(plan) = script_plan {
+      let target_url = validate_hop_url(&runtime.record.manifest, &plan.url, is_local_bridge).ok()?;
+      let method = reqwest::Method::from_bytes(
+        plan
+          .method
+          .as_deref()
+          .unwrap_or("GET")
+          .trim()
+          .to_ascii_uppercase()
+          .as_bytes(),
+      )
+      .unwrap_or(reqwest::Method::GET);
+      (method, target_url, plan.headers, plan.body, None)
+    } else {
+      let req_spec = runtime.protocol.as_ref()?.fetch_quota.clone()?;
+      let vars = TemplateVars {
+        prompt: "",
+        thread_id: "",
+        model: effective_model,
+        attachments_text: "",
+        api_key: &api_key,
+        uploaded_file_ids: &[],
+        uploaded_file_urls: &[],
+        granted_cookies: &granted_cookies,
+        kv: &kv_map,
+        settings: &settings_strings,
+      };
+      let rendered_url = render_template_string(&req_spec.url, &vars);
+      let target_url = validate_hop_url(&runtime.record.manifest, &rendered_url, is_local_bridge).ok()?;
+      let method = reqwest::Method::from_bytes(req_spec.method.trim().to_ascii_uppercase().as_bytes())
+        .unwrap_or(reqwest::Method::GET);
+      let mut rendered_headers = HashMap::new();
+      for (k, v) in &req_spec.headers {
+        rendered_headers.insert(k.clone(), render_template_string(v, &vars));
+      }
+      let rendered_body = req_spec.body.as_ref().map(|b| render_template_value(b, &vars));
+      (method, target_url, rendered_headers, rendered_body, Some(req_spec))
+    };
+
   let client = build_plugin_no_redirect_client(proxy_url, 15, is_local_bridge).ok()?;
   let resp = send_with_verified_redirects(
     &client,
@@ -3035,17 +3743,55 @@ pub async fn fetch_plugin_quota(
   )
   .await
   .ok()?;
-  if !resp.status().is_success() {
+  let status_code = resp.status().as_u16();
+  let final_url = resp.url().to_string();
+  let resp_headers = resp.headers().clone();
+  let is_http_ok = resp.status().is_success();
+  let raw = resp.text().await.ok()?;
+
+  if let Some(ref script) = runtime.protocol_script {
+    let resp_json = build_sandbox_response_json(status_code, &final_url, &resp_headers, &raw);
+    if let Ok(Some(val)) = plugin_codec_sandbox::invoke_hook_json(
+      script.clone(),
+      "parseQuotaResponse",
+      vec![resp_json, sandbox_ctx],
+    )
+    .await
+    {
+      if let Ok(parsed) = serde_json::from_value::<CodecQuotaResult>(val) {
+        if apply_sandbox_kv_updates(&mut kv_map, &parsed.kv_set) {
+          kv_dirty = true;
+        }
+        if kv_dirty {
+          let _ = save_kv_map(app_data_dir, &runtime.record.id, account_uuid, &kv_map);
+        }
+        if parsed.error.is_some() {
+          return None;
+        }
+        let remaining_percent = parsed.percent.map(|v| v.round().clamp(0.0, 100.0) as u8);
+        if parsed.summary.is_some() || remaining_percent.is_some() {
+          return Some(PluginQuotaStatus {
+            summary: parsed.summary,
+            remaining_percent,
+          });
+        }
+        return None;
+      }
+    }
+  }
+
+  if !is_http_ok {
     return None;
   }
-  let raw = resp.text().await.ok()?;
+  let req_spec = req_spec_opt?;
   let json = serde_json::from_str::<Value>(&raw).ok()?;
   for (kv_k, kv_path) in &req_spec.kv_extract {
     if let Some(kv_val) = extract_string_by_path(&json, Some(kv_path)) {
       kv_map.insert(kv_k.clone(), kv_val);
+      kv_dirty = true;
     }
   }
-  if !req_spec.kv_extract.is_empty() && !kv_map.is_empty() {
+  if kv_dirty && !kv_map.is_empty() {
     let _ = save_kv_map(app_data_dir, &runtime.record.id, account_uuid, &kv_map);
   }
   let summary = extract_string_by_path(
@@ -3179,8 +3925,9 @@ pub async fn send_plugin_protocol_reply(
     return ProtocolOutcome::NeedsAuth("该插件尚未获授权启动本地协议桥".to_string());
   }
 
+  let has_script = runtime.protocol_script.is_some();
   let spec = match runtime.protocol {
-    Some(s) if s.send_message.is_some() => s,
+    Some(s) if s.send_message.is_some() || has_script => s,
     other if is_local_bridge => {
       let Some(ref bridge) = runtime.record.manifest.local_bridge else {
         return ProtocolOutcome::FallbackWebView("local_bridge 插件缺少 localBridge 配置".to_string());
@@ -3217,17 +3964,18 @@ pub async fn send_plugin_protocol_reply(
       });
       base_spec
     }
+    None if has_script => ProtocolSpec::default(),
     Some(_) => return ProtocolOutcome::FallbackWebView("插件未定义 sendMessage 协议接口".to_string()),
     None => return ProtocolOutcome::FallbackWebView("插件未声明协议接口，已回退网页模式".to_string()),
   };
-  let Some(send_req) = spec.send_message else {
-    return ProtocolOutcome::FallbackWebView("插件未定义 sendMessage 协议接口".to_string());
-  };
+  let send_req_opt = spec.send_message.clone();
 
   let is_api_key_auth = runtime.record.manifest.auth.r#type == "api_key";
   let is_no_auth = runtime.record.manifest.auth.r#type == "none" || is_local_bridge;
   let mut kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
   let api_key = kv_map.get("apiKey").cloned().unwrap_or_default();
+  let settings_strings = resolve_plugin_settings_strings(&runtime.record.manifest, &kv_map);
+  let mut kv_dirty = false;
 
   let all_cookies = parse_cookie_map(cookie_header);
   if is_api_key_auth {
@@ -3254,7 +4002,12 @@ pub async fn send_plugin_protocol_reply(
       granted_cookies.insert(name.clone(), val.clone());
     }
   }
-  let model_name = spec.default_model.as_deref().unwrap_or("");
+  let model_name = settings_strings
+    .get("model")
+    .filter(|m| !m.trim().is_empty())
+    .map(String::as_str)
+    .or(spec.default_model.as_deref())
+    .unwrap_or("");
   let thread_str = thread_id.unwrap_or("");
   let timeout_secs = spec.timeout_secs.unwrap_or(60).clamp(10, 180);
   let client = match build_plugin_no_redirect_client(proxy_url, timeout_secs, is_local_bridge) {
@@ -3275,6 +4028,7 @@ pub async fn send_plugin_protocol_reply(
       uploaded_file_urls: &[],
       granted_cookies: &granted_cookies,
       kv: &kv_map,
+      settings: &settings_strings,
     };
     let rendered_up_url = render_template_string(&upload_spec.url, &base_vars);
     let up_target = match validate_hop_url(&runtime.record.manifest, &rendered_up_url, is_local_bridge) {
@@ -3387,11 +4141,13 @@ pub async fn send_plugin_protocol_reply(
   }
 
   let attachments_summary = build_attachments_summary(attachments);
-  let uses_attachments_placeholder = send_req
-    .body
-    .as_ref()
-    .is_some_and(|b| value_contains_placeholder(b, "{{attachmentsText}}"))
-    || send_req.url.contains("{{attachmentsText}}");
+  let uses_attachments_placeholder = send_req_opt.as_ref().is_some_and(|send_req| {
+    send_req
+      .body
+      .as_ref()
+      .is_some_and(|b| value_contains_placeholder(b, "{{attachmentsText}}"))
+      || send_req.url.contains("{{attachmentsText}}")
+  });
   let effective_prompt = if !attachments_summary.is_empty() && !uses_attachments_placeholder {
     if prompt.trim().is_empty() {
       attachments_summary.clone()
@@ -3402,88 +4158,418 @@ pub async fn send_plugin_protocol_reply(
     prompt.to_string()
   };
 
-  let vars = TemplateVars {
-    prompt: &effective_prompt,
-    thread_id: thread_str,
-    model: model_name,
-    attachments_text: &attachments_summary,
-    api_key: &api_key,
-    uploaded_file_ids: &uploaded_file_ids,
-    uploaded_file_urls: &uploaded_file_urls,
-    granted_cookies: &granted_cookies,
-    kv: &kv_map,
-  };
+  let mut auth_refreshed = false;
 
-  let rendered_url = render_template_string(&send_req.url, &vars);
-  let target_url = match validate_hop_url(&runtime.record.manifest, &rendered_url, is_local_bridge) {
-    Ok(u) => u,
-    Err(err) => return ProtocolOutcome::FallbackWebView(err),
-  };
-  let method = reqwest::Method::from_bytes(send_req.method.trim().to_ascii_uppercase().as_bytes())
-    .unwrap_or(reqwest::Method::POST);
-  let mut rendered_headers = HashMap::new();
-  for (k, v) in &send_req.headers {
-    rendered_headers.insert(k.clone(), render_template_string(v, &vars));
-  }
-  let rendered_body = send_req.body.as_ref().map(|b| render_template_value(b, &vars));
+  'send_attempt: loop {
+    let sandbox_ctx = build_sandbox_ctx_json(
+      &runtime.record.manifest,
+      &effective_prompt,
+      thread_str,
+      model_name,
+      &attachments_summary,
+      &api_key,
+      &uploaded_file_ids,
+      &uploaded_file_urls,
+      &granted_cookies,
+      &kv_map,
+    );
 
-  let mut resp = match send_with_verified_redirects(
-    &client,
-    &runtime.record.manifest,
-    method,
-    target_url,
-    &rendered_headers,
-    rendered_body.as_ref(),
-    cookie_header,
-    is_local_bridge,
-  )
-  .await
-  {
-    Ok(r) => r,
-    Err(err) => return ProtocolOutcome::FallbackWebView(err),
-  };
+    let script_plan: Option<CodecHttpRequestPlan> = if let Some(ref script) = runtime.protocol_script {
+      match plugin_codec_sandbox::invoke_hook_json(
+        script.clone(),
+        "buildSendRequest",
+        vec![sandbox_ctx.clone()],
+      )
+      .await
+      {
+        Ok(Some(val)) => match serde_json::from_value::<CodecHttpRequestPlan>(val) {
+          Ok(plan) => {
+            if apply_sandbox_kv_updates(&mut kv_map, &plan.kv_set) {
+              kv_dirty = true;
+            }
+            if plan.refresh_auth {
+              if auth_refreshed {
+                return ProtocolOutcome::NeedsAuth(format!(
+                  "{} 会话令牌刷新失败，请重新登录",
+                  runtime.record.manifest.short_name
+                ));
+              }
+              if kv_dirty && !kv_map.is_empty() {
+                let _ = save_kv_map(app_data_dir, &runtime.record.id, account_uuid, &kv_map);
+                kv_dirty = false;
+              }
+              auth_refreshed = true;
+              match check_plugin_auth(app_data_dir, provider_id, account_uuid, proxy_url, cookie_header).await {
+                ProtocolOutcome::Ok(_) => {
+                  kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
+                  continue 'send_attempt;
+                }
+                ProtocolOutcome::NeedsAuth(msg) => return ProtocolOutcome::NeedsAuth(msg),
+                ProtocolOutcome::FallbackWebView(err) => return ProtocolOutcome::FallbackWebView(err),
+                ProtocolOutcome::NeedsApproval { .. } => {
+                  return ProtocolOutcome::FallbackWebView("插件登录刷新需要人工确认".to_string());
+                }
+              }
+            }
+            Some(plan)
+          }
+          Err(e) => return ProtocolOutcome::FallbackWebView(format!("buildSendRequest 返回格式无效: {e}")),
+        },
+        Ok(None) => None,
+        Err(err) => return ProtocolOutcome::FallbackWebView(err),
+      }
+    } else {
+      None
+    };
 
-  let status_code = resp.status().as_u16();
-  let is_auth_fail = status_code == 401
-    || status_code == 403
-    || send_req.auth_status_codes.contains(&status_code);
-  if is_auth_fail {
-    return ProtocolOutcome::NeedsAuth(format!(
-      "{} 登录态失效 (HTTP {status_code})，请重新登录",
-      runtime.record.manifest.short_name
-    ));
-  }
-  if !resp.status().is_success() {
-    let err_body = resp.text().await.unwrap_or_default();
-    let snippet: String = err_body.chars().take(180).collect();
-    return ProtocolOutcome::FallbackWebView(format!(
-      "插件接口返回 HTTP {status_code}: {snippet}"
-    ));
-  }
+    let (method, target_url, rendered_headers, rendered_body, is_stream, done_marker, auth_status_codes) =
+      if let Some(plan) = script_plan {
+        let target_url = match validate_hop_url(&runtime.record.manifest, &plan.url, is_local_bridge) {
+          Ok(u) => u,
+          Err(err) => return ProtocolOutcome::FallbackWebView(err),
+        };
+        let method = reqwest::Method::from_bytes(
+          plan
+            .method
+            .as_deref()
+            .unwrap_or("POST")
+            .trim()
+            .to_ascii_uppercase()
+            .as_bytes(),
+        )
+        .unwrap_or(reqwest::Method::POST);
+        let is_stream = plan
+          .stream
+          .unwrap_or_else(|| send_req_opt.as_ref().is_some_and(|r| r.stream));
+        let done_marker = plan
+          .done_marker
+          .or_else(|| send_req_opt.as_ref().and_then(|r| r.done_marker.clone()))
+          .map(|s| s.trim().to_string())
+          .filter(|s| !s.is_empty())
+          .unwrap_or_else(|| "[DONE]".to_string());
+        (
+          method,
+          target_url,
+          plan.headers,
+          plan.body,
+          is_stream,
+          done_marker,
+          plan.auth_status_codes,
+        )
+      } else {
+        let Some(ref send_req) = send_req_opt else {
+          return ProtocolOutcome::FallbackWebView("插件未定义 sendMessage 或 buildSendRequest 协议接口".to_string());
+        };
+        let vars = TemplateVars {
+          prompt: &effective_prompt,
+          thread_id: thread_str,
+          model: model_name,
+          attachments_text: &attachments_summary,
+          api_key: &api_key,
+          uploaded_file_ids: &uploaded_file_ids,
+          uploaded_file_urls: &uploaded_file_urls,
+          granted_cookies: &granted_cookies,
+          kv: &kv_map,
+          settings: &settings_strings,
+        };
+        let rendered_url = render_template_string(&send_req.url, &vars);
+        let target_url = match validate_hop_url(&runtime.record.manifest, &rendered_url, is_local_bridge) {
+          Ok(u) => u,
+          Err(err) => return ProtocolOutcome::FallbackWebView(err),
+        };
+        let method = reqwest::Method::from_bytes(send_req.method.trim().to_ascii_uppercase().as_bytes())
+          .unwrap_or(reqwest::Method::POST);
+        let mut rendered_headers = HashMap::new();
+        for (k, v) in &send_req.headers {
+          rendered_headers.insert(k.clone(), render_template_string(v, &vars));
+        }
+        let rendered_body = send_req.body.as_ref().map(|b| render_template_value(b, &vars));
+        let done_marker = send_req
+          .done_marker
+          .as_deref()
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+          .unwrap_or("[DONE]")
+          .to_string();
+        (
+          method,
+          target_url,
+          rendered_headers,
+          rendered_body,
+          send_req.stream,
+          done_marker,
+          send_req.auth_status_codes.clone(),
+        )
+      };
 
-  let mut accumulated = String::new();
-  let mut thinking_buf = String::new();
-  let mut explicit_media_urls: Vec<String> = Vec::new();
-  let mut out_thread_id: Option<String> = thread_id.map(ToString::to_string);
+    let mut resp = match send_with_verified_redirects(
+      &client,
+      &runtime.record.manifest,
+      method,
+      target_url,
+      &rendered_headers,
+      rendered_body.as_ref(),
+      cookie_header,
+      is_local_bridge,
+    )
+    .await
+    {
+      Ok(r) => r,
+      Err(err) => return ProtocolOutcome::FallbackWebView(err),
+    };
 
-  if send_req.stream {
-    let done_marker = send_req
-      .done_marker
-      .as_deref()
-      .map(str::trim)
-      .filter(|s| !s.is_empty())
-      .unwrap_or("[DONE]");
-    let mut buf = String::new();
-    'stream_loop: while let Ok(Some(chunk)) = resp.chunk().await {
-      let piece = String::from_utf8_lossy(&chunk);
-      buf.push_str(&piece);
-      while let Some(nl_pos) = buf.find('\n') {
-        let line = buf[..nl_pos].trim_end_matches('\r').to_string();
-        buf.drain(..=nl_pos);
-        match parse_stream_line_json(&line, done_marker) {
-          StreamLineKind::Ignore => continue,
-          StreamLineKind::Done => break 'stream_loop,
-          StreamLineKind::Json(json) => {
+    let status_code = resp.status().as_u16();
+    let is_auth_fail = status_code == 401
+      || status_code == 403
+      || auth_status_codes.contains(&status_code);
+    if is_auth_fail {
+      return ProtocolOutcome::NeedsAuth(format!(
+        "{} 登录态失效 (HTTP {status_code})，请重新登录",
+        runtime.record.manifest.short_name
+      ));
+    }
+    if status_code == 400 && runtime.protocol_script.is_some() && !auth_refreshed {
+      auth_refreshed = true;
+      match check_plugin_auth(app_data_dir, provider_id, account_uuid, proxy_url, cookie_header).await {
+        ProtocolOutcome::Ok(_) => {
+          kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
+          continue 'send_attempt;
+        }
+        ProtocolOutcome::NeedsAuth(msg) => return ProtocolOutcome::NeedsAuth(msg),
+        ProtocolOutcome::FallbackWebView(_) | ProtocolOutcome::NeedsApproval { .. } => {}
+      }
+    }
+    if !resp.status().is_success() {
+      let err_body = resp.text().await.unwrap_or_default();
+      let snippet: String = err_body.chars().take(180).collect();
+      return ProtocolOutcome::FallbackWebView(format!(
+        "插件接口返回 HTTP {status_code}: {snippet}"
+      ));
+    }
+
+    let mut accumulated = String::new();
+    let mut thinking_buf = String::new();
+    let mut explicit_media_urls: Vec<String> = Vec::new();
+    let mut out_thread_id: Option<String> = thread_id.map(ToString::to_string);
+    let mut needs_retry_refresh = false;
+
+    if is_stream {
+      let script_stream = if let Some(ref script) = runtime.protocol_script {
+        match AsyncStreamCodecSession::start(script.clone()).await {
+          Ok(sess) => sess,
+          Err(err) => return ProtocolOutcome::FallbackWebView(err),
+        }
+      } else {
+        None
+      };
+
+      let mut stream_state = Value::Object(serde_json::Map::new());
+      let mut buf = String::new();
+      'stream_loop: while let Ok(Some(chunk)) = resp.chunk().await {
+        let piece = String::from_utf8_lossy(&chunk);
+        buf.push_str(&piece);
+        while let Some(nl_pos) = buf.find('\n') {
+          let line = buf[..nl_pos].trim_end_matches('\r').to_string();
+          buf.drain(..=nl_pos);
+          if let Some(ref sess) = script_stream {
+            match sess.parse_line(line, stream_state.clone(), sandbox_ctx.clone()).await {
+              Ok(Some(res)) => {
+                if let Some(next_st) = res.state {
+                  stream_state = next_st;
+                }
+                if apply_sandbox_kv_updates(&mut kv_map, &res.kv_set) {
+                  kv_dirty = true;
+                }
+                if res.retry_after_refresh && !auth_refreshed {
+                  needs_retry_refresh = true;
+                  break 'stream_loop;
+                }
+                if let Some(msg) = res.needs_auth {
+                  return ProtocolOutcome::NeedsAuth(msg);
+                }
+                if let Some(err_txt) = res.error {
+                  return ProtocolOutcome::FallbackWebView(err_txt);
+                }
+                if let Some(tid) = res.thread_id {
+                  out_thread_id = Some(tid);
+                }
+                if let Some(m_url) = res.media_url {
+                  explicit_media_urls.push(m_url);
+                }
+                let mut updated = false;
+                if let Some(th) = res.thinking {
+                  thinking_buf.push_str(&th);
+                  updated = true;
+                }
+                if let Some(delta) = res.delta {
+                  accumulated.push_str(&delta);
+                  updated = true;
+                } else if let Some(full) = res.text {
+                  accumulated = full;
+                  updated = true;
+                }
+                if updated {
+                  if let Some(ref tx) = progress_tx {
+                    let _ = tx.send(format_thinking_and_reply(&thinking_buf, &accumulated));
+                  }
+                }
+                if res.done {
+                  break 'stream_loop;
+                }
+              }
+              Ok(None) => continue,
+              Err(err) => return ProtocolOutcome::FallbackWebView(err),
+            }
+            continue;
+          }
+          let Some(ref send_req) = send_req_opt else {
+            continue;
+          };
+          match parse_stream_line_json(&line, &done_marker) {
+            StreamLineKind::Ignore => continue,
+            StreamLineKind::Done => break 'stream_loop,
+            StreamLineKind::Json(json) => {
+              if let Some(err_txt) = extract_string_by_path(&json, send_req.error_path.as_deref()) {
+                return ProtocolOutcome::FallbackWebView(err_txt);
+              }
+              if let Some(tid) = extract_string_by_path(&json, send_req.thread_id_path.as_deref()) {
+                out_thread_id = Some(tid);
+              }
+              if let Some(m_url) = extract_string_by_path(&json, send_req.media_url_path.as_deref()) {
+                explicit_media_urls.push(m_url);
+              }
+              for (kv_k, kv_path) in &send_req.kv_extract {
+                if let Some(kv_val) = extract_string_by_path(&json, Some(kv_path)) {
+                  kv_map.insert(kv_k.clone(), kv_val);
+                  kv_dirty = true;
+                }
+              }
+              let mut updated = false;
+              if let Some(th) = extract_string_by_path(&json, send_req.thinking_path.as_deref()) {
+                thinking_buf.push_str(&th);
+                updated = true;
+              }
+              if let Some(delta) = extract_string_by_path(&json, send_req.delta_path.as_deref()) {
+                accumulated.push_str(&delta);
+                updated = true;
+              } else if let Some(full) = extract_string_by_path(&json, send_req.text_path.as_deref()) {
+                accumulated = full;
+                updated = true;
+              }
+              if updated {
+                if let Some(ref tx) = progress_tx {
+                  let _ = tx.send(format_thinking_and_reply(&thinking_buf, &accumulated));
+                }
+              }
+            }
+          }
+        }
+      }
+      if !needs_retry_refresh && !buf.trim().is_empty() {
+        if let Some(ref sess) = script_stream {
+          if let Ok(Some(res)) = sess
+            .parse_line(buf.trim_end_matches('\r').to_string(), stream_state, sandbox_ctx)
+            .await
+          {
+            if apply_sandbox_kv_updates(&mut kv_map, &res.kv_set) {
+              kv_dirty = true;
+            }
+            if res.retry_after_refresh && !auth_refreshed {
+              needs_retry_refresh = true;
+            } else if let Some(msg) = res.needs_auth {
+              return ProtocolOutcome::NeedsAuth(msg);
+            } else {
+              if let Some(tid) = res.thread_id {
+                out_thread_id = Some(tid);
+              }
+              if let Some(m_url) = res.media_url {
+                explicit_media_urls.push(m_url);
+              }
+              if let Some(th) = res.thinking {
+                thinking_buf.push_str(&th);
+              }
+              if let Some(delta) = res.delta {
+                accumulated.push_str(&delta);
+              } else if let Some(full) = res.text {
+                accumulated = full;
+              }
+            }
+          }
+        } else if let Some(ref send_req) = send_req_opt {
+          if let StreamLineKind::Json(json) = parse_stream_line_json(&buf, &done_marker) {
+            if let Some(tid) = extract_string_by_path(&json, send_req.thread_id_path.as_deref()) {
+              out_thread_id = Some(tid);
+            }
+            if let Some(m_url) = extract_string_by_path(&json, send_req.media_url_path.as_deref()) {
+              explicit_media_urls.push(m_url);
+            }
+            if let Some(th) = extract_string_by_path(&json, send_req.thinking_path.as_deref()) {
+              thinking_buf.push_str(&th);
+            }
+            if let Some(delta) = extract_string_by_path(&json, send_req.delta_path.as_deref()) {
+              accumulated.push_str(&delta);
+            } else if let Some(full) = extract_string_by_path(&json, send_req.text_path.as_deref()) {
+              accumulated = full;
+            }
+          }
+        }
+      }
+    } else {
+      let final_url = resp.url().to_string();
+      let resp_headers = resp.headers().clone();
+      let raw = resp.text().await.unwrap_or_default();
+      let mut handled_by_script = false;
+      if let Some(ref script) = runtime.protocol_script {
+        let resp_json = build_sandbox_response_json(status_code, &final_url, &resp_headers, &raw);
+        match plugin_codec_sandbox::invoke_hook_json(
+          script.clone(),
+          "parseResponse",
+          vec![resp_json, sandbox_ctx],
+        )
+        .await
+        {
+          Ok(Some(val)) => {
+            let parsed: CodecResponseResult = match serde_json::from_value(val) {
+              Ok(p) => p,
+              Err(e) => {
+                return ProtocolOutcome::FallbackWebView(format!("parseResponse 返回格式无效: {e}"))
+              }
+            };
+            if apply_sandbox_kv_updates(&mut kv_map, &parsed.kv_set) {
+              kv_dirty = true;
+            }
+            if parsed.retry_after_refresh && !auth_refreshed {
+              needs_retry_refresh = true;
+            } else {
+              if let Some(msg) = parsed.needs_auth {
+                return ProtocolOutcome::NeedsAuth(msg);
+              }
+              if let Some(err_txt) = parsed.error {
+                return ProtocolOutcome::FallbackWebView(err_txt);
+              }
+              if let Some(tid) = parsed.thread_id {
+                out_thread_id = Some(tid);
+              }
+              if let Some(m_url) = parsed.media_url {
+                explicit_media_urls.push(m_url);
+              }
+              explicit_media_urls.extend(parsed.media_urls);
+              if let Some(th) = parsed.thinking {
+                thinking_buf = th;
+              }
+              if let Some(txt) = parsed.text {
+                accumulated = txt;
+              }
+              handled_by_script = true;
+            }
+          }
+          Ok(None) => {}
+          Err(err) => return ProtocolOutcome::FallbackWebView(err),
+        }
+      }
+      if !needs_retry_refresh && !handled_by_script {
+        if let Some(ref send_req) = send_req_opt {
+          if let Ok(json) = serde_json::from_str::<Value>(&raw) {
             if let Some(err_txt) = extract_string_by_path(&json, send_req.error_path.as_deref()) {
               return ProtocolOutcome::FallbackWebView(err_txt);
             }
@@ -3496,88 +4582,51 @@ pub async fn send_plugin_protocol_reply(
             for (kv_k, kv_path) in &send_req.kv_extract {
               if let Some(kv_val) = extract_string_by_path(&json, Some(kv_path)) {
                 kv_map.insert(kv_k.clone(), kv_val);
+                kv_dirty = true;
               }
             }
-            let mut updated = false;
             if let Some(th) = extract_string_by_path(&json, send_req.thinking_path.as_deref()) {
-              thinking_buf.push_str(&th);
-              updated = true;
+              thinking_buf = th;
             }
-            if let Some(delta) = extract_string_by_path(&json, send_req.delta_path.as_deref()) {
-              accumulated.push_str(&delta);
-              updated = true;
-            } else if let Some(full) = extract_string_by_path(&json, send_req.text_path.as_deref()) {
-              accumulated = full;
-              updated = true;
-            }
-            if updated {
-              if let Some(ref tx) = progress_tx {
-                let _ = tx.send(format_thinking_and_reply(&thinking_buf, &accumulated));
-              }
+            if let Some(txt) = extract_string_by_path(&json, send_req.text_path.as_deref()) {
+              accumulated = txt;
             }
           }
         }
       }
     }
-    if !buf.trim().is_empty() {
-      if let StreamLineKind::Json(json) = parse_stream_line_json(&buf, done_marker) {
-        if let Some(tid) = extract_string_by_path(&json, send_req.thread_id_path.as_deref()) {
-          out_thread_id = Some(tid);
+
+    if needs_retry_refresh {
+      auth_refreshed = true;
+      match check_plugin_auth(app_data_dir, provider_id, account_uuid, proxy_url, cookie_header).await {
+        ProtocolOutcome::Ok(_) => {
+          kv_map = load_kv_map(app_data_dir, &runtime.record.id, account_uuid);
+          continue 'send_attempt;
         }
-        if let Some(m_url) = extract_string_by_path(&json, send_req.media_url_path.as_deref()) {
-          explicit_media_urls.push(m_url);
-        }
-        if let Some(th) = extract_string_by_path(&json, send_req.thinking_path.as_deref()) {
-          thinking_buf.push_str(&th);
-        }
-        if let Some(delta) = extract_string_by_path(&json, send_req.delta_path.as_deref()) {
-          accumulated.push_str(&delta);
-        } else if let Some(full) = extract_string_by_path(&json, send_req.text_path.as_deref()) {
-          accumulated = full;
+        ProtocolOutcome::NeedsAuth(msg) => return ProtocolOutcome::NeedsAuth(msg),
+        ProtocolOutcome::FallbackWebView(err) => return ProtocolOutcome::FallbackWebView(err),
+        ProtocolOutcome::NeedsApproval { .. } => {
+          return ProtocolOutcome::FallbackWebView("插件登录刷新需要人工确认".to_string());
         }
       }
     }
-  } else {
-    let raw = resp.text().await.unwrap_or_default();
-    if let Ok(json) = serde_json::from_str::<Value>(&raw) {
-      if let Some(err_txt) = extract_string_by_path(&json, send_req.error_path.as_deref()) {
-        return ProtocolOutcome::FallbackWebView(err_txt);
-      }
-      if let Some(tid) = extract_string_by_path(&json, send_req.thread_id_path.as_deref()) {
-        out_thread_id = Some(tid);
-      }
-      if let Some(m_url) = extract_string_by_path(&json, send_req.media_url_path.as_deref()) {
-        explicit_media_urls.push(m_url);
-      }
-      for (kv_k, kv_path) in &send_req.kv_extract {
-        if let Some(kv_val) = extract_string_by_path(&json, Some(kv_path)) {
-          kv_map.insert(kv_k.clone(), kv_val);
-        }
-      }
-      if let Some(th) = extract_string_by_path(&json, send_req.thinking_path.as_deref()) {
-        thinking_buf = th;
-      }
-      if let Some(txt) = extract_string_by_path(&json, send_req.text_path.as_deref()) {
-        accumulated = txt;
-      }
+
+    if kv_dirty && !kv_map.is_empty() {
+      let _ = save_kv_map(app_data_dir, &runtime.record.id, account_uuid, &kv_map);
     }
-  }
 
-  if !send_req.kv_extract.is_empty() && !kv_map.is_empty() {
-    let _ = save_kv_map(app_data_dir, &runtime.record.id, account_uuid, &kv_map);
-  }
+    let final_text = format_thinking_and_reply(&thinking_buf, &accumulated);
+    let media = extract_plugin_reply_media(&accumulated, &explicit_media_urls);
+    if final_text.trim().is_empty() && media.is_empty() {
+      return ProtocolOutcome::FallbackWebView("插件未提取到有效回复内容".to_string());
+    }
 
-  let final_text = format_thinking_and_reply(&thinking_buf, &accumulated);
-  let media = extract_plugin_reply_media(&accumulated, &explicit_media_urls);
-  if final_text.trim().is_empty() && media.is_empty() {
-    return ProtocolOutcome::FallbackWebView("插件未提取到有效回复内容".to_string());
+    return ProtocolOutcome::Ok(ProtocolReply {
+      text: final_text,
+      media,
+      thread_url: out_thread_id,
+    });
   }
-
-  ProtocolOutcome::Ok(ProtocolReply {
-    text: final_text,
-    media,
-    thread_url: out_thread_id,
-  })
 }
 
 #[cfg(test)]
@@ -3758,6 +4807,7 @@ mod tests {
 
     let file_ids = vec!["file-1".to_string(), "file-2".to_string()];
     let file_urls = vec!["https://cdn.example.com/1.png".to_string()];
+    let empty_settings = HashMap::new();
     let vars = TemplateVars {
       prompt: "hello \"world\"",
       thread_id: "thr-9",
@@ -3768,6 +4818,7 @@ mod tests {
       uploaded_file_urls: &file_urls,
       granted_cookies: &granted,
       kv: &kv,
+      settings: &empty_settings,
     };
 
     let body_tpl = serde_json::json!({
@@ -3813,6 +4864,7 @@ mod tests {
       uploaded_file_urls: &[],
       granted_cookies: &granted,
       kv: &kv,
+      settings: &empty_settings,
     };
     let rendered_inj = render_template_string("msg={{prompt}}&tok={{cookie.ds_csrf}}", &inj_vars);
     assert_eq!(
@@ -3826,12 +4878,22 @@ mod tests {
     let plugin_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/community.gemini");
     let extracted = parse_dev_directory_package(&plugin_dir).unwrap();
     assert_eq!(extracted.manifest.id, "community.gemini");
-    assert_eq!(extracted.manifest.mode, "web");
+    assert_eq!(extracted.manifest.mode, "protocol");
     assert!(extracted
       .icon_data_url
       .as_deref()
       .is_some_and(|s| s.starts_with("data:image/svg+xml;base64,")));
-    assert!(extracted.raw_files.contains_key("adapter.json"));
+    assert!(!extracted.raw_files.contains_key("adapter.json"));
+    assert!(extracted.raw_files.contains_key("protocol.js"));
+    assert!(extracted.manifest.auth.require_fingerprint_browser);
+
+    let script = String::from_utf8(extracted.raw_files.get("protocol.js").unwrap().clone()).unwrap();
+    let hooks = plugin_codec_sandbox::validate_codec_script(&script).unwrap();
+    assert!(hooks.build_check_auth_request);
+    assert!(hooks.parse_check_auth_response);
+    assert!(hooks.build_send_request);
+    assert!(hooks.parse_stream_line);
+    assert!(hooks.parse_response);
 
     let tmp_dir = std::env::temp_dir().join(format!("maam-plg-gem-{}", Uuid::new_v4().simple()));
     fs::create_dir_all(&tmp_dir).unwrap();
@@ -3846,6 +4908,9 @@ mod tests {
       &ProviderId::from_plugin_id("community.gemini").unwrap()
     )
     .is_some());
+    assert!(is_protocol_capable(
+      &ProviderId::from_plugin_id("community.gemini").unwrap()
+    ));
     let _ = fs::remove_dir_all(&tmp_dir);
   }
 }

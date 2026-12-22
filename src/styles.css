@@ -15580,3 +15580,148 @@ body.wx-split-dragging {
 :root[data-theme="dark"] .plugin-perm-host-chip {
   background: rgba(255, 255, 255, 0.1);
 }
+
+.plugin-fp-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--wx-card-bg, #ffffff);
+}
+
+.plugin-fp-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 56px 8px 14px;
+  border-bottom: 1px solid var(--wx-border, rgba(15, 23, 42, 0.08));
+  background: var(--wx-card-bg, #ffffff);
+  flex-shrink: 0;
+}
+
+.wx-stage-primary.has-split-corner-btn .plugin-fp-toolbar {
+  padding-right: 96px;
+}
+
+.plugin-fp-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.plugin-fp-toolbar-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plugin-fp-toolbar-sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--wx-text-sub, #64748b);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+.plugin-fp-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.plugin-fp-mount,
+.plugin-fp-browser {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.plugin-fp-popup-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: color-mix(in srgb, var(--primary, #2563eb) 9%, var(--wx-card-bg, #ffffff));
+  border-bottom: 1px solid color-mix(in srgb, var(--primary, #2563eb) 24%, var(--wx-border, rgba(15, 23, 42, 0.08)));
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.plugin-fp-popup-bar[hidden] {
+  display: none;
+}
+
+.plugin-fp-popup-label {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plugin-fp-surface {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  background: #ffffff;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.plugin-fp-surface img,
+.plugin-fp-notice {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.plugin-fp-surface img {
+  object-fit: contain;
+  object-position: left top;
+}
+
+.plugin-fp-notice:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  background: var(--wx-card-bg, #ffffff);
+  color: var(--wx-text-sub, #64748b);
+  pointer-events: auto;
+}
+
+#plugin-fp-input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 20px;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  resize: none;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 2;
+}

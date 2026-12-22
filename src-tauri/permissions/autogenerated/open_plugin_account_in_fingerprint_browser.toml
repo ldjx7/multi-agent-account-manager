@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-plugin-account-in-fingerprint-browser"
+description = "Enables the open_plugin_account_in_fingerprint_browser command without any pre-configured scope."
+commands.allow = ["open_plugin_account_in_fingerprint_browser"]
+
+[[permission]]
+identifier = "deny-open-plugin-account-in-fingerprint-browser"
+description = "Denies the open_plugin_account_in_fingerprint_browser command without any pre-configured scope."
+commands.deny = ["open_plugin_account_in_fingerprint_browser"]

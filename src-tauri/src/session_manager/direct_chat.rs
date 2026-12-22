@@ -316,7 +316,9 @@ impl SessionManager {
   pub(super) fn uses_native_direct_stage(acc: &AccountRecord) -> bool {
     acc.provider_id.is_cue()
       || acc.provider_id.is_dot()
-      || (acc.provider_id.is_plugin() && crate::agent_plugins::is_protocol_capable(&acc.provider_id))
+      || (acc.provider_id.is_plugin()
+        && (crate::agent_plugins::is_protocol_capable(&acc.provider_id)
+          || crate::agent_plugins::requires_fingerprint_browser(&acc.provider_id)))
       || (acc.provider_id.is_xiaodou() && (!cfg!(desktop) || acc.lightweight_chat))
       || (acc.auth_state == AuthState::Authenticated
         && (acc.provider_id.is_hark() || acc.provider_id.is_muse())

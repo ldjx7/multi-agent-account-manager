@@ -3059,6 +3059,7 @@ impl SessionManager {
         || provider_id.is_xiaodou()
         || provider_id.is_dot()
         || crate::agent_plugins::is_protocol_capable(&provider_id)
+        || crate::agent_plugins::requires_fingerprint_browser(&provider_id)
       {
         return Ok(());
       }

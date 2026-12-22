@@ -4090,6 +4090,7 @@ pub async fn send_and_stream_reply_with_meta(
   first
 }
 
+#[allow(dead_code)]
 pub async fn send_and_stream_reply_for_studio(
   profile_dir: &Path,
   proxy_url: Option<&Url>,

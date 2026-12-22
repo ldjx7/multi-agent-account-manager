@@ -13,6 +13,7 @@ mod mcp_bridge;
 mod note_agent;
 mod observability;
 mod platform;
+mod plugin_codec_sandbox;
 mod protocol_client;
 mod protocol_cue;
 mod protocol_dot;
@@ -3012,13 +3013,154 @@ async fn get_special_thanks(force: Option<bool>) -> Result<updater::SpecialThank
 
 #[tauri::command]
 async fn get_agent_plugins_snapshot(
+  app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
   webview: tauri::Webview,
 ) -> Result<agent_plugins::AgentPluginsSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以查看插件列表".to_string());
   }
-  Ok(mgr.get_agent_plugins_snapshot().await)
+  Ok(mgr.get_agent_plugins_snapshot(&app).await)
+}
+
+#[tauri::command]
+async fn pick_agent_plugin_package(
+  app: AppHandle,
+  webview: tauri::Webview,
+) -> Result<Option<String>, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以选择插件包文件".to_string());
+  }
+  #[cfg(desktop)]
+  {
+    use tauri_plugin_dialog::DialogExt;
+
+    let dialog = app
+      .dialog()
+      .file()
+      .set_parent(&webview.window())
+      .add_filter("Agent 插件包", &["dhpkg", "json"]);
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    dialog.pick_file(move |path| {
+      let _ = sender.send(path);
+    });
+    receiver
+      .await
+      .map_err(|_| "无法打开文件选择器".to_string())?
+      .map(|path| {
+        path
+          .into_path()
+          .map_err(|err| err.to_string())?
+          .into_os_string()
+          .into_string()
+          .map_err(|_| "插件包路径包含不支持的字符".to_string())
+      })
+      .transpose()
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = app;
+    Err("当前平台不支持浏览本地插件文件".to_string())
+  }
+}
+
+#[tauri::command]
+async fn pick_agent_plugin_directory(
+  app: AppHandle,
+  webview: tauri::Webview,
+  current_directory: Option<std::path::PathBuf>,
+) -> Result<Option<String>, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以选择插件开发目录".to_string());
+  }
+  #[cfg(desktop)]
+  {
+    use tauri_plugin_dialog::DialogExt;
+
+    let mut dialog = app.dialog().file().set_parent(&webview.window());
+    if let Some(directory) = current_directory.filter(|path| path.is_absolute() && path.is_dir()) {
+      dialog = dialog.set_directory(directory);
+    }
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    dialog.pick_folder(move |path| {
+      let _ = sender.send(path);
+    });
+    receiver
+      .await
+      .map_err(|_| "无法打开目录选择器".to_string())?
+      .map(|path| {
+        path
+          .into_path()
+          .map_err(|err| err.to_string())?
+          .into_os_string()
+          .into_string()
+          .map_err(|_| "插件目录路径包含不支持的字符".to_string())
+      })
+      .transpose()
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = (app, current_directory);
+    Err("当前平台不支持浏览本地插件目录".to_string())
+  }
+}
+
+#[tauri::command]
+async fn get_plugin_fingerprint_env_status(
+  app: AppHandle,
+  webview: tauri::Webview,
+) -> Result<agent_plugins::PluginFingerprintEnvStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以查询指纹浏览器环境".to_string());
+  }
+  Ok(extensions::get_plugin_fingerprint_env_status(&app).await)
+}
+
+#[tauri::command]
+async fn download_plugin_fingerprint_kernel(
+  app: AppHandle,
+  webview: tauri::Webview,
+) -> Result<agent_plugins::PluginFingerprintEnvStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以下载指纹浏览器内核".to_string());
+  }
+  extensions::download_plugin_fingerprint_kernel(&app).await
+}
+
+#[tauri::command]
+async fn open_plugin_account_in_fingerprint_browser(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+) -> Result<agent_plugins::PluginFingerprintLaunchResult, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以启动指纹容器".to_string());
+  }
+  extensions::open_plugin_account_in_fingerprint_browser(&app, &mgr, &provider_id, &uuid).await
+}
+
+#[tauri::command]
+async fn sync_plugin_account_fingerprint_cookies(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+) -> Result<(ManagerSnapshot, usize), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以同步指纹容器 Cookie".to_string());
+  }
+  let count = extensions::sync_plugin_account_cookies_from_fingerprint_browser(
+    &app,
+    &mgr,
+    &provider_id,
+    &uuid,
+  )
+  .await?;
+  let snap = mgr.get_snapshot().await;
+  Ok((snap, count))
 }
 
 #[tauri::command]
@@ -3092,6 +3234,36 @@ async fn set_plugin_account_api_key(
   }
   mgr
     .set_plugin_account_api_key(&app, &provider_id, &uuid, &api_key)
+    .await
+}
+
+#[tauri::command]
+async fn get_plugin_account_settings(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+) -> Result<agent_plugins::PluginAccountSettingsSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以读取插件账号配置".to_string());
+  }
+  mgr.get_plugin_account_settings(&provider_id, &uuid).await
+}
+
+#[tauri::command]
+async fn save_plugin_account_settings(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+  values: std::collections::HashMap<String, String>,
+  clear_secrets: Option<Vec<String>>,
+) -> Result<agent_plugins::PluginAccountSettingsSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以保存插件账号配置".to_string());
+  }
+  mgr
+    .save_plugin_account_settings(&provider_id, &uuid, values, clear_secrets.unwrap_or_default())
     .await
 }
 
@@ -3326,6 +3498,7 @@ fn try_forward_cue_callback_from_cli() -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+  #[allow(deprecated)]
   let _ = rustls::crypto::ring::default_provider().install_default();
   #[cfg(desktop)]
   if try_forward_cue_callback_from_cli() {
@@ -3739,11 +3912,19 @@ pub fn run() {
       export_diagnostic_bundle,
       submit_diagnostic_report,
       get_agent_plugins_snapshot,
+      pick_agent_plugin_package,
+      pick_agent_plugin_directory,
+      get_plugin_fingerprint_env_status,
+      download_plugin_fingerprint_kernel,
+      open_plugin_account_in_fingerprint_browser,
+      sync_plugin_account_fingerprint_cookies,
       fetch_plugin_market_index,
       install_agent_plugin_from_market,
       preview_local_agent_plugin,
       preview_dev_agent_plugin,
       set_plugin_account_api_key,
+      get_plugin_account_settings,
+      save_plugin_account_settings,
       import_agent_plugin_package,
       mount_dev_agent_plugin,
       reload_dev_agent_plugin,

@@ -1107,6 +1107,7 @@ impl BrowserBridgeRuntime {
     })
   }
 
+  #[allow(dead_code)]
   fn latest_live_session(&self) -> Option<Arc<ClientSession>> {
     self.live_sessions.lock().ok().and_then(|map| {
       map
@@ -1116,6 +1117,7 @@ impl BrowserBridgeRuntime {
     })
   }
 
+  #[allow(dead_code)]
   pub fn has_connected_client(&self) -> bool {
     self
       .live_sessions

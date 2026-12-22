@@ -767,6 +767,7 @@ async fn connect_upstream(upstream: &url::Url) -> Result<Box<dyn ProxyStream>, S
   let handshake = async {
     static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
     let config = CONFIG.get_or_init(|| {
+      #[allow(deprecated)]
       let _ = rustls::crypto::ring::default_provider().install_default();
       let mut roots = rustls::RootCertStore::empty();
       roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -776,9 +777,9 @@ async fn connect_upstream(upstream: &url::Url) -> Result<Box<dyn ProxyStream>, S
           let _ = roots.add(cert);
         }
       }
-      let mut cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-      ))
+      #[allow(deprecated)]
+      let ring_provider = Arc::new(rustls::crypto::ring::default_provider());
+      let mut cfg = rustls::ClientConfig::builder_with_provider(ring_provider)
       .with_safe_default_protocol_versions()
       .expect("valid TLS versions")
       .with_root_certificates(roots)

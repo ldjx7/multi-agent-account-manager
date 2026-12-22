@@ -1065,6 +1065,7 @@ impl ImChannelRuntime {
     }
   }
 
+  #[allow(dead_code)]
   pub async fn push_to_bound_group_channels(
     &self,
     configs: &[ImChannelConfig],

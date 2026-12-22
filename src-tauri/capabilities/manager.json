@@ -178,6 +178,14 @@
     "allow-remove-third-party-plugin-source",
     "allow-preview-local-agent-plugin",
     "allow-preview-dev-agent-plugin",
-    "allow-set-plugin-account-api-key"
+    "allow-set-plugin-account-api-key",
+    "allow-pick-agent-plugin-package",
+    "allow-pick-agent-plugin-directory",
+    "allow-get-plugin-fingerprint-env-status",
+    "allow-download-plugin-fingerprint-kernel",
+    "allow-open-plugin-account-in-fingerprint-browser",
+    "allow-sync-plugin-account-fingerprint-cookies",
+    "allow-get-plugin-account-settings",
+    "allow-save-plugin-account-settings"
   ]
 }

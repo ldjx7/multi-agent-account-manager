@@ -3941,9 +3941,36 @@ impl SessionManager {
     self.emit_snapshot(app, &snap);
   }
 
-  pub async fn get_agent_plugins_snapshot(&self) -> crate::agent_plugins::AgentPluginsSnapshot {
+  #[cfg_attr(not(all(desktop, has_local_extensions)), allow(dead_code))]
+  pub async fn get_account_record(
+    &self,
+    provider_id: &ProviderId,
+    uuid: &str,
+  ) -> Option<AccountRecord> {
+    let locked = self.inner.lock().await;
+    locked
+      .store
+      .accounts
+      .iter()
+      .find(|a| &a.provider_id == provider_id && a.uuid == uuid)
+      .cloned()
+  }
+
+  async fn with_pro_plugin_flags(
+    app: &AppHandle,
+    mut snap: crate::agent_plugins::AgentPluginsSnapshot,
+  ) -> crate::agent_plugins::AgentPluginsSnapshot {
+    snap.fingerprint_browser_available =
+      crate::extensions::is_fingerprint_browser_available(app).await;
+    snap
+  }
+
+  pub async fn get_agent_plugins_snapshot(
+    &self,
+    app: &AppHandle,
+  ) -> crate::agent_plugins::AgentPluginsSnapshot {
     let dir = self.app_data_dir().await;
-    crate::agent_plugins::get_plugins_snapshot(&dir)
+    Self::with_pro_plugin_flags(app, crate::agent_plugins::get_plugins_snapshot(&dir)).await
   }
 
   pub async fn fetch_plugin_market_index(
@@ -3969,7 +3996,7 @@ impl SessionManager {
     let dir = self.app_data_dir().await;
     let res = crate::agent_plugins::install_plugin_from_market(&dir, plugin_id, source_url, granted).await?;
     self.broadcast_after_plugin_change(app).await;
-    Ok(res)
+    Ok(Self::with_pro_plugin_flags(app, res).await)
   }
 
   pub async fn preview_local_agent_plugin(
@@ -4013,6 +4040,40 @@ impl SessionManager {
       .await
   }
 
+  pub async fn get_plugin_account_settings(
+    &self,
+    raw_provider: &str,
+    raw_uuid: &str,
+  ) -> Result<crate::agent_plugins::PluginAccountSettingsSnapshot, String> {
+    let provider_id = ProviderId::parse(raw_provider)
+      .filter(|p| p.is_plugin())
+      .ok_or_else(|| "无效的插件服务标识".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let dir = self.app_data_dir().await;
+    crate::agent_plugins::get_plugin_account_settings(&dir, &provider_id, &uuid)
+  }
+
+  pub async fn save_plugin_account_settings(
+    &self,
+    raw_provider: &str,
+    raw_uuid: &str,
+    values: HashMap<String, String>,
+    clear_secrets: Vec<String>,
+  ) -> Result<crate::agent_plugins::PluginAccountSettingsSnapshot, String> {
+    let provider_id = ProviderId::parse(raw_provider)
+      .filter(|p| p.is_plugin())
+      .ok_or_else(|| "无效的插件服务标识".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let dir = self.app_data_dir().await;
+    crate::agent_plugins::save_plugin_account_settings(
+      &dir,
+      &provider_id,
+      &uuid,
+      values,
+      clear_secrets,
+    )
+  }
+
   pub async fn import_agent_plugin_package(
     &self,
     app: &AppHandle,
@@ -4022,7 +4083,7 @@ impl SessionManager {
     let dir = self.app_data_dir().await;
     let res = crate::agent_plugins::import_local_plugin_package(&dir, file_path, granted)?;
     self.broadcast_after_plugin_change(app).await;
-    Ok(res)
+    Ok(Self::with_pro_plugin_flags(app, res).await)
   }
 
   pub async fn mount_dev_agent_plugin(
@@ -4034,7 +4095,7 @@ impl SessionManager {
     let dir = self.app_data_dir().await;
     let res = crate::agent_plugins::mount_dev_plugin_directory(&dir, dir_path, granted)?;
     self.broadcast_after_plugin_change(app).await;
-    Ok(res)
+    Ok(Self::with_pro_plugin_flags(app, res).await)
   }
 
   pub async fn reload_dev_agent_plugin(
@@ -4045,7 +4106,7 @@ impl SessionManager {
     let dir = self.app_data_dir().await;
     let res = crate::agent_plugins::reload_dev_plugin(&dir, plugin_id)?;
     self.broadcast_after_plugin_change(app).await;
-    Ok(res)
+    Ok(Self::with_pro_plugin_flags(app, res).await)
   }
 
   pub async fn set_agent_plugin_enabled(
@@ -4057,7 +4118,7 @@ impl SessionManager {
     let dir = self.app_data_dir().await;
     let res = crate::agent_plugins::set_plugin_enabled(&dir, plugin_id, enabled)?;
     self.broadcast_after_plugin_change(app).await;
-    Ok(res)
+    Ok(Self::with_pro_plugin_flags(app, res).await)
   }
 
   pub async fn uninstall_agent_plugin(
@@ -4068,7 +4129,7 @@ impl SessionManager {
     let dir = self.app_data_dir().await;
     let res = crate::agent_plugins::uninstall_plugin(&dir, plugin_id)?;
     self.broadcast_after_plugin_change(app).await;
-    Ok(res)
+    Ok(Self::with_pro_plugin_flags(app, res).await)
   }
 
   pub async fn upsert_third_party_plugin_source(

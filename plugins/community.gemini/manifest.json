@@ -1,17 +1,61 @@
 {
   "schema": "dap/1",
   "id": "community.gemini",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "Gemini · Google",
   "shortName": "Gemini",
-  "description": "Google Gemini 网页隔离适配插件，支持桌面端与移动端",
+  "description": "Google Gemini 协议直连插件（必须使用指纹浏览器隔离登录以防风控，禁止内嵌 WebView）",
   "author": {
     "name": "community"
   },
-  "mode": "web",
+  "mode": "protocol",
   "platforms": ["desktop", "android", "ios"],
   "entryUrl": "https://gemini.google.com/app",
+  "capabilities": ["fingerprint_browser"],
   "icon": "icon.svg",
+  "ui": {
+    "iconFullBleed": true,
+    "accentColor": "#4E8DF7",
+    "pinToSidebar": true
+  },
+  "auth": {
+    "type": "webview_cookie",
+    "loginUrl": "https://gemini.google.com/app",
+    "requiredCookieNames": ["__Secure-1PSID"],
+    "requireFingerprintBrowser": true
+  },
+  "settingsSchema": [
+    {
+      "key": "model",
+      "label": "模型版本",
+      "type": "select",
+      "default": "default",
+      "description": "默认自动走账号可用模型；切换特定模型需对应账号具备权限",
+      "options": [
+        { "value": "default", "label": "默认（自动）" },
+        { "value": "gemini-2.5-flash", "label": "Gemini 2.5 Flash" },
+        { "value": "gemini-2.5-pro", "label": "Gemini 2.5 Pro" },
+        { "value": "gemini-3.0-pro", "label": "Gemini 3.0 Pro" }
+      ]
+    },
+    {
+      "key": "showThoughts",
+      "label": "显示思考过程",
+      "type": "boolean",
+      "default": true,
+      "description": "当 Gemini 返回深度思考内容时以折叠块展示"
+    },
+    {
+      "key": "language",
+      "label": "接口语言",
+      "type": "select",
+      "default": "zh-CN",
+      "options": [
+        { "value": "zh-CN", "label": "简体中文 (zh-CN)" },
+        { "value": "en", "label": "English (en)" }
+      ]
+    }
+  ],
   "permissions": {
     "allowedHosts": [
       "gemini.google.com",

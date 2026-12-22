@@ -171,6 +171,14 @@ const APP_COMMANDS: &[&str] = &[
   "preview_local_agent_plugin",
   "preview_dev_agent_plugin",
   "set_plugin_account_api_key",
+  "pick_agent_plugin_package",
+  "pick_agent_plugin_directory",
+  "get_plugin_fingerprint_env_status",
+  "download_plugin_fingerprint_kernel",
+  "open_plugin_account_in_fingerprint_browser",
+  "sync_plugin_account_fingerprint_cookies",
+  "get_plugin_account_settings",
+  "save_plugin_account_settings",
 ];
 
 fn inject_local_build_env() {

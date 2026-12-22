@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-download-plugin-fingerprint-kernel"
+description = "Enables the download_plugin_fingerprint_kernel command without any pre-configured scope."
+commands.allow = ["download_plugin_fingerprint_kernel"]
+
+[[permission]]
+identifier = "deny-download-plugin-fingerprint-kernel"
+description = "Denies the download_plugin_fingerprint_kernel command without any pre-configured scope."
+commands.deny = ["download_plugin_fingerprint_kernel"]

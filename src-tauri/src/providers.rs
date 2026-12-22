@@ -153,6 +153,36 @@ pub fn is_valid_plugin_id(plugin_id: &str) -> bool {
   ns_ok && slug_ok
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSettingOption {
+  pub value: String,
+  pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSettingField {
+  pub key: String,
+  pub label: String,
+  #[serde(default = "default_plugin_setting_field_type", rename = "type")]
+  pub field_type: String,
+  #[serde(default)]
+  pub description: String,
+  #[serde(default)]
+  pub placeholder: String,
+  #[serde(default)]
+  pub default_value: Option<String>,
+  #[serde(default)]
+  pub required: bool,
+  #[serde(default)]
+  pub options: Vec<PluginSettingOption>,
+}
+
+fn default_plugin_setting_field_type() -> String {
+  "text".to_string()
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderInfo {
@@ -175,8 +205,24 @@ pub struct ProviderInfo {
   pub plugin_auth_type: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub login_url: Option<String>,
+  #[serde(default)]
+  pub prefers_fingerprint_browser: bool,
+  #[serde(default)]
+  pub require_fingerprint_browser: bool,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub icon_data_url: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub icon_dark_data_url: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub icon_full_bleed: Option<bool>,
+  #[serde(default)]
+  pub icon_mono_dark: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub accent_color: Option<String>,
+  #[serde(default)]
+  pub pin_to_sidebar: bool,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub plugin_settings_schema: Vec<PluginSettingField>,
 }
 
 #[derive(Debug, Clone)]
@@ -219,7 +265,15 @@ fn builtin_web_provider(id: &str, name: &str, entry: &str, allowed_hosts: &[&str
       plugin_mode: None,
       plugin_auth_type: None,
       login_url: None,
+      prefers_fingerprint_browser: false,
+      require_fingerprint_browser: false,
       icon_data_url: None,
+      icon_dark_data_url: None,
+      icon_full_bleed: None,
+      icon_mono_dark: false,
+      accent_color: None,
+      pin_to_sidebar: false,
+      plugin_settings_schema: Vec::new(),
     },
     allowed_hosts: allowed_hosts.iter().map(ToString::to_string).collect(),
     cookie_hosts_override: None,
@@ -247,7 +301,15 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         plugin_mode: None,
         plugin_auth_type: None,
         login_url: None,
+        prefers_fingerprint_browser: false,
+      require_fingerprint_browser: false,
         icon_data_url: None,
+      icon_dark_data_url: None,
+      icon_full_bleed: None,
+      icon_mono_dark: false,
+      accent_color: None,
+      pin_to_sidebar: false,
+      plugin_settings_schema: Vec::new(),
       },
       allowed_hosts: vec![
         "muse.ai".to_string(),
@@ -306,7 +368,15 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         plugin_mode: None,
         plugin_auth_type: None,
         login_url: None,
+        prefers_fingerprint_browser: false,
+      require_fingerprint_browser: false,
         icon_data_url: None,
+      icon_dark_data_url: None,
+      icon_full_bleed: None,
+      icon_mono_dark: false,
+      accent_color: None,
+      pin_to_sidebar: false,
+      plugin_settings_schema: Vec::new(),
       },
       allowed_hosts: vec![
         "app.hark.com".to_string(),
@@ -349,7 +419,15 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         plugin_mode: None,
         plugin_auth_type: None,
         login_url: None,
+        prefers_fingerprint_browser: false,
+      require_fingerprint_browser: false,
         icon_data_url: None,
+      icon_dark_data_url: None,
+      icon_full_bleed: None,
+      icon_mono_dark: false,
+      accent_color: None,
+      pin_to_sidebar: false,
+      plugin_settings_schema: Vec::new(),
       },
       allowed_hosts: vec![
         "cue.im".to_string(),
@@ -385,7 +463,15 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         plugin_mode: None,
         plugin_auth_type: None,
         login_url: None,
+        prefers_fingerprint_browser: false,
+      require_fingerprint_browser: false,
         icon_data_url: None,
+      icon_dark_data_url: None,
+      icon_full_bleed: None,
+      icon_mono_dark: false,
+      accent_color: None,
+      pin_to_sidebar: false,
+      plugin_settings_schema: Vec::new(),
       },
       allowed_hosts: vec![
         "doubao.com".to_string(),
@@ -427,7 +513,15 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
         plugin_mode: None,
         plugin_auth_type: None,
         login_url: None,
+        prefers_fingerprint_browser: false,
+      require_fingerprint_browser: false,
         icon_data_url: None,
+      icon_dark_data_url: None,
+      icon_full_bleed: None,
+      icon_mono_dark: false,
+      accent_color: None,
+      pin_to_sidebar: false,
+      plugin_settings_schema: Vec::new(),
       },
       allowed_hosts: vec![
         "chatgpt.com".to_string(),
@@ -509,7 +603,15 @@ pub fn sync_custom_providers(records: &[crate::storage::CustomProviderRecord]) {
           plugin_mode: None,
           plugin_auth_type: None,
           login_url: None,
+          prefers_fingerprint_browser: false,
+      require_fingerprint_browser: false,
           icon_data_url: None,
+      icon_dark_data_url: None,
+      icon_full_bleed: None,
+      icon_mono_dark: false,
+      accent_color: None,
+      pin_to_sidebar: false,
+      plugin_settings_schema: Vec::new(),
         },
         allowed_hosts: allowed,
         cookie_hosts_override: None,

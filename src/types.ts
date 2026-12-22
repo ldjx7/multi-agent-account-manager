@@ -7,6 +7,34 @@ export interface AccountKey {
   uuid: string;
 }
 
+export interface PluginSettingOption {
+  value: string;
+  label: string;
+}
+
+export interface PluginSettingField {
+  key: string;
+  label: string;
+  type: "text" | "secret" | "select" | "boolean" | "number" | string;
+  description?: string;
+  placeholder?: string;
+  defaultValue?: string | null;
+  required?: boolean;
+  options?: PluginSettingOption[];
+}
+
+export interface PluginUiConfig {
+  iconFullBleed?: boolean | null;
+  iconMonoDark?: boolean;
+  accentColor?: string | null;
+  pinToSidebar?: boolean;
+}
+
+export interface PluginAccountSettingsSnapshot {
+  values: Record<string, string>;
+  secretConfigured: string[];
+}
+
 export interface ProviderInfo {
   id: ProviderId;
   name: string;
@@ -22,7 +50,15 @@ export interface ProviderInfo {
   pluginMode?: string | null;
   pluginAuthType?: string | null;
   loginUrl?: string | null;
+  prefersFingerprintBrowser?: boolean;
+  requireFingerprintBrowser?: boolean;
   iconDataUrl?: string | null;
+  iconDarkDataUrl?: string | null;
+  iconFullBleed?: boolean | null;
+  iconMonoDark?: boolean;
+  accentColor?: string | null;
+  pinToSidebar?: boolean;
+  pluginSettingsSchema?: PluginSettingField[];
 }
 
 export type CloudSyncProvider =
@@ -1012,6 +1048,7 @@ export interface PluginAuthConfig {
   callbackOrigins: string[];
   requiredCookieNames: string[];
   readableCookieNames: string[];
+  requireFingerprintBrowser?: boolean;
 }
 
 export interface PluginPermissions {
@@ -1035,6 +1072,10 @@ export interface AgentPluginManifest {
   mode: "web" | "protocol" | "local_bridge";
   entryUrl: string;
   homepageUrl?: string | null;
+  icon?: string | null;
+  iconDark?: string | null;
+  ui?: PluginUiConfig;
+  settingsSchema?: PluginSettingField[];
   capabilities: string[];
   auth: PluginAuthConfig;
   permissions: PluginPermissions;
@@ -1056,6 +1097,8 @@ export interface InstalledAgentPlugin {
   grantedReadableCookies: string[];
   grantedLocalBridge: boolean;
   iconDataUrl?: string | null;
+  iconDarkDataUrl?: string | null;
+  hasProtocolScript?: boolean;
   installedAtMs: number;
   platformSupported: boolean;
   manifest: AgentPluginManifest;
@@ -1075,6 +1118,7 @@ export interface PluginMarketItem {
   downloadUrl?: string | null;
   sha256?: string | null;
   entryUrl: string;
+  capabilities?: string[];
   auth: PluginAuthConfig;
   permissions: PluginPermissions;
   author: PluginAuthor;
@@ -1111,8 +1155,25 @@ export interface AgentPluginsSnapshot {
   platform: string;
   allowUnverifiedPlugins: boolean;
   officialMarketConfigured: boolean;
+  fingerprintBrowserAvailable?: boolean;
   installed: InstalledAgentPlugin[];
   sources: ThirdPartyPluginSource[];
+}
+
+export interface PluginFingerprintEnvStatus {
+  proEnabled: boolean;
+  licenseActive: boolean;
+  kernelInstalled: boolean;
+  isFingerprintChromium: boolean;
+  kernelLabel?: string | null;
+  reason?: string | null;
+}
+
+export interface PluginFingerprintLaunchResult {
+  slotId: string;
+  profileName: string;
+  targetUrl: string;
+  tabId?: string;
 }
 
 export interface GrantedPluginPermissions {
@@ -1131,6 +1192,9 @@ export interface LocalPluginPreview {
   cookieHosts: string[];
   readableCookieNames: string[];
   allowLocalBridge: boolean;
+  prefersFingerprintBrowser?: boolean;
+  hasProtocolScript?: boolean;
+  settingsFieldCount?: number;
   platformSupported: boolean;
   alreadyInstalledVersion?: string | null;
   addedAllowedHosts: string[];
