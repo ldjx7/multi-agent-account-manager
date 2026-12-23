@@ -443,7 +443,7 @@ pub(crate) fn validate_protocol_script_bytes(bytes: &[u8]) -> Result<(), String>
   }
   let text =
     std::str::from_utf8(bytes).map_err(|_| "protocol.js 必须是 UTF-8 文本".to_string())?;
-  let _ = plugin_codec_sandbox::validate_codec_script(text)?;
+  let _ = sandbox::validate_codec_script(text)?;
   Ok(())
 }
 

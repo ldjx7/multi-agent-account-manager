@@ -13,7 +13,6 @@ mod mcp_bridge;
 mod note_agent;
 mod observability;
 mod platform;
-mod plugin_codec_sandbox;
 mod protocol_client;
 mod protocol_cue;
 mod protocol_dot;

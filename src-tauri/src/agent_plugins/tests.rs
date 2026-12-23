@@ -255,7 +255,7 @@ fn load_bundled_gemini_plugin_package() {
   assert!(extracted.manifest.auth.require_fingerprint_browser);
 
   let script = String::from_utf8(extracted.raw_files.get("protocol.js").unwrap().clone()).unwrap();
-  let hooks = plugin_codec_sandbox::validate_codec_script(&script).unwrap();
+  let hooks = sandbox::validate_codec_script(&script).unwrap();
   assert!(hooks.build_check_auth_request);
   assert!(hooks.parse_check_auth_response);
   assert!(hooks.build_send_request);

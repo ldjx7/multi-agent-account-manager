@@ -1,5 +1,6 @@
-use crate::plugin_codec_sandbox::{
-  self, AsyncStreamCodecSession, CodecCheckAuthResult, CodecHttpRequestPlan, CodecQuotaResult,
+pub(crate) mod sandbox;
+use self::sandbox::{
+  AsyncStreamCodecSession, CodecCheckAuthResult, CodecHttpRequestPlan, CodecQuotaResult,
   CodecResponseResult,
 };
 use crate::protocol_client::{DirectUploadAttachment, ProtocolOutcome, ProtocolReply};

@@ -145,7 +145,7 @@ pub async fn check_plugin_auth(
   let mut kv_dirty = false;
 
   let script_plan: Option<CodecHttpRequestPlan> = if let Some(ref script) = runtime.protocol_script {
-    match plugin_codec_sandbox::invoke_hook_json(
+    match sandbox::invoke_hook_json(
       script.clone(),
       "buildCheckAuthRequest",
       vec![sandbox_ctx.clone()],
@@ -259,7 +259,7 @@ pub async fn check_plugin_auth(
 
   if let Some(ref script) = runtime.protocol_script {
     let resp_json = build_sandbox_response_json(status_code, &final_url, &resp_headers, &raw);
-    match plugin_codec_sandbox::invoke_hook_json(
+    match sandbox::invoke_hook_json(
       script.clone(),
       "parseCheckAuthResponse",
       vec![resp_json, sandbox_ctx],
@@ -398,7 +398,7 @@ pub async fn fetch_plugin_quota(
   let mut kv_dirty = false;
 
   let script_plan: Option<CodecHttpRequestPlan> = if let Some(ref script) = runtime.protocol_script {
-    match plugin_codec_sandbox::invoke_hook_json(
+    match sandbox::invoke_hook_json(
       script.clone(),
       "buildQuotaRequest",
       vec![sandbox_ctx.clone()],
@@ -479,7 +479,7 @@ pub async fn fetch_plugin_quota(
 
   if let Some(ref script) = runtime.protocol_script {
     let resp_json = build_sandbox_response_json(status_code, &final_url, &resp_headers, &raw);
-    if let Ok(Some(val)) = plugin_codec_sandbox::invoke_hook_json(
+    if let Ok(Some(val)) = sandbox::invoke_hook_json(
       script.clone(),
       "parseQuotaResponse",
       vec![resp_json, sandbox_ctx],

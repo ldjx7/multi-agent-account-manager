@@ -272,7 +272,7 @@ pub async fn send_plugin_protocol_reply(
     );
 
     let script_plan: Option<CodecHttpRequestPlan> = if let Some(ref script) = runtime.protocol_script {
-      match plugin_codec_sandbox::invoke_hook_json(
+      match sandbox::invoke_hook_json(
         script.clone(),
         "buildSendRequest",
         vec![sandbox_ctx.clone()],
@@ -618,7 +618,7 @@ pub async fn send_plugin_protocol_reply(
       let mut handled_by_script = false;
       if let Some(ref script) = runtime.protocol_script {
         let resp_json = build_sandbox_response_json(status_code, &final_url, &resp_headers, &raw);
-        match plugin_codec_sandbox::invoke_hook_json(
+        match sandbox::invoke_hook_json(
           script.clone(),
           "parseResponse",
           vec![resp_json, sandbox_ctx],
