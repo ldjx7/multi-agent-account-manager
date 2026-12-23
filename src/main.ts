@@ -2,6 +2,17 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { escapeHtml, getLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
+import {
+  bindMultiGridEvents,
+  clearExtraDesktopWebviews,
+  getMultiGridPaneCount,
+  isMultiGridActive,
+  renderMultiGridStage,
+  syncMultiGridWebviews,
+  toggleMultiGrid,
+  type MultiGridAccountOption,
+  type MultiGridCallbacks,
+} from "./multi-grid";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
   const raw = prov?.name ?? "";
@@ -4517,13 +4528,62 @@ function waitNextFramePainted(): Promise<void> {
   });
 }
 
+function buildMultiGridCallbacks(): MultiGridCallbacks {
+  return {
+    escapeHtml,
+    getAccounts: (): MultiGridAccountOption[] => {
+      if (!snapshot) return [];
+      const provMap = new Map<string, string>();
+      for (const p of snapshot.providers) {
+        provMap.set(p.id, localizeProviderShortName(p));
+      }
+      const list: MultiGridAccountOption[] = [];
+      for (const acc of snapshot.accounts) {
+        list.push({
+          providerId: acc.providerId,
+          uuid: acc.uuid,
+          alias: localizeAccountAlias(acc.alias),
+          providerShortName: provMap.get(acc.providerId) ?? acc.providerId,
+          authenticated: acc.authState === "authenticated",
+          isWebView: !usesNativeDirectStage(acc),
+        });
+      }
+      return list;
+    },
+    getActiveAccountKey: () => snapshot?.activeAccount ?? null,
+    shouldHideWebviews: () =>
+      appLocked ||
+      modal.kind !== "none" ||
+      hasActiveExtensionModal() ||
+      Boolean(findDesktopExtensionTab(desktopTab)?.hidesNativeWebview) ||
+      !isDesktopSplitLeftVisible(),
+    onStateChanged: () => {
+      syncDesktopOverlayActive();
+      rerenderPreservingScroll();
+    },
+    onFocusSingleAccount: (providerId: string, uuid: string) => {
+      void callCommand("switch_account", { providerId, uuid }, { providerId, uuid });
+    },
+    isMusePcControlRunning: (uuid: string) => isMuseNodeRunning(uuid),
+    isMusePcControlBusy: () => museNodeBusy,
+    onToggleMusePcControl: (uuid: string, alias: string, currentlyRunning: boolean) => {
+      if (currentlyRunning) {
+        void stopMuseNodeForAccount(uuid, alias);
+      } else {
+        void startMuseNodeForAccount(uuid, alias);
+      }
+    },
+  };
+}
+
 function computeDesktopOverlayShouldHide(): boolean {
   return (
     appLocked ||
     modal.kind !== "none" ||
     hasActiveExtensionModal() ||
     Boolean(findDesktopExtensionTab(desktopTab)?.hidesNativeWebview) ||
-    !isDesktopSplitLeftVisible()
+    !isDesktopSplitLeftVisible() ||
+    isMultiGridActive()
   );
 }
 
@@ -4644,6 +4704,11 @@ function buildDesktopExtensionContext(state: ManagerSnapshot): DesktopExtensionC
 
 function syncDesktopOverlayActive(): void {
   if (!snapshot || isMobilePlatform(snapshot.platform)) return;
+  if (isMultiGridActive()) {
+    syncMultiGridWebviews(buildMultiGridCallbacks(), true);
+  } else {
+    void clearExtraDesktopWebviews();
+  }
   const shouldHide = computeDesktopOverlayShouldHide();
   if (lastSyncedDesktopOverlayActive === shouldHide) return;
   lastSyncedDesktopOverlayActive = shouldHide;
@@ -7334,6 +7399,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           <button class="lg-topbar-chip ${desktopTab === "contacts" ? "active" : ""}" data-desktop-tab="contacts" type="button">${tHtml("通讯录")}</button>
           <button class="lg-topbar-chip ${desktopTab === "pools" ? "active" : ""}" data-desktop-tab="pools" type="button">${tHtml("代理池")}</button>
           <button class="lg-topbar-chip ${desktopTab === "notes" ? "active" : ""}" data-desktop-tab="notes" type="button">${tHtml("笔记本")}</button>
+          <button id="topbar-multigrid-btn" class="lg-topbar-chip ${isMultiGridActive() ? "active" : ""}" title="${tHtml("灵活多宫格工作台：同屏并行查看多个账号，可拖动调整大小")}" type="button">${tHtml("多宫格")}${isMultiGridActive() && getMultiGridPaneCount() > 0 ? ` (${getMultiGridPaneCount()})` : ""}</button>
           ${extTabsHtml}
           <button id="topbar-thanks-btn" class="lg-topbar-chip thanks-chip ${modal.kind === "thanks" ? "active" : ""}" title="${tHtml("特别感谢 · 赞赏支持名单")}" type="button">♥ ${tHtml("特别感谢")}</button>
           ${renderSponsorsTopbarChip()}
@@ -8770,6 +8836,9 @@ function renderDesktopStageArea(
         </div>
       </main>
     `;
+  }
+  if (isMultiGridActive()) {
+    return renderMultiGridStage(buildMultiGridCallbacks());
   }
   const drawerOpen = canShowDesktopDrawer();
   const switchingKey = effectiveSwitchingKey(state);
@@ -23179,6 +23248,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void openSettingsModal("computer");
   });
 
+  document.querySelector("#topbar-multigrid-btn")?.addEventListener("click", () => {
+    toggleMultiGrid(buildMultiGridCallbacks());
+  });
+
+  if (!isMobilePlatform(state.platform)) {
+    bindMultiGridEvents(buildMultiGridCallbacks());
+  }
+
   document.querySelector("#topbar-refresh-btn")?.addEventListener("click", async () => {
     if (topbarRefreshing) return;
     topbarRefreshing = true;
@@ -35037,6 +35114,9 @@ async function bootstrap(): Promise<void> {
       applyDesktopSidebarDom(false);
     }
     syncDesktopLeftPaneWidthToBackend(false);
+    if (isMultiGridActive()) {
+      syncMultiGridWebviews(buildMultiGridCallbacks(), false);
+    }
   };
   window.addEventListener("resize", handleDesktopLayoutChange);
   window.visualViewport?.addEventListener("resize", handleDesktopLayoutChange);

@@ -210,6 +210,28 @@ async fn list_muse_pc_nodes(
 }
 
 #[tauri::command]
+async fn set_extra_desktop_webviews(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  specs: Vec<crate::session_manager::DesktopWebviewRectSpec>,
+  hidden: bool,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可配置多宫格视图".to_string());
+  }
+  #[cfg(desktop)]
+  {
+    mgr.set_extra_desktop_webviews(&app, specs, hidden).await
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = (app, mgr, specs, hidden);
+    Ok(())
+  }
+}
+
+#[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn rename_account(
   app: AppHandle,
@@ -4625,6 +4647,7 @@ pub fn run() {
       stop_muse_pc_node,
       get_muse_pc_node_status,
       list_muse_pc_nodes,
+      set_extra_desktop_webviews,
       rename_account,
       test_account_proxy,
       update_relay_proxy_settings,
