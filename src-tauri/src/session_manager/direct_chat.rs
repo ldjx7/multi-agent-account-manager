@@ -276,21 +276,23 @@ impl SessionManager {
           approval,
         },
       }
-    } else if target_key.provider_id.is_plugin()
-      && crate::agent_plugins::is_protocol_capable(&target_key.provider_id)
-    {
-      crate::agent_plugins::send_plugin_protocol_reply(
-        &app_data_dir,
-        &target_key.provider_id,
-        &target_key.uuid,
-        proxy_url.as_ref(),
-        &cookie_header,
-        prompt,
-        attachments,
-        None,
-        progress_tx.clone(),
-      )
-      .await
+    } else if crate::agent_backend::is_plugin_protocol_capable(&target_key.provider_id) {
+      let backend = crate::agent_backend::resolve_backend(&target_key.provider_id)
+        .expect("plugin protocol backend");
+      backend
+        .send(crate::agent_backend::BackendSendRequest {
+          app_data_dir: &app_data_dir,
+          account_uuid: &target_key.uuid,
+          proxy_url: proxy_url.as_ref(),
+          timezone: timezone.as_deref(),
+          cookie_header: &cookie_header,
+          prompt,
+          attachments,
+          thread_id: None,
+          dot_profile_dir: None,
+          progress_tx: progress_tx.clone(),
+        })
+        .await
     } else {
       crate::protocol_client::ProtocolOutcome::FallbackWebView(
         "本地网关仅支持协议账号（Muse / Hark / Cue / 小豆 / Dot / 协议插件）".to_string(),
@@ -316,9 +318,8 @@ impl SessionManager {
   pub(super) fn uses_native_direct_stage(acc: &AccountRecord) -> bool {
     acc.provider_id.is_cue()
       || acc.provider_id.is_dot()
-      || (acc.provider_id.is_plugin()
-        && (crate::agent_plugins::is_protocol_capable(&acc.provider_id)
-          || crate::agent_plugins::requires_fingerprint_browser(&acc.provider_id)))
+      || crate::agent_backend::is_plugin_protocol_capable(&acc.provider_id)
+      || crate::agent_backend::requires_fingerprint_browser(&acc.provider_id)
       || (acc.provider_id.is_xiaodou() && (!cfg!(desktop) || acc.lightweight_chat))
       || (acc.auth_state == AuthState::Authenticated
         && (acc.provider_id.is_hark() || acc.provider_id.is_muse())
@@ -1171,25 +1172,25 @@ impl SessionManager {
         }
         crate::protocol_client::ProtocolOutcome::NeedsApproval { .. } => Ok(self.get_snapshot().await),
       }
-    } else if key.provider_id.is_plugin() && crate::agent_plugins::is_protocol_capable(&key.provider_id) {
-      match crate::agent_plugins::check_plugin_auth(
-        &app_data_dir,
-        &key.provider_id,
-        &key.uuid,
-        proxy_url.as_ref(),
-        &cookie_header,
-      )
-      .await
-      {
+    } else if crate::agent_backend::is_plugin_protocol_capable(&key.provider_id) {
+      let backend = crate::agent_backend::resolve_backend(&key.provider_id)
+        .expect("plugin protocol backend");
+      let auth_ctx = crate::agent_backend::BackendAuthContext {
+        app_data_dir: &app_data_dir,
+        account_uuid: &key.uuid,
+        proxy_url: proxy_url.as_ref(),
+        cookie_header: &cookie_header,
+      };
+      match backend.check_auth(auth_ctx).await {
         crate::protocol_client::ProtocolOutcome::Ok(auth_st) => {
-          let quota = crate::agent_plugins::fetch_plugin_quota(
-            &app_data_dir,
-            &key.provider_id,
-            &key.uuid,
-            proxy_url.as_ref(),
-            &cookie_header,
-          )
-          .await;
+          let quota = backend
+            .fetch_quota(crate::agent_backend::BackendAuthContext {
+              app_data_dir: &app_data_dir,
+              account_uuid: &key.uuid,
+              proxy_url: proxy_url.as_ref(),
+              cookie_header: &cookie_header,
+            })
+            .await;
           let _ = self
             .apply_detected_metadata(
               app,
@@ -2502,21 +2503,23 @@ impl SessionManager {
         None,
       )
       .await
-    } else if target_key.provider_id.is_plugin()
-      && crate::agent_plugins::is_protocol_capable(&target_key.provider_id)
-    {
-      crate::agent_plugins::send_plugin_protocol_reply(
-        &app_data_dir,
-        &target_key.provider_id,
-        &target_key.uuid,
-        proxy_url.as_ref(),
-        &cookie_header,
-        prompt_for_proto,
-        attachments,
-        bound_thread_url.as_deref(),
-        Some(prog_tx.clone()),
-      )
-      .await
+    } else if crate::agent_backend::is_plugin_protocol_capable(&target_key.provider_id) {
+      let backend = crate::agent_backend::resolve_backend(&target_key.provider_id)
+        .expect("plugin protocol backend");
+      backend
+        .send(crate::agent_backend::BackendSendRequest {
+          app_data_dir: &app_data_dir,
+          account_uuid: &target_key.uuid,
+          proxy_url: proxy_url.as_ref(),
+          timezone: timezone.as_deref(),
+          cookie_header: &cookie_header,
+          prompt: prompt_for_proto,
+          attachments,
+          thread_id: bound_thread_url.as_deref(),
+          dot_profile_dir: None,
+          progress_tx: Some(prog_tx.clone()),
+        })
+        .await
     } else if target_key.provider_id.is_dot() {
       match crate::protocol_dot::send_and_stream_reply_with_meta(
         &dot_profile_dir,
@@ -3278,22 +3281,24 @@ impl SessionManager {
               None,
             )
             .await
-          } else if key.provider_id.is_plugin()
-            && crate::agent_plugins::is_protocol_capable(&key.provider_id)
-          {
+          } else if crate::agent_backend::is_plugin_protocol_capable(&key.provider_id) {
             let plg_prompt = context_prompt.as_deref().unwrap_or(&content);
-            crate::agent_plugins::send_plugin_protocol_reply(
-              &app_data_dir,
-              &key.provider_id,
-              &key.uuid,
-              proxy_url.as_ref(),
-              &cookie_header,
-              plg_prompt,
-              &attachments,
-              bound_thread_url.as_deref(),
-              Some(prog_tx.clone()),
-            )
-            .await
+            let backend = crate::agent_backend::resolve_backend(&key.provider_id)
+              .expect("plugin protocol backend");
+            backend
+              .send(crate::agent_backend::BackendSendRequest {
+                app_data_dir: &app_data_dir,
+                account_uuid: &key.uuid,
+                proxy_url: proxy_url.as_ref(),
+                timezone: timezone.as_deref(),
+                cookie_header: &cookie_header,
+                prompt: plg_prompt,
+                attachments: &attachments,
+                thread_id: bound_thread_url.as_deref(),
+                dot_profile_dir: None,
+                progress_tx: Some(prog_tx.clone()),
+              })
+              .await
           } else if key.provider_id.is_dot() {
             let dot_prompt = context_prompt.as_deref().unwrap_or(&content);
             match crate::protocol_dot::send_and_stream_reply_with_meta(

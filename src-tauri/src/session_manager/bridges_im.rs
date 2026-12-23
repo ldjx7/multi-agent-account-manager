@@ -267,19 +267,23 @@ impl SessionManager {
             progress_tx.clone(),
           )
           .await
-        } else if key.provider_id.is_plugin() && crate::agent_plugins::is_protocol_capable(&key.provider_id) {
-          crate::agent_plugins::send_plugin_protocol_reply(
-            &app_data_dir,
-            &key.provider_id,
-            &key.uuid,
-            proxy_url.as_ref(),
-            &cookie_header,
-            prompt,
-            attachments,
-            None,
-            progress_tx.clone(),
-          )
-          .await
+        } else if crate::agent_backend::is_plugin_protocol_capable(&key.provider_id) {
+          let backend = crate::agent_backend::resolve_backend(&key.provider_id)
+            .expect("plugin protocol backend");
+          backend
+            .send(crate::agent_backend::BackendSendRequest {
+              app_data_dir: &app_data_dir,
+              account_uuid: &key.uuid,
+              proxy_url: proxy_url.as_ref(),
+              timezone: timezone.as_deref(),
+              cookie_header: &cookie_header,
+              prompt,
+              attachments,
+              thread_id: None,
+              dot_profile_dir: None,
+              progress_tx: progress_tx.clone(),
+            })
+            .await
         } else {
           let _cue_guard = self.acquire_cue_ws_turn(&key.uuid).await;
           let cue_prompt = active_cue_agent

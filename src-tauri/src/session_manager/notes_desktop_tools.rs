@@ -14,12 +14,7 @@ enum TranslateCandidate {
 }
 
 fn supports_protocol_translation(pid: &ProviderId) -> bool {
-  pid.is_muse()
-    || pid.is_hark()
-    || pid.is_cue()
-    || pid.is_xiaodou()
-    || pid.is_dot()
-    || (pid.is_plugin() && crate::agent_plugins::is_protocol_capable(pid))
+  crate::agent_backend::is_protocol_capable(pid)
 }
 
 fn provider_short_label(pid: &ProviderId) -> &'static str {
@@ -3461,21 +3456,23 @@ impl SessionManager {
                 None,
               )
               .await
-            } else if key.provider_id.is_plugin()
-              && crate::agent_plugins::is_protocol_capable(&key.provider_id)
-            {
-              crate::agent_plugins::send_plugin_protocol_reply(
-                &app_data_dir,
-                &key.provider_id,
-                &key.uuid,
-                proxy.as_ref(),
-                &cookie_header,
-                &prompt,
-                &[],
-                cached_thread.as_deref(),
-                None,
-              )
-              .await
+            } else if crate::agent_backend::is_plugin_protocol_capable(&key.provider_id) {
+              let backend = crate::agent_backend::resolve_backend(&key.provider_id)
+                .expect("plugin protocol backend");
+              backend
+                .send(crate::agent_backend::BackendSendRequest {
+                  app_data_dir: &app_data_dir,
+                  account_uuid: &key.uuid,
+                  proxy_url: proxy.as_ref(),
+                  timezone: timezone.as_deref(),
+                  cookie_header: &cookie_header,
+                  prompt: &prompt,
+                  attachments: &[],
+                  thread_id: cached_thread.as_deref(),
+                  dot_profile_dir: None,
+                  progress_tx: None,
+                })
+                .await
             } else {
               crate::protocol_xiaodou::send_and_stream_reply(
                 proxy.as_ref(),

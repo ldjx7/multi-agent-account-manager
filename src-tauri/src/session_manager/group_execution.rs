@@ -34,8 +34,7 @@ impl SessionManager {
             && !member_key.provider_id.is_cue()
             && !member_key.provider_id.is_xiaodou()
             && !member_key.provider_id.is_muse()
-            && !(member_key.provider_id.is_plugin()
-              && crate::agent_plugins::is_protocol_capable(&member_key.provider_id))
+            && !crate::agent_backend::is_plugin_protocol_capable(&member_key.provider_id)
           {
             Err(if cfg!(not(desktop)) {
               SetupAbort::MobileError(
@@ -143,9 +142,7 @@ impl SessionManager {
       return None;
     };
     let followup_atts = crate::desktop_tools::take_group_followup_attachments(msg_id);
-    let needs_binary_uploads = member_key.provider_id.is_hark()
-      || member_key.provider_id.is_muse()
-      || crate::agent_plugins::is_protocol_capable(&member_key.provider_id);
+    let needs_binary_uploads = crate::agent_backend::supports_binary_uploads(&member_key.provider_id);
     let user_uploads: Vec<crate::protocol_client::DirectUploadAttachment> = if !followup_atts.is_empty() {
       followup_atts
     } else {
@@ -235,8 +232,7 @@ impl SessionManager {
           || member_key.provider_id.is_xiaodou()
           || member_key.provider_id.is_dot()
           || member_key.provider_id.is_muse()
-          || (member_key.provider_id.is_plugin()
-            && crate::agent_plugins::is_protocol_capable(&member_key.provider_id))
+          || crate::agent_backend::is_plugin_protocol_capable(&member_key.provider_id)
         {
           self
             .update_group_message_state(
@@ -271,8 +267,7 @@ impl SessionManager {
         || member_key.provider_id.is_xiaodou()
         || member_key.provider_id.is_dot()
         || member_key.provider_id.is_muse()
-        || (member_key.provider_id.is_plugin()
-          && crate::agent_plugins::is_protocol_capable(&member_key.provider_id))
+        || crate::agent_backend::is_plugin_protocol_capable(&member_key.provider_id)
       {
         let msg = if member_key.provider_id.is_cue() {
           "未读取到 Cue 登录凭据，请重新授权"
@@ -410,21 +405,23 @@ impl SessionManager {
           Some(&checkpoint),
         ))
         .await
-      } else if member_key.provider_id.is_plugin()
-        && crate::agent_plugins::is_protocol_capable(&member_key.provider_id)
-      {
-        Box::pin(crate::agent_plugins::send_plugin_protocol_reply(
-          &app_data_dir,
-          &member_key.provider_id,
-          &base_key.uuid,
-          proxy_url.as_ref(),
-          &cookie_header,
-          &prompt,
-          &user_uploads,
-          bound_thread_url.as_deref(),
-          Some(prog_tx.clone()),
-        ))
-        .await
+      } else if crate::agent_backend::is_plugin_protocol_capable(&member_key.provider_id) {
+        let backend = crate::agent_backend::resolve_backend(&member_key.provider_id)
+          .expect("plugin protocol backend");
+        backend
+          .send(crate::agent_backend::BackendSendRequest {
+            app_data_dir: &app_data_dir,
+            account_uuid: &base_key.uuid,
+            proxy_url: proxy_url.as_ref(),
+            timezone: timezone.as_deref(),
+            cookie_header: &cookie_header,
+            prompt: &prompt,
+            attachments: &user_uploads,
+            thread_id: bound_thread_url.as_deref(),
+            dot_profile_dir: None,
+            progress_tx: Some(prog_tx.clone()),
+          })
+          .await
       } else if member_key.provider_id.is_dot() {
         self.cancel_dot_watcher(&format!("group:{group_id}:{msg_id}:{}", base_key.uuid));
         let dot_prompt = if await_dispatch {
@@ -786,8 +783,7 @@ impl SessionManager {
           || member_key.provider_id.is_cue()
           || member_key.provider_id.is_xiaodou()
           || member_key.provider_id.is_dot()
-          || (member_key.provider_id.is_plugin()
-            && crate::agent_plugins::is_protocol_capable(&member_key.provider_id))
+          || crate::agent_backend::is_plugin_protocol_capable(&member_key.provider_id)
           || (member_key.provider_id.is_muse() && !reason.contains("CVM"))
         {
           self
@@ -1107,8 +1103,7 @@ impl SessionManager {
           || member_key.provider_id.is_cue()
           || member_key.provider_id.is_xiaodou()
           || member_key.provider_id.is_dot()
-          || (member_key.provider_id.is_plugin()
-            && crate::agent_plugins::is_protocol_capable(&member_key.provider_id))
+          || crate::agent_backend::is_plugin_protocol_capable(&member_key.provider_id)
         {
           proto_done = Box::pin(self.try_protocol_member_turn(
             app,
@@ -1126,8 +1121,7 @@ impl SessionManager {
           if proto_done.is_none()
             && (member_key.provider_id.is_cue()
               || member_key.provider_id.is_xiaodou()
-              || (member_key.provider_id.is_plugin()
-                && crate::agent_plugins::is_protocol_capable(&member_key.provider_id)))
+              || crate::agent_backend::is_plugin_protocol_capable(&member_key.provider_id))
           {
             let msg = if member_key.provider_id.is_cue() {
               "Cue 原生协议调用未能启动，请检查账号凭据后重试"

@@ -243,7 +243,7 @@ impl SessionManager {
         cookie_session_only: false,
         lightweight_chat: provider_id.is_xiaodou()
           || provider_id.is_dot()
-          || crate::agent_plugins::is_protocol_capable(&provider_id),
+          || crate::agent_backend::is_plugin_protocol_capable(&provider_id),
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
       };
@@ -327,7 +327,7 @@ impl SessionManager {
         let _ = self.refresh_cue_account_status(app, &created_key.uuid).await;
       } else if created_key.provider_id.is_xiaodou()
         || created_key.provider_id.is_dot()
-        || crate::agent_plugins::is_protocol_capable(&created_key.provider_id)
+        || crate::agent_backend::is_plugin_protocol_capable(&created_key.provider_id)
       {
         let _ = self
           .refresh_lightweight_account_status(app, created_key.clone(), false)
@@ -2469,7 +2469,7 @@ impl SessionManager {
           .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
         {
           dot_protocol_mode = target.provider_id.is_dot()
-            || crate::agent_plugins::is_protocol_capable(&target.provider_id);
+            || crate::agent_backend::is_plugin_protocol_capable(&target.provider_id);
           xiaodou_protocol_mode = target.provider_id.is_xiaodou() && target.lightweight_chat;
           target.auth_state = if provider_id.is_custom() {
             AuthState::Authenticated
@@ -2541,7 +2541,7 @@ impl SessionManager {
       }
       if provider_id.is_xiaodou()
         || provider_id.is_dot()
-        || crate::agent_plugins::is_protocol_capable(&provider_id)
+        || crate::agent_backend::is_plugin_protocol_capable(&provider_id)
       {
         let snap = self.refresh_lightweight_account_status(app, key, true).await?;
         self.schedule_auth_cloud_push(app);

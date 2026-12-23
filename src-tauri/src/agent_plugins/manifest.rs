@@ -540,6 +540,55 @@ pub fn requires_fingerprint_browser(provider_id: &ProviderId) -> bool {
   })
 }
 
+pub fn plugin_backend_capabilities(provider_id: &ProviderId) -> crate::agent_backend::BackendCapabilities {
+  let Some(plugin_id) = provider_id.plugin_id() else {
+    return crate::agent_backend::BackendCapabilities::default();
+  };
+  let Ok(guard) = active_runtimes().read() else {
+    return crate::agent_backend::BackendCapabilities::default();
+  };
+  let Some(rt) = guard.get(plugin_id) else {
+    return crate::agent_backend::BackendCapabilities::default();
+  };
+  let active = rt.record.enabled && !rt.record.revoked && rt.record.platform_supported;
+  let protocol = active
+    && matches!(
+      rt.record.manifest.mode.as_str(),
+      "protocol" | "local_bridge"
+    );
+  let caps = &rt.record.manifest.capabilities;
+  let has_cap = |name: &str| caps.iter().any(|c| c.eq_ignore_ascii_case(name));
+  crate::agent_backend::BackendCapabilities {
+    protocol,
+    stream: protocol && (has_cap("stream") || rt.protocol_script.is_some()),
+    thinking: protocol && has_cap("thinking"),
+    upload: protocol
+      && (rt.protocol.as_ref().is_some_and(|p| p.upload_file.is_some())
+        || rt.protocol_script.is_some()
+        || has_cap("image_in")
+        || has_cap("upload")),
+    threads: protocol && has_cap("threads"),
+  }
+}
+
+pub fn plugin_backend_requirements(provider_id: &ProviderId) -> crate::agent_backend::BackendRequirements {
+  let Some(plugin_id) = provider_id.plugin_id() else {
+    return crate::agent_backend::BackendRequirements::default();
+  };
+  let Ok(guard) = active_runtimes().read() else {
+    return crate::agent_backend::BackendRequirements::default();
+  };
+  let Some(rt) = guard.get(plugin_id) else {
+    return crate::agent_backend::BackendRequirements::default();
+  };
+  let active = rt.record.enabled && !rt.record.revoked;
+  let fp = active && rt.record.manifest.auth.require_fingerprint_browser;
+  crate::agent_backend::BackendRequirements {
+    fingerprint_browser: fp,
+    webview_login: !fp && rt.record.manifest.auth.r#type == "webview_cookie",
+  }
+}
+
 pub fn is_protocol_capable(provider_id: &ProviderId) -> bool {
   let Some(plugin_id) = provider_id.plugin_id() else {
     return false;

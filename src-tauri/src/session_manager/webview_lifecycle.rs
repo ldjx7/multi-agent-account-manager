@@ -633,7 +633,7 @@ impl SessionManager {
                 || a.provider_id.is_muse()
                 || a.provider_id.is_xiaodou()
                 || a.provider_id.is_dot()
-                || crate::agent_plugins::is_protocol_capable(&a.provider_id))
+                || crate::agent_backend::is_plugin_protocol_capable(&a.provider_id))
           })
           .map(|a| AccountKey {
             provider_id: a.provider_id.clone(),
@@ -841,7 +841,7 @@ impl SessionManager {
                   || a.provider_id.is_muse()
                   || a.provider_id.is_xiaodou()
                   || a.provider_id.is_dot()
-                  || crate::agent_plugins::is_protocol_capable(&a.provider_id))
+                  || crate::agent_backend::is_plugin_protocol_capable(&a.provider_id))
             })
             .map(|a| AccountKey {
               provider_id: a.provider_id.clone(),
@@ -940,7 +940,7 @@ impl SessionManager {
           key.provider_id.is_cue() && acc.auth_state != AuthState::Authenticated,
           (key.provider_id.is_xiaodou()
             || key.provider_id.is_dot()
-            || crate::agent_plugins::is_protocol_capable(&key.provider_id)
+            || crate::agent_backend::is_plugin_protocol_capable(&key.provider_id)
             || (cfg!(mobile) && (key.provider_id.is_hark() || key.provider_id.is_muse())))
             && acc.lightweight_chat
             && acc.auth_state != AuthState::Authenticated,
@@ -1098,7 +1098,7 @@ impl SessionManager {
               });
             } else if (key.provider_id.is_xiaodou()
               || key.provider_id.is_dot()
-              || crate::agent_plugins::is_protocol_capable(&key.provider_id))
+              || crate::agent_backend::is_plugin_protocol_capable(&key.provider_id))
               && acc.auth_state == AuthState::Authenticated
             {
               let mgr_bg = Arc::clone(self);
@@ -3536,8 +3536,8 @@ impl SessionManager {
         || provider_id.is_cue()
         || provider_id.is_xiaodou()
         || provider_id.is_dot()
-        || crate::agent_plugins::is_protocol_capable(&provider_id)
-        || crate::agent_plugins::requires_fingerprint_browser(&provider_id)
+        || crate::agent_backend::is_plugin_protocol_capable(&provider_id)
+        || crate::agent_backend::requires_fingerprint_browser(&provider_id)
       {
         return Ok(());
       }
@@ -3624,7 +3624,7 @@ impl SessionManager {
             if a.provider_id.is_cue()
               || a.provider_id.is_xiaodou()
               || a.provider_id.is_dot()
-              || crate::agent_plugins::is_protocol_capable(&a.provider_id)
+              || crate::agent_backend::is_plugin_protocol_capable(&a.provider_id)
               || a.lightweight_chat
             {
               return false;
@@ -5217,7 +5217,7 @@ impl SessionManager {
         || key.provider_id.is_muse()
         || key.provider_id.is_xiaodou()
         || key.provider_id.is_dot()
-        || crate::agent_plugins::is_protocol_capable(&key.provider_id))
+        || crate::agent_backend::is_plugin_protocol_capable(&key.provider_id))
     {
       return true;
     }

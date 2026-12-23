@@ -2159,7 +2159,7 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
       let lightweight_chat =
-        if provider_id.is_dot() || crate::agent_plugins::is_protocol_capable(&provider_id) {
+        if provider_id.is_dot() || crate::agent_backend::is_plugin_protocol_capable(&provider_id) {
           true
         } else {
         item_obj

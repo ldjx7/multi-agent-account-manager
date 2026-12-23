@@ -842,7 +842,7 @@ impl SessionManager {
           if incoming.lightweight_chat
             && !existing.provider_id.is_dot()
             && !existing.provider_id.is_xiaodou()
-            && !crate::agent_plugins::is_protocol_capable(&existing.provider_id)
+            && !crate::agent_backend::is_plugin_protocol_capable(&existing.provider_id)
           {
             existing.lightweight_chat = true;
           }
@@ -1832,7 +1832,7 @@ impl SessionManager {
               || key.provider_id.is_dot()
               || key.provider_id.is_hark()
               || key.provider_id.is_muse()
-              || crate::agent_plugins::is_protocol_capable(&key.provider_id)
+              || crate::agent_backend::is_plugin_protocol_capable(&key.provider_id)
             {
               let _ = tokio::time::timeout(
                 std::time::Duration::from_secs(15),

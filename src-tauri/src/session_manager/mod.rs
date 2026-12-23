@@ -1227,7 +1227,7 @@ impl SessionManager {
     crate::providers::sync_custom_providers(&loaded.store.custom_providers);
     let _ = crate::agent_plugins::reload_and_sync_plugins(&app_data_dir);
     for acc in &mut loaded.store.accounts {
-      if (acc.provider_id.is_dot() || crate::agent_plugins::is_protocol_capable(&acc.provider_id))
+      if (acc.provider_id.is_dot() || crate::agent_backend::is_plugin_protocol_capable(&acc.provider_id))
         && !acc.lightweight_chat
       {
         acc.lightweight_chat = true;
@@ -3292,7 +3292,7 @@ impl SessionManager {
               && (a.provider_id.is_cue()
                 || ((a.provider_id.is_xiaodou()
                   || a.provider_id.is_dot()
-                  || crate::agent_plugins::is_protocol_capable(&a.provider_id))
+                  || crate::agent_backend::is_plugin_protocol_capable(&a.provider_id))
                   && a.lightweight_chat))
           })
           .map(|a| AccountKey {
