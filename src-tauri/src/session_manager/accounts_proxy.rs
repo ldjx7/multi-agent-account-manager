@@ -3117,12 +3117,16 @@ impl SessionManager {
     crate::muse_node::global_muse_node().start(key.uuid, account_name, proxy_url, cookie_header)
   }
 
-  pub fn stop_muse_pc_node(&self) -> crate::muse_node::MuseNodeStatus {
-    crate::muse_node::global_muse_node().stop()
+  pub fn stop_muse_pc_node(&self, account_uuid: Option<&str>) -> crate::muse_node::MuseNodeStatus {
+    crate::muse_node::global_muse_node().stop_account(account_uuid)
   }
 
   pub fn get_muse_pc_node_status(&self) -> crate::muse_node::MuseNodeStatus {
     crate::muse_node::global_muse_node().status()
+  }
+
+  pub fn list_muse_pc_nodes(&self) -> Vec<crate::muse_node::MuseNodeStatus> {
+    crate::muse_node::global_muse_node().list_statuses()
   }
 
   #[allow(clippy::too_many_arguments)]

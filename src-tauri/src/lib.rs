@@ -190,8 +190,9 @@ async fn start_muse_pc_node(
 #[tauri::command]
 async fn stop_muse_pc_node(
   mgr: State<'_, Arc<SessionManager>>,
+  account_uuid: Option<String>,
 ) -> Result<crate::muse_node::MuseNodeStatus, String> {
-  Ok(mgr.stop_muse_pc_node())
+  Ok(mgr.stop_muse_pc_node(account_uuid.as_deref()))
 }
 
 #[tauri::command]
@@ -199,6 +200,13 @@ async fn get_muse_pc_node_status(
   mgr: State<'_, Arc<SessionManager>>,
 ) -> Result<crate::muse_node::MuseNodeStatus, String> {
   Ok(mgr.get_muse_pc_node_status())
+}
+
+#[tauri::command]
+async fn list_muse_pc_nodes(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<Vec<crate::muse_node::MuseNodeStatus>, String> {
+  Ok(mgr.list_muse_pc_nodes())
 }
 
 #[tauri::command]
@@ -4616,6 +4624,7 @@ pub fn run() {
       start_muse_pc_node,
       stop_muse_pc_node,
       get_muse_pc_node_status,
+      list_muse_pc_nodes,
       rename_account,
       test_account_proxy,
       update_relay_proxy_settings,

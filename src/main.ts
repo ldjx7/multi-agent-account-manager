@@ -445,6 +445,7 @@ const museNetDraftState: {
 
 type ModalMode =
   | { kind: "none" }
+  | { kind: "muse-pc-nodes" }
   | ({ kind: "add"; providerId: ProviderId } & AccountDraft)
   | ({ kind: "rename"; account: AccountRecord } & AccountDraft)
   | { kind: "remove"; account: AccountRecord }
@@ -2731,6 +2732,9 @@ function acceptSnapshot(nextSnap: ManagerSnapshot): boolean {
   if (nextSnap.activeAccount && !nextSnap.switchingAccount) {
     recordKeepAliveActive(nextSnap.activeAccount);
   }
+  if (!museNodeLoaded) {
+    void refreshMuseNodeStatus(false);
+  }
   return true;
 }
 let proLicenseStatus: ProLicenseStatusSnapshot | null = null;
@@ -3069,17 +3073,29 @@ interface MuseNodeStatus {
 }
 
 let museNodeStatus: MuseNodeStatus | null = null;
+let museNodeList: MuseNodeStatus[] = [];
 let museNodeAccountDraft = "";
 let museNodeBusy = false;
 let museNodeFeedback = "";
 let museNodeLoaded = false;
 let museNodePollTimer: number | null = null;
 
+function isMuseNodeRunning(uuid: string | null | undefined): boolean {
+  if (!uuid) return false;
+  return museNodeList.some((n) => n.running && n.accountUuid === uuid);
+}
+
+function getRunningMuseNodesCount(): number {
+  return museNodeList.filter((n) => n.running).length;
+}
+
 function ensureMuseNodePolling(): void {
-  const shouldPoll =
-    modal.kind === "settings" &&
-    modal.tab === "computer" &&
-    Boolean(museNodeStatus?.running);
+  const hasRunning = museNodeList.some((n) => n.running) || Boolean(museNodeStatus?.running);
+  const inPanel =
+    desktopTab === "muse-nodes" ||
+    modal.kind === "muse-pc-nodes" ||
+    (modal.kind === "settings" && modal.tab === "computer");
+  const shouldPoll = hasRunning && inPanel;
   if (!shouldPoll) {
     if (museNodePollTimer !== null) {
       window.clearInterval(museNodePollTimer);
@@ -3089,7 +3105,12 @@ function ensureMuseNodePolling(): void {
   }
   if (museNodePollTimer === null) {
     museNodePollTimer = window.setInterval(() => {
-      if (modal.kind !== "settings" || modal.tab !== "computer" || !museNodeStatus?.running) {
+      const stillInPanel =
+        desktopTab === "muse-nodes" ||
+        modal.kind === "muse-pc-nodes" ||
+        (modal.kind === "settings" && modal.tab === "computer");
+      const stillRunning = museNodeList.some((n) => n.running) || Boolean(museNodeStatus?.running);
+      if (!stillInPanel || !stillRunning) {
         if (museNodePollTimer !== null) {
           window.clearInterval(museNodePollTimer);
           museNodePollTimer = null;
@@ -3103,22 +3124,81 @@ function ensureMuseNodePolling(): void {
 
 async function refreshMuseNodeStatus(rerenderAfter = true): Promise<void> {
   try {
-    const st = await invoke<MuseNodeStatus>("get_muse_pc_node_status");
-    museNodeStatus = st;
+    const list = await invoke<MuseNodeStatus[]>("list_muse_pc_nodes");
+    museNodeList = Array.isArray(list) ? list : [];
+    const selected = museNodeAccountDraft
+      ? museNodeList.find((n) => n.accountUuid === museNodeAccountDraft)
+      : undefined;
+    museNodeStatus = selected ?? museNodeList[0] ?? null;
     museNodeLoaded = true;
-    if (!museNodeAccountDraft && st.accountUuid) {
-      museNodeAccountDraft = st.accountUuid;
+    if (!museNodeAccountDraft && museNodeStatus?.accountUuid) {
+      museNodeAccountDraft = museNodeStatus.accountUuid;
     }
-    if (st.registered && museNodeFeedback.includes("正在向 Muse VM 注册")) {
+    if (museNodeStatus?.registered && museNodeFeedback.includes("正在向 Muse VM 注册")) {
       museNodeFeedback = "";
     }
     ensureMuseNodePolling();
-    if (rerenderAfter && modal.kind === "settings" && modal.tab === "computer") {
+    if (
+      rerenderAfter &&
+      (desktopTab === "muse-nodes" ||
+        modal.kind === "muse-pc-nodes" ||
+        (modal.kind === "settings" && modal.tab === "computer"))
+    ) {
       rerenderPreservingScroll();
     }
   } catch (err) {
     museNodeLoaded = true;
     museNodeFeedback = String(err);
+  }
+}
+
+async function startMuseNodeForAccount(uuid: string, alias?: string): Promise<boolean> {
+  if (museNodeBusy) return false;
+  museNodeBusy = true;
+  museNodeAccountDraft = uuid;
+  museNodeFeedback = t("正在启动并连接 Muse 原生 PC 节点...");
+  rerenderPreservingScroll();
+  try {
+    const st = await invoke<MuseNodeStatus>("start_muse_pc_node", { accountUuid: uuid });
+    museNodeStatus = st;
+    museNodeLoaded = true;
+    museNodeFeedback = t("节点已启动，正在向 Muse VM 注册电脑控制能力...");
+    await refreshMuseNodeStatus(false);
+    ensureMuseNodePolling();
+    if (alias) {
+      showInlineNotice(t("已为 {0} 开启电脑控制", alias));
+    }
+    return true;
+  } catch (err) {
+    museNodeFeedback = t("启动失败：{0}", String(err));
+    showInlineNotice(museNodeFeedback);
+    return false;
+  } finally {
+    museNodeBusy = false;
+    rerenderPreservingScroll();
+  }
+}
+
+async function stopMuseNodeForAccount(uuid?: string, alias?: string): Promise<void> {
+  if (museNodeBusy) return;
+  museNodeBusy = true;
+  museNodeFeedback = "";
+  rerenderPreservingScroll();
+  try {
+    await invoke<MuseNodeStatus>("stop_muse_pc_node", { accountUuid: uuid ?? null });
+    await refreshMuseNodeStatus(false);
+    museNodeFeedback = uuid ? t("已取消该 Muse 账号的电脑控制") : t("已停止所有 Muse 电脑控制节点");
+    if (alias) {
+      showInlineNotice(t("已取消 {0} 的电脑控制", alias));
+    } else if (!uuid) {
+      showInlineNotice(t("已停止所有 Muse 电脑控制节点"));
+    }
+  } catch (err) {
+    museNodeFeedback = t("停止失败：{0}", String(err));
+    showInlineNotice(museNodeFeedback);
+  } finally {
+    museNodeBusy = false;
+    rerenderPreservingScroll();
   }
 }
 
@@ -7080,6 +7160,13 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
       </nav>
       ${pagerHtml}
       <div class="wx-rail-footer">
+        ${(() => {
+          const runningCount = getRunningMuseNodesCount();
+          return `<button id="rail-muse-node-panel-btn" class="wx-rail-util-btn ${desktopTab === "muse-nodes" ? "active" : ""}" title="${tHtml("Muse 电脑控制节点面板（已开启 {0} 个）", String(runningCount))}" type="button">
+            <span class="wx-rail-icon">${ICON_COMPUTER_CONTROL}</span>
+            ${runningCount > 0 ? `<span class="wx-rail-badge">${runningCount}</span>` : ""}
+          </button>`;
+        })()}
         <button id="rail-brain-btn" class="wx-rail-util-btn ${modal.kind === "brain" ? "active" : ""}" title="${tHtml("内置大脑 · 配置主模型与多号大脑")}" type="button">
           <span class="wx-rail-icon">
             ${ICON_BRAIN}
@@ -7270,6 +7357,22 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
               ? `<span class="computer-control-count">${hostCount}</span>`
               : `<span class="computer-control-dot" aria-hidden="true"></span>`;
           return `<button id="topbar-computer-control-btn" class="glass-icon-pill computer-control-pill ${activeClass}" title="${escapeHtml(tip)}" type="button">${ICON_COMPUTER_CONTROL}${badgeHtml}</button>`;
+        })()}
+        ${(() => {
+          const activeAcc = state.activeAccount;
+          const isCurrentMuse = activeAcc?.providerId === "muse";
+          const currentRunning = isCurrentMuse && isMuseNodeRunning(activeAcc.uuid);
+          const pillCls = currentRunning
+            ? "is-controlling"
+            : isCurrentMuse
+              ? ""
+              : "is-muted";
+          const mainTitle = isCurrentMuse
+            ? currentRunning
+              ? t("当前 Muse 正在控制电脑（点击取消控制）")
+              : t("当前 Muse 未控制电脑（点击立即开启）")
+            : t("当前非 Muse 窗口（点击打开节点面板）");
+          return `<button id="rail-muse-node-btn" class="glass-icon-pill muse-pc-toggle-pill ${pillCls}" title="${escapeHtml(mainTitle)}" aria-label="${escapeHtml(mainTitle)}" type="button">${ICON_COMPUTER_CONTROL}${currentRunning ? `<span class="muse-pc-dot" aria-hidden="true"></span>` : ""}</button>`;
         })()}
         <button id="topbar-refresh-btn" class="glass-icon-pill ${topbarRefreshing ? "spinning" : ""}" title="${tHtml("立即刷新云端配置（赞助商 / 福利活动 / 账号状态）")}" type="button" ${topbarRefreshing ? "disabled" : ""}>${ICON_REFRESH}</button>
         <button id="glass-cmd-palette-btn" class="glass-cmd-pill" title="${tHtml("打开快速命令与搜索")}" type="button">
@@ -8010,6 +8113,79 @@ function renderDesktopContactsTab(
   `;
 }
 
+function renderDesktopMuseNodesTab(state: ManagerSnapshot, query: string): string {
+  const q = query.trim().toLowerCase();
+  const museAccounts = state.accounts.filter((a) => a.providerId === "muse");
+  const filtered = q
+    ? museAccounts.filter(
+        (a) =>
+          a.alias.toLowerCase().includes(q) ||
+          a.uuid.toLowerCase().includes(q)
+      )
+    : museAccounts;
+  const statusByUuid = new Map(
+    museNodeList
+      .filter((n) => Boolean(n.accountUuid))
+      .map((n) => [n.accountUuid as string, n])
+  );
+  const sorted = [...filtered].sort((a, b) => {
+    const aRun = statusByUuid.get(a.uuid)?.running ? 1 : 0;
+    const bRun = statusByUuid.get(b.uuid)?.running ? 1 : 0;
+    return bRun - aRun;
+  });
+  const runningCount = getRunningMuseNodesCount();
+  const activeUuid = state.activeAccount?.providerId === "muse" ? state.activeAccount.uuid : "";
+  const cardsHtml =
+    sorted.length === 0
+      ? `<div class="modal-hint" style="padding:12px;">${tHtml("暂无匹配的 Muse 账号")}</div>`
+      : sorted
+          .map((acc) => {
+            const st = statusByUuid.get(acc.uuid);
+            const isRunning = Boolean(st?.running);
+            const isWinActive = activeUuid === acc.uuid;
+            const badgeCls = st?.registered ? "ok" : isRunning ? "warn" : "";
+            const badgeText = st?.registered
+              ? t("已就绪 ({0})", String(st.registeredCommands.length))
+              : isRunning
+                ? st?.phase || t("连接中")
+                : t("未开启");
+            const metaParts: string[] = [];
+            if (st && st.invokeCount > 0) metaParts.push(t("执行 {0} 次", String(st.invokeCount)));
+            if (st?.lastInvokeCommand) metaParts.push(st.lastInvokeCommand);
+            return `
+              <div class="muse-node-col-card ${isRunning ? "is-running" : ""} ${isWinActive ? "is-active-win" : ""}">
+                <div class="muse-node-row-head">
+                  <span class="muse-node-row-name">${escapeHtml(acc.alias || acc.uuid)}</span>
+                  <span class="muse-node-badge ${badgeCls}">${escapeHtml(badgeText)}</span>
+                </div>
+                ${metaParts.length > 0 ? `<div class="muse-node-row-meta">${escapeHtml(metaParts.join(" · "))}</div>` : ""}
+                ${st?.lastError ? `<div class="muse-node-row-err">${escapeHtml(st.lastError)}</div>` : ""}
+                <div class="muse-node-row-actions">
+                  <button class="mini-btn" type="button" data-muse-node-switch="${escapeHtml(acc.uuid)}">${isWinActive ? tHtml("当前窗口") : tHtml("切到窗口")}</button>
+                  ${
+                    isRunning
+                      ? `<button class="mini-btn" type="button" data-muse-node-restart="${escapeHtml(acc.uuid)}" data-muse-node-name="${escapeHtml(acc.alias || acc.uuid)}" ${museNodeBusy ? "disabled" : ""}>${tHtml("重新控制")}</button>
+                         <button class="mini-btn danger" type="button" data-muse-node-stop="${escapeHtml(acc.uuid)}" data-muse-node-name="${escapeHtml(acc.alias || acc.uuid)}" ${museNodeBusy ? "disabled" : ""}>${tHtml("取消控制")}</button>`
+                      : `<button class="mini-btn primary" type="button" data-muse-node-start="${escapeHtml(acc.uuid)}" data-muse-node-name="${escapeHtml(acc.alias || acc.uuid)}" ${museNodeBusy || acc.authState !== "authenticated" ? "disabled" : ""}>${tHtml("开启控制")}</button>`
+                  }
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+  return `
+    <div class="muse-nodes-col-head">
+      <span class="muse-nodes-col-title">${tHtml("电脑控制节点 · {0} 运行中", String(runningCount))}</span>
+      <div class="muse-nodes-col-actions">
+        <button id="muse-nodes-refresh-btn" class="mini-btn" type="button" ${museNodeBusy ? "disabled" : ""}>${tHtml("刷新")}</button>
+        ${runningCount > 0 ? `<button id="muse-nodes-stop-all-btn" class="mini-btn danger" type="button" ${museNodeBusy ? "disabled" : ""}>${tHtml("全部取消")}</button>` : ""}
+      </div>
+    </div>
+    ${museNodeFeedback ? `<div class="modal-hint" style="padding:0 10px 6px;">${escapeHtml(museNodeFeedback)}</div>` : ""}
+    <div class="muse-nodes-col-list">${cardsHtml}</div>
+  `;
+}
+
 function renderDesktopPoolsTab(state: ManagerSnapshot, query: string): string {
   const pools = state.proxyPools ?? [];
   const q = query.trim().toLowerCase();
@@ -8181,6 +8357,8 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
     bodyHtml = renderDesktopContactsTab(state, provider, desktopSearchQuery);
   } else if (desktopTab === "notes") {
     bodyHtml = renderDesktopNotesTab(state, desktopSearchQuery);
+  } else if (desktopTab === "muse-nodes") {
+    bodyHtml = renderDesktopMuseNodesTab(state, desktopSearchQuery);
   } else {
     bodyHtml = renderDesktopPoolsTab(state, desktopSearchQuery);
   }
@@ -8193,7 +8371,9 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
           ? t("搜索平台、账号、代理...")
           : desktopTab === "notes"
             ? t("搜索笔记标题、正文或标签...")
-            : t("搜索代理池或节点...");
+            : desktopTab === "muse-nodes"
+              ? t("搜索 Muse 账号...")
+              : t("搜索代理池或节点...");
 
   let plusTitle = t("快速新建");
   if (extTab && extCtx) {
@@ -10945,6 +11125,79 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   }
   if (modal.kind === "update") {
     return renderUpdateModal();
+  }
+  if (modal.kind === "muse-pc-nodes") {
+    const museAccounts = state.accounts.filter((a) => a.providerId === "muse");
+    const statusByUuid = new Map(
+      museNodeList
+        .filter((n) => Boolean(n.accountUuid))
+        .map((n) => [n.accountUuid as string, n])
+    );
+    const sortedAccounts = [...museAccounts].sort((a, b) => {
+      const aRun = statusByUuid.get(a.uuid)?.running ? 1 : 0;
+      const bRun = statusByUuid.get(b.uuid)?.running ? 1 : 0;
+      return bRun - aRun;
+    });
+    const runningCount = getRunningMuseNodesCount();
+    const listHtml =
+      sortedAccounts.length === 0
+        ? `<div class="modal-hint">${tHtml("暂无 Muse 账号，请先添加并登录一个 Muse 账号。")}</div>`
+        : `<div class="muse-nodes-list">
+            ${sortedAccounts
+              .map((acc) => {
+                const st = statusByUuid.get(acc.uuid);
+                const isRunning = Boolean(st?.running);
+                const badgeCls = st?.registered ? "ok" : isRunning ? "warn" : "";
+                const badgeText = st?.registered
+                  ? t("已就绪 ({0})", String(st.registeredCommands.length))
+                  : isRunning
+                    ? st?.phase || t("连接中")
+                    : t("未开启");
+                const metaParts: string[] = [];
+                if (st?.nodeId) metaParts.push(`ID: ${st.nodeId}`);
+                if (st && st.invokeCount > 0) metaParts.push(t("已执行 {0} 次", String(st.invokeCount)));
+                if (st?.lastInvokeCommand) metaParts.push(t("最近: {0}", st.lastInvokeCommand));
+                return `
+                  <div class="muse-node-row ${isRunning ? "is-running" : ""}">
+                    <div class="muse-node-row-main">
+                      <div class="muse-node-row-head">
+                        <span class="muse-node-row-name">${escapeHtml(acc.alias || acc.uuid)}</span>
+                        <span class="muse-node-badge ${badgeCls}">${escapeHtml(badgeText)}</span>
+                      </div>
+                      ${metaParts.length > 0 ? `<div class="muse-node-row-meta">${escapeHtml(metaParts.join(" · "))}</div>` : ""}
+                      ${st?.lastError ? `<div class="muse-node-row-err">${escapeHtml(st.lastError)}</div>` : ""}
+                    </div>
+                    <div class="muse-node-row-actions">
+                      ${
+                        isRunning
+                          ? `<button class="mini-btn" type="button" data-muse-node-restart="${escapeHtml(acc.uuid)}" data-muse-node-name="${escapeHtml(acc.alias || acc.uuid)}" ${museNodeBusy ? "disabled" : ""}>${tHtml("重新控制")}</button>
+                             <button class="mini-btn danger" type="button" data-muse-node-stop="${escapeHtml(acc.uuid)}" data-muse-node-name="${escapeHtml(acc.alias || acc.uuid)}" ${museNodeBusy ? "disabled" : ""}>${tHtml("取消控制")}</button>`
+                          : `<button class="mini-btn primary" type="button" data-muse-node-start="${escapeHtml(acc.uuid)}" data-muse-node-name="${escapeHtml(acc.alias || acc.uuid)}" ${museNodeBusy || acc.authState !== "authenticated" ? "disabled" : ""}>${tHtml("开启控制")}</button>`
+                      }
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>`;
+    return `
+      <div class="modal-backdrop">
+        <div class="modal-card wide" role="dialog" aria-modal="true" aria-label="${tHtml("Muse 多账号电脑控制面板")}">
+          <div class="modal-head-row">
+            <h3 class="modal-title">${tHtml("Muse 多账号电脑控制面板")}</h3>
+            <button id="modal-cancel-btn" class="icon-close-btn" type="button" aria-label="${tHtml("关闭")}">×</button>
+          </div>
+          <div class="modal-hint">${tHtml("当前运行中：{0} 个账号。支持多个 Muse 同时协作（键鼠 GUI 自动互斥排队，文件读写与 shell.exec 可并发）。", String(runningCount))}</div>
+          ${museNodeFeedback ? `<div class="modal-hint">${escapeHtml(museNodeFeedback)}</div>` : ""}
+          ${listHtml}
+          <div class="modal-actions">
+            <button id="muse-nodes-refresh-btn" class="btn secondary" type="button" ${museNodeBusy ? "disabled" : ""}>${tHtml("刷新状态")}</button>
+            ${runningCount > 0 ? `<button id="muse-nodes-stop-all-btn" class="btn danger" type="button" ${museNodeBusy ? "disabled" : ""}>${tHtml("全部取消控制")}</button>` : ""}
+            <button id="modal-cancel-btn-footer" class="btn secondary" type="button">${tHtml("关闭")}</button>
+          </div>
+        </div>
+      </div>
+    `;
   }
   if (modal.kind === "thanks") {
     const info = modal.data;
@@ -31190,6 +31443,74 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     museNodeAccountDraft = (ev.currentTarget as HTMLSelectElement).value;
   });
 
+  document.querySelector("#rail-muse-node-btn")?.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    const activeAcc = snapshot?.activeAccount;
+    if (activeAcc?.providerId === "muse") {
+      const rec = snapshot?.accounts.find((a) => a.providerId === "muse" && a.uuid === activeAcc.uuid);
+      const alias = rec?.alias || activeAcc.uuid;
+      if (isMuseNodeRunning(activeAcc.uuid)) {
+        await stopMuseNodeForAccount(activeAcc.uuid, alias);
+      } else {
+        await startMuseNodeForAccount(activeAcc.uuid, alias);
+      }
+      return;
+    }
+    desktopTab = "muse-nodes";
+    await refreshMuseNodeStatus(false);
+    rerenderPreservingScroll();
+    ensureMuseNodePolling();
+  });
+
+  document.querySelector("#rail-muse-node-panel-btn")?.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    desktopTab = desktopTab === "muse-nodes" ? "chats" : "muse-nodes";
+    if (desktopTab === "muse-nodes") {
+      await refreshMuseNodeStatus(false);
+    }
+    rerenderPreservingScroll();
+    ensureMuseNodePolling();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-muse-node-switch]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const uuid = btn.dataset.museNodeSwitch || "";
+      if (!uuid) return;
+      await callCommand("switch_account", { providerId: "muse", uuid }, { providerId: "muse", uuid });
+    });
+  });
+
+  document.querySelector("#modal-cancel-btn-footer")?.addEventListener("click", () => {
+    void setModal({ kind: "none" });
+  });
+
+  document.querySelector("#muse-nodes-refresh-btn")?.addEventListener("click", async () => {
+    museNodeFeedback = "";
+    await refreshMuseNodeStatus(true);
+  });
+
+  document.querySelector("#muse-nodes-stop-all-btn")?.addEventListener("click", async () => {
+    await stopMuseNodeForAccount();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-muse-node-start], [data-muse-node-restart]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const uuid = btn.dataset.museNodeStart || btn.dataset.museNodeRestart || "";
+      const name = btn.dataset.museNodeName || uuid;
+      if (!uuid) return;
+      await startMuseNodeForAccount(uuid, name);
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-muse-node-stop]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const uuid = btn.dataset.museNodeStop || "";
+      const name = btn.dataset.museNodeName || uuid;
+      if (!uuid) return;
+      await stopMuseNodeForAccount(uuid, name);
+    });
+  });
+
   document.querySelector("#muse-node-start-btn")?.addEventListener("click", async () => {
     if (museNodeBusy) return;
     const uuid = museNodeAccountDraft.trim();
@@ -31198,36 +31519,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       rerenderPreservingScroll();
       return;
     }
-    museNodeBusy = true;
-    museNodeFeedback = t("正在启动并连接 Muse 原生 PC 节点...");
-    rerenderPreservingScroll();
-    try {
-      museNodeStatus = await invoke<MuseNodeStatus>("start_muse_pc_node", { accountUuid: uuid });
-      museNodeLoaded = true;
-      museNodeFeedback = t("节点已启动，正在向 Muse VM 注册电脑控制能力...");
-      ensureMuseNodePolling();
-    } catch (err) {
-      museNodeFeedback = t("启动失败：{0}", String(err));
-    } finally {
-      museNodeBusy = false;
-      rerenderPreservingScroll();
-    }
+    await startMuseNodeForAccount(uuid);
   });
 
   document.querySelector("#muse-node-stop-btn")?.addEventListener("click", async () => {
-    if (museNodeBusy) return;
-    museNodeBusy = true;
-    museNodeFeedback = "";
-    rerenderPreservingScroll();
-    try {
-      museNodeStatus = await invoke<MuseNodeStatus>("stop_muse_pc_node");
-      museNodeFeedback = t("Muse 原生 PC 节点已停止");
-    } catch (err) {
-      museNodeFeedback = t("停止失败：{0}", String(err));
-    } finally {
-      museNodeBusy = false;
-      rerenderPreservingScroll();
-    }
+    const uuid = museNodeAccountDraft.trim() || undefined;
+    await stopMuseNodeForAccount(uuid);
   });
 
   document.querySelector("#muse-node-refresh-btn")?.addEventListener("click", async () => {

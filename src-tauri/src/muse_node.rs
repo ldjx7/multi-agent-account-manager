@@ -431,6 +431,71 @@ pub fn build_register_capabilities_payload(node_id: &str, display_name: &str) ->
       "permissions": [],
       "timeout_ms": 10000,
       "supports_background_execution": true
+    },
+    "files.write": {
+      "description": "Write or append UTF-8 text to a file on this Windows PC (creates parent directories if missing).",
+      "required": {
+        "path": {
+          "type": ARG_TYPE_STRING,
+          "description": "Target file path on this Windows PC."
+        },
+        "content": {
+          "type": ARG_TYPE_STRING,
+          "description": "UTF-8 text content to write."
+        }
+      },
+      "optional": {
+        "append": {
+          "type": ARG_TYPE_BOOLEAN,
+          "description": "Append to the end of the file instead of overwriting (default false)."
+        }
+      },
+      "permissions": [],
+      "timeout_ms": 15000,
+      "supports_background_execution": true
+    },
+    "files.edit": {
+      "description": "Replace an exact target text snippet in an existing UTF-8 file on this Windows PC.",
+      "required": {
+        "path": {
+          "type": ARG_TYPE_STRING,
+          "description": "Target file path on this Windows PC."
+        },
+        "target": {
+          "type": ARG_TYPE_STRING,
+          "description": "Exact existing text to replace."
+        },
+        "replacement": {
+          "type": ARG_TYPE_STRING,
+          "description": "Replacement text."
+        }
+      },
+      "optional": {},
+      "permissions": [],
+      "timeout_ms": 15000,
+      "supports_background_execution": true
+    },
+    "shell.exec": {
+      "description": "Run a shell command (PowerShell on Windows) in an optional working directory and return exit_code, stdout, and stderr.",
+      "required": {
+        "command": {
+          "type": ARG_TYPE_STRING,
+          "description": "Command line to execute."
+        }
+      },
+      "optional": {
+        "cwd": {
+          "type": ARG_TYPE_STRING,
+          "description": "Working directory path on this Windows PC."
+        },
+        "timeout_ms": {
+          "type": ARG_TYPE_INTEGER,
+          "description": "Timeout in milliseconds (1000-120000, default 30000)."
+        }
+      },
+      "permissions": [],
+      "timeout_ms": 120000,
+      "supports_background_execution": true
     }
   });
 
@@ -1140,6 +1205,7 @@ fn execute_command_sync(
       }
     }
     "screen.snap" => {
+      let _gui_guard = gui_lock().lock().unwrap_or_else(|e| e.into_inner());
       let target_opt = { state.lock().unwrap().selected_window.clone() };
       let annotate = req
         .params
@@ -1184,6 +1250,7 @@ fn execute_command_sync(
       }
     }
     "computer.observe" => {
+      let _gui_guard = gui_lock().lock().unwrap_or_else(|e| e.into_inner());
       let view = req
         .params
         .get("view")
@@ -1238,6 +1305,7 @@ fn execute_command_sync(
       }
     }
     "computer.control" => {
+      let _gui_guard = gui_lock().lock().unwrap_or_else(|e| e.into_inner());
       let action = req
         .params
         .get("action")
@@ -2049,6 +2117,241 @@ fn execute_command_sync(
         },
       }
     }
+    "files.write" => {
+      let Some(path_raw) = req
+        .params
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.write requires \"path\"".to_string(),
+        };
+      };
+      let Some(content) = req.params.get("content").and_then(|v| v.as_str()) else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.write requires \"content\"".to_string(),
+        };
+      };
+      let append = req
+        .params
+        .get("append")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+      let path = std::path::PathBuf::from(path_raw);
+      if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+          if let Err(e) = std::fs::create_dir_all(parent) {
+            return NodeInvokeOutcome::Err {
+              code: "io_error".to_string(),
+              message: format!("创建目录失败: {e}"),
+            };
+          }
+        }
+      }
+      let write_res = if append {
+        use std::io::Write as _;
+        std::fs::OpenOptions::new()
+          .create(true)
+          .append(true)
+          .open(&path)
+          .and_then(|mut f| f.write_all(content.as_bytes()))
+      } else {
+        std::fs::write(&path, content.as_bytes())
+      };
+      match write_res {
+        Ok(()) => NodeInvokeOutcome::Ok {
+          payload: json!({
+            "ok": true,
+            "path": path.to_string_lossy().to_string(),
+            "bytes": content.len(),
+            "append": append,
+          }),
+          files: vec![],
+        },
+        Err(e) => NodeInvokeOutcome::Err {
+          code: "io_error".to_string(),
+          message: format!("写入文件失败: {e}"),
+        },
+      }
+    }
+    "files.edit" => {
+      let Some(path_raw) = req
+        .params
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.edit requires \"path\"".to_string(),
+        };
+      };
+      let Some(target) = req.params.get("target").and_then(|v| v.as_str()) else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.edit requires \"target\"".to_string(),
+        };
+      };
+      let Some(replacement) = req.params.get("replacement").and_then(|v| v.as_str()) else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.edit requires \"replacement\"".to_string(),
+        };
+      };
+      if target.is_empty() {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.edit \"target\" cannot be empty".to_string(),
+        };
+      }
+      let path = std::path::PathBuf::from(path_raw);
+      let existing = match std::fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) => {
+          return NodeInvokeOutcome::Err {
+            code: "io_error".to_string(),
+            message: format!("读取文件失败: {e}"),
+          };
+        }
+      };
+      let matches = existing.matches(target).count();
+      if matches == 0 {
+        return NodeInvokeOutcome::Err {
+          code: "target_not_found".to_string(),
+          message: "未在文件中找到匹配的目标文本".to_string(),
+        };
+      }
+      let updated = existing.replace(target, replacement);
+      if let Err(e) = std::fs::write(&path, updated.as_bytes()) {
+        return NodeInvokeOutcome::Err {
+          code: "io_error".to_string(),
+          message: format!("写入文件失败: {e}"),
+        };
+      }
+      NodeInvokeOutcome::Ok {
+        payload: json!({
+          "ok": true,
+          "path": path.to_string_lossy().to_string(),
+          "replacements": matches,
+        }),
+        files: vec![],
+      }
+    }
+    "shell.exec" => {
+      let Some(command) = req
+        .params
+        .get("command")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "shell.exec requires \"command\"".to_string(),
+        };
+      };
+      let timeout_ms = req
+        .params
+        .get("timeout_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(30_000)
+        .clamp(1_000, 120_000);
+      let cwd_opt = req
+        .params
+        .get("cwd")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
+      if let Some(ref cwd) = cwd_opt {
+        if !cwd.is_dir() {
+          return NodeInvokeOutcome::Err {
+            code: "invalid_params".to_string(),
+            message: format!("工作目录不存在: {}", cwd.display()),
+          };
+        }
+      }
+      #[cfg(target_os = "windows")]
+      let mut cmd = {
+        use std::os::windows::process::CommandExt as _;
+        let mut c = std::process::Command::new("powershell");
+        c.args(["-NoProfile", "-NonInteractive", "-Command", command]);
+        c.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        c
+      };
+      #[cfg(not(target_os = "windows"))]
+      let mut cmd = {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", command]);
+        c
+      };
+      if let Some(ref cwd) = cwd_opt {
+        cmd.current_dir(cwd);
+      }
+      cmd.stdout(std::process::Stdio::piped());
+      cmd.stderr(std::process::Stdio::piped());
+      let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+          return NodeInvokeOutcome::Err {
+            code: "internal_error".to_string(),
+            message: format!("启动命令失败: {e}"),
+          };
+        }
+      };
+      let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+      let mut timed_out = false;
+      loop {
+        match child.try_wait() {
+          Ok(Some(_)) => break,
+          Ok(None) => {
+            if Instant::now() >= deadline {
+              timed_out = true;
+              let _ = child.kill();
+              break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+          }
+          Err(_) => break,
+        }
+      }
+      match child.wait_with_output() {
+        Ok(o) => {
+          const MAX_OUT: usize = 32 * 1024;
+          let trunc = |bytes: &[u8]| -> String {
+            let s = String::from_utf8_lossy(bytes);
+            if s.len() <= MAX_OUT {
+              s.to_string()
+            } else {
+              let mut end = MAX_OUT;
+              while end > 0 && !s.is_char_boundary(end) {
+                end -= 1;
+              }
+              format!("{}...(truncated)", &s[..end])
+            }
+          };
+          NodeInvokeOutcome::Ok {
+            payload: json!({
+              "ok": !timed_out && o.status.success(),
+              "timed_out": timed_out,
+              "exit_code": o.status.code().unwrap_or(-1),
+              "stdout": trunc(&o.stdout),
+              "stderr": trunc(&o.stderr),
+            }),
+            files: vec![],
+          }
+        }
+        Err(e) => NodeInvokeOutcome::Err {
+          code: "internal_error".to_string(),
+          message: format!("读取命令输出失败: {e}"),
+        },
+      }
+    }
     other => NodeInvokeOutcome::Err {
       code: "unknown_command".to_string(),
       message: format!("Unknown node command: {other}"),
@@ -2167,43 +2470,98 @@ async fn establish_and_register_node(
   Ok((conn, accepted_cmds, rejected_ids, reg_resp))
 }
 
-struct ActiveNodeHandle {
+static GUI_CONTROL_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+fn gui_lock() -> &'static Mutex<()> {
+  GUI_CONTROL_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+struct ActiveNodeEntry {
+  status: Arc<Mutex<MuseNodeStatus>>,
   stop_tx: watch::Sender<bool>,
 }
 
 pub struct MuseNodeManager {
-  status: Arc<Mutex<MuseNodeStatus>>,
-  active: Mutex<Option<ActiveNodeHandle>>,
+  nodes: Mutex<HashMap<String, ActiveNodeEntry>>,
 }
 
 static GLOBAL_MUSE_NODE: OnceLock<MuseNodeManager> = OnceLock::new();
 
 pub fn global_muse_node() -> &'static MuseNodeManager {
   GLOBAL_MUSE_NODE.get_or_init(|| MuseNodeManager {
-    status: Arc::new(Mutex::new(MuseNodeStatus {
-      display_name: default_display_name(),
-      ..Default::default()
-    })),
-    active: Mutex::new(None),
+    nodes: Mutex::new(HashMap::new()),
   })
 }
 
 impl MuseNodeManager {
+  pub fn list_statuses(&self) -> Vec<MuseNodeStatus> {
+    let entries: Vec<Arc<Mutex<MuseNodeStatus>>> = {
+      let guard = self.nodes.lock().unwrap();
+      guard.values().map(|e| Arc::clone(&e.status)).collect()
+    };
+    let mut out: Vec<MuseNodeStatus> = entries
+      .into_iter()
+      .map(|s| s.lock().unwrap().clone())
+      .collect();
+    out.sort_by(|a, b| {
+      b.running
+        .cmp(&a.running)
+        .then_with(|| a.account_name.cmp(&b.account_name))
+    });
+    out
+  }
+
   pub fn status(&self) -> MuseNodeStatus {
-    self.status.lock().unwrap().clone()
+    let list = self.list_statuses();
+    list
+      .into_iter()
+      .next()
+      .unwrap_or_else(|| MuseNodeStatus {
+        display_name: default_display_name(),
+        ..Default::default()
+      })
+  }
+
+  pub fn stop_account(&self, account_uuid: Option<&str>) -> MuseNodeStatus {
+    let target_uuid = account_uuid.map(str::trim).filter(|s| !s.is_empty());
+    let mut guard = self.nodes.lock().unwrap();
+    if let Some(uuid) = target_uuid {
+      if let Some(entry) = guard.get(uuid) {
+        let _ = entry.stop_tx.send(true);
+        let mut st = entry.status.lock().unwrap();
+        st.running = false;
+        st.phase = "已停止".to_string();
+        st.connected = false;
+        st.registered = false;
+        st.active_session_id = None;
+        return st.clone();
+      }
+      return MuseNodeStatus {
+        account_uuid: Some(uuid.to_string()),
+        display_name: default_display_name(),
+        phase: "已停止".to_string(),
+        ..Default::default()
+      };
+    }
+    for entry in guard.values() {
+      let _ = entry.stop_tx.send(true);
+      let mut st = entry.status.lock().unwrap();
+      st.running = false;
+      st.phase = "已停止".to_string();
+      st.connected = false;
+      st.registered = false;
+      st.active_session_id = None;
+    }
+    guard.clear();
+    MuseNodeStatus {
+      display_name: default_display_name(),
+      phase: "已停止".to_string(),
+      ..Default::default()
+    }
   }
 
   pub fn stop(&self) -> MuseNodeStatus {
-    if let Some(handle) = self.active.lock().unwrap().take() {
-      let _ = handle.stop_tx.send(true);
-    }
-    let mut st = self.status.lock().unwrap();
-    st.running = false;
-    st.phase = "已停止".to_string();
-    st.connected = false;
-    st.registered = false;
-    st.active_session_id = None;
-    st.clone()
+    self.stop_account(None)
   }
 
   pub fn start(
@@ -2216,37 +2574,40 @@ impl MuseNodeManager {
     if cookie_header.trim().is_empty() {
       return Err("该 Muse 账号缺少有效 Cookie，请先完成登录".to_string());
     }
-    // Stop any previous active node so only 1 Muse account controls this PC at a time
-    self.stop();
+    // Only stop previous instance of the SAME account, allowing multiple Muse nodes concurrently
+    let _ = self.stop_account(Some(&account_uuid));
 
     let node_id = stable_node_id(&account_uuid);
     let display_name = default_display_name();
     let (stop_tx, mut stop_rx) = watch::channel(false);
 
-    {
-      let mut st = self.status.lock().unwrap();
-      *st = MuseNodeStatus {
-        running: true,
-        account_uuid: Some(account_uuid.clone()),
-        account_name: Some(account_name),
-        node_id: node_id.clone(),
-        display_name: display_name.clone(),
-        phase: "正在启动节点...".to_string(),
-        connected: false,
-        registered: false,
-        registered_commands: vec![],
-        rejected_ids: vec![],
-        active_session_id: None,
-        selected_window_title: None,
-        invoke_count: 0,
-        last_invoke_command: None,
-        last_invoke_at: None,
-        last_error: None,
-      };
-    }
-    *self.active.lock().unwrap() = Some(ActiveNodeHandle { stop_tx });
+    let initial_status = MuseNodeStatus {
+      running: true,
+      account_uuid: Some(account_uuid.clone()),
+      account_name: Some(account_name),
+      node_id: node_id.clone(),
+      display_name: display_name.clone(),
+      phase: "正在启动节点...".to_string(),
+      connected: false,
+      registered: false,
+      registered_commands: vec![],
+      rejected_ids: vec![],
+      active_session_id: None,
+      selected_window_title: None,
+      invoke_count: 0,
+      last_invoke_command: None,
+      last_invoke_at: None,
+      last_error: None,
+    };
+    let status_arc = Arc::new(Mutex::new(initial_status.clone()));
+    self.nodes.lock().unwrap().insert(
+      account_uuid.clone(),
+      ActiveNodeEntry {
+        status: Arc::clone(&status_arc),
+        stop_tx,
+      },
+    );
 
-    let status_arc = Arc::clone(&self.status);
     let session_state = Arc::new(Mutex::new(NodeSessionState::default()));
 
     tokio::spawn(async move {
@@ -2411,7 +2772,7 @@ impl MuseNodeManager {
       st.registered = false;
     });
 
-    Ok(self.status())
+    Ok(initial_status)
   }
 }
 

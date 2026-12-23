@@ -159,6 +159,184 @@ body,
   font-size: 12px;
 }
 
+.muse-nodes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 54vh;
+  overflow-y: auto;
+  margin: 10px 0;
+}
+
+.muse-node-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--stage-bg);
+}
+
+.muse-node-row.is-running {
+  border-color: color-mix(in srgb, var(--primary, #2563eb) 45%, var(--border));
+}
+
+.muse-node-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.muse-node-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.muse-node-row-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.muse-node-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 560;
+  background: var(--surface-muted, rgba(255, 255, 255, 0.08));
+  color: var(--text-muted);
+}
+
+.muse-node-badge.ok {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+}
+
+.muse-node-badge.warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+}
+
+.muse-node-row-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.muse-node-row-err {
+  font-size: 11.5px;
+  color: #f87171;
+  word-break: break-word;
+}
+
+.muse-node-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.wx-rail-util-btn {
+  position: relative;
+}
+
+.wx-rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #10b981;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.glass-icon-pill.muse-pc-toggle-pill {
+  position: relative;
+}
+
+.glass-icon-pill.muse-pc-toggle-pill.is-controlling {
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.16);
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.2);
+}
+
+.glass-icon-pill.muse-pc-toggle-pill.is-muted {
+  opacity: 0.6;
+}
+
+.muse-pc-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #10b981;
+  box-shadow: 0 0 6px #10b981;
+}
+
+.muse-nodes-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 6px;
+}
+
+.muse-nodes-col-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.muse-nodes-col-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.muse-nodes-col-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 10px 14px;
+}
+
+.muse-node-col-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--stage-bg);
+}
+
+.muse-node-col-card.is-running {
+  border-color: rgba(16, 185, 129, 0.45);
+}
+
+.muse-node-col-card.is-active-win {
+  box-shadow: inset 2px 0 0 var(--primary, #2563eb);
+}
+
 @keyframes maam-spin {
   to {
     transform: rotate(360deg);

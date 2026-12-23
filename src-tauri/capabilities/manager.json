@@ -18,6 +18,7 @@
     "allow-start-muse-pc-node",
     "allow-stop-muse-pc-node",
     "allow-get-muse-pc-node-status",
+    "allow-list-muse-pc-nodes",
     "allow-rename-account",
     "allow-test-account-proxy",
     "allow-update-relay-proxy-settings",

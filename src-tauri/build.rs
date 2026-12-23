@@ -10,6 +10,7 @@ const APP_COMMANDS: &[&str] = &[
   "start_muse_pc_node",
   "stop_muse_pc_node",
   "get_muse_pc_node_status",
+  "list_muse_pc_nodes",
   "rename_account",
   "test_account_proxy",
   "update_relay_proxy_settings",
