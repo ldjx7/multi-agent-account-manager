@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-stop-muse-pc-node"
+description = "Enables the stop_muse_pc_node command without any pre-configured scope."
+commands.allow = ["stop_muse_pc_node"]
+
+[[permission]]
+identifier = "deny-stop-muse-pc-node"
+description = "Denies the stop_muse_pc_node command without any pre-configured scope."
+commands.deny = ["stop_muse_pc_node"]

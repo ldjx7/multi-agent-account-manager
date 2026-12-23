@@ -18,6 +18,7 @@ mod protocol_cue;
 mod protocol_dot;
 mod protocol_gemini;
 mod protocol_hark;
+mod muse_node;
 mod protocol_muse;
 mod protocol_xiaodou;
 mod providers;
@@ -175,6 +176,29 @@ async fn set_custom_profiles_dir(
   custom_dir: Option<String>,
 ) -> Result<crate::session_manager::CustomProfilesDirStatus, String> {
   mgr.set_custom_profiles_dir(custom_dir.as_deref()).await
+}
+
+#[tauri::command]
+async fn start_muse_pc_node(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  account_uuid: String,
+) -> Result<crate::muse_node::MuseNodeStatus, String> {
+  mgr.start_muse_pc_node(&app, &account_uuid).await
+}
+
+#[tauri::command]
+async fn stop_muse_pc_node(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<crate::muse_node::MuseNodeStatus, String> {
+  Ok(mgr.stop_muse_pc_node())
+}
+
+#[tauri::command]
+async fn get_muse_pc_node_status(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<crate::muse_node::MuseNodeStatus, String> {
+  Ok(mgr.get_muse_pc_node_status())
 }
 
 #[tauri::command]
@@ -4589,6 +4613,9 @@ pub fn run() {
       trim_webview_caches,
       get_custom_profiles_dir,
       set_custom_profiles_dir,
+      start_muse_pc_node,
+      stop_muse_pc_node,
+      get_muse_pc_node_status,
       rename_account,
       test_account_proxy,
       update_relay_proxy_settings,

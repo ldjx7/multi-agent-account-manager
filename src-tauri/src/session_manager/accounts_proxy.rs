@@ -3079,6 +3079,52 @@ impl SessionManager {
     })
   }
 
+  pub async fn start_muse_pc_node(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    account_uuid: &str,
+  ) -> Result<crate::muse_node::MuseNodeStatus, String> {
+    let clean_uuid = account_uuid.trim();
+    if clean_uuid.is_empty() {
+      return Err("请先指定一个 Muse 账号".to_string());
+    }
+    let (key, account_name, proxy_url) = {
+      let locked = self.inner.lock().await;
+      let acc = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id.is_muse() && a.uuid == clean_uuid)
+        .ok_or_else(|| format!("未找到指定的 Muse 账号: {clean_uuid}"))?;
+      let proxy = Self::resolve_account_effective_proxy(&locked.store, acc)?;
+      let name = if acc.alias.trim().is_empty() {
+        acc.uuid.clone()
+      } else {
+        acc.alias.clone()
+      };
+      (
+        AccountKey {
+          provider_id: acc.provider_id.clone(),
+          uuid: acc.uuid.clone(),
+        },
+        name,
+        proxy,
+      )
+    };
+    let cookie_header = self
+      .read_protocol_cookie_header_for_key(app, &key)
+      .await?;
+    crate::muse_node::global_muse_node().start(key.uuid, account_name, proxy_url, cookie_header)
+  }
+
+  pub fn stop_muse_pc_node(&self) -> crate::muse_node::MuseNodeStatus {
+    crate::muse_node::global_muse_node().stop()
+  }
+
+  pub fn get_muse_pc_node_status(&self) -> crate::muse_node::MuseNodeStatus {
+    crate::muse_node::global_muse_node().status()
+  }
+
   #[allow(clippy::too_many_arguments)]
   pub async fn batch_import_accounts(
     self: &Arc<Self>,
