@@ -534,7 +534,6 @@ export function renderMultiGridStage(cb: MultiGridCallbacks): string {
                     class="mg-pane"
                     data-mg-col-idx="${colIdx}"
                     data-mg-pane-idx="${paneIdx}"
-                    style="flex:${pane.weight} 1 0px;"
                   >
                     <header class="mg-pane-header">
                       <div class="mg-pane-title">
@@ -576,7 +575,7 @@ export function renderMultiGridStage(cb: MultiGridCallbacks): string {
                 : "";
 
             return `
-              <div class="mg-col" data-mg-col="${colIdx}" style="flex:${col.weight} 1 0px;">
+              <div class="mg-col" data-mg-col="${colIdx}">
                 ${panesHtml}
               </div>
               ${vSplitter}
@@ -621,6 +620,22 @@ export function bindMultiGridEvents(cb: MultiGridCallbacks): void {
     void clearExtraDesktopWebviews();
     return;
   }
+
+  // Apply persisted column/pane flex weights via CSSOM (Tauri release CSP strips inline style="..." attributes)
+  state.columns.forEach((col, colIdx) => {
+    const colEl = document.querySelector<HTMLElement>(`.mg-col[data-mg-col="${colIdx}"]`);
+    if (colEl) {
+      colEl.style.flex = `${col.weight} 1 0px`;
+    }
+    col.panes.forEach((pane, paneIdx) => {
+      const paneEl = document.querySelector<HTMLElement>(
+        `.mg-pane[data-mg-col-idx="${colIdx}"][data-mg-pane-idx="${paneIdx}"]`
+      );
+      if (paneEl) {
+        paneEl.style.flex = `${pane.weight} 1 0px`;
+      }
+    });
+  });
 
   const canvas = document.querySelector<HTMLElement>("#mg-grid-canvas");
   if (canvas && typeof ResizeObserver !== "undefined") {
