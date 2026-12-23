@@ -15,6 +15,22 @@
 [Quick Start](#3-minute-quick-start) · [Features](#key-features) · [Screenshots](#screenshots) · [Download](#download--installation) · [Development](#local-development)
 
 <!-- SPONSORS:START -->
+## Sponsors
+
+> Sponsored by third parties. Diehao is not affiliated with or liable for these services.
+
+<table>
+  <tr>
+    <td align="center" width="410">
+      <a href="https://api.diehao.top/r/sp/yund_pro?src=readme" target="_blank" rel="noopener noreferrer"><img src="https://api.diehao.top/sponsors/yund-poster-wide.jpg?v=20261222" alt="YunD.Pro 云巅" width="360" /></a><br />
+      <a href="https://api.diehao.top/r/sp/yund_pro?src=readme" target="_blank" rel="noopener noreferrer"><strong>YunD.Pro 云巅</strong></a> <code>批发低至1元</code> · <a href="https://api.diehao.top/r/sp/yund_pro?src=readme" target="_blank" rel="noopener noreferrer">立即选购 ↗</a><br /><sub>叠号专属 Muse CK 号一键导入，AI 订阅代充 · 成品号 · 邮箱</sub>
+    </td>
+    <td align="center" width="410">
+      <a href="https://api.diehao.top/r/sp/pepeip?src=readme" target="_blank" rel="noopener noreferrer"><img src="https://api.diehao.top/sponsors/pepeip-poster-wide.jpg?v=20261222e" alt="PepeIP" width="360" /></a><br />
+      <a href="https://api.diehao.top/r/sp/pepeip?src=readme" target="_blank" rel="noopener noreferrer"><strong>PepeIP</strong></a> <code>赞助商</code> · <a href="https://api.diehao.top/r/sp/pepeip?src=readme" target="_blank" rel="noopener noreferrer">访问官网 ↗</a><br /><sub>海外原生静态住宅 IP 与跨境业务服务器资源，适用于跨境电商与海外业务环境</sub>
+    </td>
+  </tr>
+</table>
 <!-- SPONSORS:END -->
 
 ## Join the Community
@@ -22,7 +38,7 @@
 <table>
   <tr>
     <td align="center"><img src="public/community-qr-2.jpg" alt="QQ Group 3 QR Code" width="170" /><br/><sub><b>QQ Group 3</b><br/><code>1138663613</code></sub></td>
-    <td align="center"><img src="public/community-wechat-qr-2.jpg" alt="WeChat Group 3 QR Code" width="170" /><br/><sub><b>WeChat Group 3</b><br/>Scan to join</sub></td>
+    <td align="center"><img src="public/community-wechat-qr-2.jpg" alt="WeChat Group 4 QR Code" width="170" /><br/><sub><b>WeChat Group 4</b><br/>Scan to join</sub></td>
     <td align="center"><img src="public/community-qr.jpg" alt="Author QQ QR Code" width="170" /><br/><sub><b>Author QQ</b><br/><code>550964438</code></sub></td>
     <td align="center"><img src="public/community-wechat-qr.jpg" alt="Author WeChat QR Code" width="170" /><br/><sub><b>Author WeChat</b><br/>Personal contact</sub></td>
   </tr>

@@ -15,6 +15,22 @@
 [快速开始](#3-分钟快速开始) · [核心功能](#核心功能) · [界面预览](#界面预览) · [下载与安装](#下载与安装) · [本地开发](#本地开发)
 
 <!-- SPONSORS:START -->
+## 赞助商
+
+> 以下服务由第三方赞助提供，与叠号无从属或担保关系，请自行甄别。
+
+<table>
+  <tr>
+    <td align="center" width="410">
+      <a href="https://api.diehao.top/r/sp/yund_pro?src=readme" target="_blank" rel="noopener noreferrer"><img src="https://api.diehao.top/sponsors/yund-poster-wide.jpg?v=20261222" alt="YunD.Pro 云巅" width="360" /></a><br />
+      <a href="https://api.diehao.top/r/sp/yund_pro?src=readme" target="_blank" rel="noopener noreferrer"><strong>YunD.Pro 云巅</strong></a> <code>批发低至1元</code> · <a href="https://api.diehao.top/r/sp/yund_pro?src=readme" target="_blank" rel="noopener noreferrer">立即选购 ↗</a><br /><sub>叠号专属 Muse CK 号一键导入，AI 订阅代充 · 成品号 · 邮箱</sub>
+    </td>
+    <td align="center" width="410">
+      <a href="https://api.diehao.top/r/sp/pepeip?src=readme" target="_blank" rel="noopener noreferrer"><img src="https://api.diehao.top/sponsors/pepeip-poster-wide.jpg?v=20261222e" alt="PepeIP" width="360" /></a><br />
+      <a href="https://api.diehao.top/r/sp/pepeip?src=readme" target="_blank" rel="noopener noreferrer"><strong>PepeIP</strong></a> <code>赞助商</code> · <a href="https://api.diehao.top/r/sp/pepeip?src=readme" target="_blank" rel="noopener noreferrer">访问官网 ↗</a><br /><sub>海外原生静态住宅 IP 与跨境业务服务器资源，适用于跨境电商与海外业务环境</sub>
+    </td>
+  </tr>
+</table>
 <!-- SPONSORS:END -->
 
 ## 加入交流群
@@ -22,7 +38,7 @@
 <table>
   <tr>
     <td align="center"><img src="public/community-qr-2.jpg" alt="叠号 QQ 交流 3群二维码" width="170" /><br/><sub><b>QQ 交流 3群</b><br/><code>1138663613</code></sub></td>
-    <td align="center"><img src="public/community-wechat-qr-2.jpg" alt="叠号微信交流 3群二维码" width="170" /><br/><sub><b>微信交流 3群</b><br/>扫码入群</sub></td>
+    <td align="center"><img src="public/community-wechat-qr-2.jpg" alt="叠号微信交流 4群二维码" width="170" /><br/><sub><b>微信交流 4群</b><br/>扫码入群</sub></td>
     <td align="center"><img src="public/community-qr.jpg" alt="作者 QQ 二维码" width="170" /><br/><sub><b>作者 QQ</b><br/><code>550964438</code></sub></td>
     <td align="center"><img src="public/community-wechat-qr.jpg" alt="作者个人微信二维码" width="170" /><br/><sub><b>作者个人微信</b><br/>扫码添加</sub></td>
   </tr>

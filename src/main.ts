@@ -154,6 +154,7 @@ import type {
   SubscriptionNode,
   SyncImportSummary,
   ThemeMode,
+  TurnstilePublicConfig,
   UpdateCheckResult,
   UpdateProgressEvent,
 } from "./types";
@@ -191,11 +192,21 @@ function parseBatchCookieItems(
     const clean = line.trim();
     if (!clean) return null;
     const dashIdx = clean.indexOf("----");
-    if (dashIdx > 0 && clean.slice(dashIdx + 4).includes("=")) {
-      return {
-        alias: clean.slice(0, dashIdx).trim(),
-        rawCookies: clean.slice(dashIdx + 4).trim(),
-      };
+    if (dashIdx > 0) {
+      const parts = clean.split("----");
+      const lastPart = parts[parts.length - 1]?.trim() || "";
+      if (lastPart.startsWith("{") || lastPart.startsWith("[")) {
+        return {
+          alias: parts[0]?.trim() || "",
+          rawCookies: lastPart,
+        };
+      }
+      if (clean.slice(dashIdx + 4).includes("=")) {
+        return {
+          alias: clean.slice(0, dashIdx).trim(),
+          rawCookies: clean.slice(dashIdx + 4).trim(),
+        };
+      }
     }
     const pipeIdx = clean.indexOf("|");
     if (pipeIdx > 0 && clean.slice(pipeIdx + 1).includes("=") && !clean.slice(0, pipeIdx).includes("=")) {
@@ -288,7 +299,8 @@ function parseBatchCookieItems(
 type AccountDraft = {
   draft: string;
   proxyDraft: string;
-  proxyViaRelayDraft?: boolean;
+  proxyRelayModeDraft?: "system" | "none" | "relay";
+  proxyRelayUrlDraft?: string;
   proxyPoolIdDraft: string;
   proxyPoolNodeIdDraft: string;
   timezoneDraft: string;
@@ -410,12 +422,27 @@ async function refreshProxyHealth(providerId: ProviderId): Promise<void> {
 
 const ICON_PROXY_STATUS = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.3 8h11.4"/><path d="M8 2a8.6 8.6 0 0 1 2.4 6A8.6 8.6 0 0 1 8 14a8.6 8.6 0 0 1-2.4-6A8.6 8.6 0 0 1 8 2z"/></svg>`;
 
-type SettingsTab = "general" | "appearance" | "automation" | "broadcast" | "notifications" | "integrations" | "network";
+type SettingsTab = "general" | "appearance" | "automation" | "broadcast" | "notifications" | "computer" | "mcp" | "gateway" | "integrations" | "network";
 
 const BROADCAST_PROMPT_STORAGE_KEY = "diehao_broadcast_prompt";
 const BROADCAST_CHANNEL_STORAGE_KEY = "diehao_broadcast_channel";
-const BROADCAST_DEFAULT_PROMPT = "你好";
+function getDefaultBroadcastPrompt(): string {
+  return t("你好");
+}
 const BROADCAST_PROTOCOL_PROVIDERS: readonly ProviderId[] = ["muse", "hark", "cue", "xiaodou", "dot", "gemini"];
+const museNetDraftState: {
+  inviteUrl: string;
+  hostUuid: string;
+  targetUuid: string;
+  peerUuids: string[];
+  peerCursor: number;
+} = {
+  inviteUrl: "",
+  hostUuid: "",
+  targetUuid: "",
+  peerUuids: [],
+  peerCursor: 0,
+};
 
 type ModalMode =
   | { kind: "none" }
@@ -486,8 +513,12 @@ type ModalMode =
       saving?: boolean;
     }
   | {
+      kind: "group-files";
+      groupId: string;
+      filter: "all" | "video" | "image" | "file";
+    }
+  | {
       kind: "brain";
-      tab: "model" | "computer" | "mcp" | "gateway";
       nameDraft: string;
       baseUrlDraft: string;
       apiKeyDraft: string;
@@ -496,39 +527,8 @@ type ModalMode =
       supportsVisionDraft: boolean;
       fetchedModels: string[];
       fetchingModels?: boolean;
-      cuEnabledDraft: boolean;
-      cuApprovalModeDraft: ComputerUseApprovalMode;
-      cuMaxStepsDraft: number;
-      cuBlocklistDraft: string;
-      cuAllowRemoteControlDraft: boolean;
-      cuSerializeShellFileDraft: boolean;
-      cuQueueStatus?: DesktopQueueStatus | null;
       localBrainIdDraft: string;
       localBrainKeysDraft: string[];
-      cuPerms?: DesktopPermissionStatus | null;
-      localMcpEnabledDraft: boolean;
-      localMcpPortDraft: number;
-      localMcpStatus?: LocalMcpStatus | null;
-      mcpNameDraft: string;
-      mcpTransportDraft: McpTransportKind;
-      mcpCommandDraft: string;
-      mcpArgsDraft: string;
-      mcpUrlDraft: string;
-      mcpTokenDraft: string;
-      mcpTestingId?: string | null;
-      mcpTestResults: Record<string, McpToolTestResult>;
-      gwEnabledDraft: boolean;
-      gwPortDraft: number;
-      gwAllowLanDraft: boolean;
-      gwShowKey?: boolean;
-      gwStatus?: LocalGatewayStatus | null;
-      gwEditingPoolId?: string | null;
-      gwPoolNameDraft: string;
-      gwPoolAliasDraft: string;
-      gwPoolStrategyDraft: GatewayRoutingStrategy;
-      gwPoolKeysDraft: string[];
-      gwPoolTestingId?: string | null;
-      gwPoolTestResults: Record<string, LocalGatewayPoolTestResult>;
       error?: string;
       saving?: boolean;
     }
@@ -629,6 +629,40 @@ type ModalMode =
       broadcastPrompt: string;
       broadcastSending?: boolean;
       broadcastProgress?: { total: number; done: number; succeeded: number; failed: number; errors: string[] } | null;
+      cuEnabledDraft: boolean;
+      cuApprovalModeDraft: ComputerUseApprovalMode;
+      cuMaxStepsDraft: number;
+      cuBlocklistDraft: string;
+      cuAllowRemoteControlDraft: boolean;
+      cuSerializeShellFileDraft: boolean;
+      cuQueueStatus?: DesktopQueueStatus | null;
+      cuPerms?: DesktopPermissionStatus | null;
+      localMcpEnabledDraft: boolean;
+      localMcpPortDraft: number;
+      localMcpStatus?: LocalMcpStatus | null;
+      mcpNameDraft: string;
+      mcpTransportDraft: McpTransportKind;
+      mcpCommandDraft: string;
+      mcpArgsDraft: string;
+      mcpUrlDraft: string;
+      mcpTokenDraft: string;
+      mcpTestingId?: string | null;
+      mcpTestResults: Record<string, McpToolTestResult>;
+      gwEnabledDraft: boolean;
+      gwPortDraft: number;
+      gwAllowLanDraft: boolean;
+      gwMediaEnabledDraft: boolean;
+      gwMinIntervalDraft: number;
+      gwErrorCooldownDraft: number;
+      gwShowKey?: boolean;
+      gwStatus?: LocalGatewayStatus | null;
+      gwEditingPoolId?: string | null;
+      gwPoolNameDraft: string;
+      gwPoolAliasDraft: string;
+      gwPoolStrategyDraft: GatewayRoutingStrategy;
+      gwPoolKeysDraft: string[];
+      gwPoolTestingId?: string | null;
+      gwPoolTestResults: Record<string, LocalGatewayPoolTestResult>;
       error?: string;
       saving?: boolean;
     }
@@ -713,7 +747,6 @@ type ModalMode =
       error?: string;
     }
   | { kind: "update" }
-  | { kind: "community"; loading: boolean; data: CommunityQrInfo | null; error?: string }
   | { kind: "thanks"; loading: boolean; data: SpecialThanksInfo | null; error?: string }
   | {
       kind: "sponsors";
@@ -737,7 +770,6 @@ type ModalMode =
       message?: string;
       error?: string;
     }
-  | { kind: "sponsor" }
   | { kind: "cue-auth"; providerId?: ProviderId; uuid: string }
   | {
       kind: "custom-provider";
@@ -762,6 +794,16 @@ type ModalMode =
       providerFilter: string;
       statusFilter: "all" | "alerts" | "available";
       refreshingAll?: boolean;
+    }
+  | {
+      kind: "muse-network";
+      inviteUrl: string;
+      targetUuid: string;
+      hostUuid: string;
+      peerUuids: string[];
+      peerCursor: number;
+      busy?: boolean;
+      error?: string;
     }
   | {
       kind: "media-preview";
@@ -825,6 +867,26 @@ function base64ToUint8Array(dataBase64: string): Uint8Array {
   return bytes;
 }
 
+const hotdistWorkerBlobCache = new Map<string, string>();
+async function resolvePdfWorkerSrc(rawUrl: string): Promise<string> {
+  if (
+    !rawUrl.startsWith("hotdist://") &&
+    !rawUrl.startsWith("http://hotdist.localhost") &&
+    !rawUrl.startsWith("https://hotdist.localhost")
+  ) {
+    return rawUrl;
+  }
+  const cached = hotdistWorkerBlobCache.get(rawUrl);
+  if (cached) return cached;
+  const resp = await fetch(rawUrl);
+  if (!resp.ok) throw new Error(`PDF worker load failed: ${resp.status}`);
+  const blobUrl = URL.createObjectURL(
+    new Blob([await resp.text()], { type: "text/javascript" })
+  );
+  hotdistWorkerBlobCache.set(rawUrl, blobUrl);
+  return blobUrl;
+}
+
 async function renderPdfPagesFromBytes(
   cacheKey: string,
   bytes: Uint8Array
@@ -843,7 +905,7 @@ async function renderPdfPagesFromBytes(
       import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
     ]);
     if (!pdfWorkerConfigured) {
-      pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
+      pdfjs.GlobalWorkerOptions.workerSrc = await resolvePdfWorkerSrc(workerMod.default);
       pdfWorkerConfigured = true;
     }
     const loadingTask = pdfjs.getDocument({ data: bytes });
@@ -901,7 +963,7 @@ async function extractPdfTextFromBytes(bytes: Uint8Array): Promise<string> {
       import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
     ]);
     if (!pdfWorkerConfigured) {
-      pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
+      pdfjs.GlobalWorkerOptions.workerSrc = await resolvePdfWorkerSrc(workerMod.default);
       pdfWorkerConfigured = true;
     }
     const loadingTask = pdfjs.getDocument({ data: bytes });
@@ -1492,7 +1554,7 @@ function renderMessageMediaHtml(
     textPreview?: string | null;
     sizeBytes?: number | null;
   }>,
-  ctx?: { providerId?: string | null; accountUuid?: string | null }
+  ctx?: { providerId?: string | null; accountUuid?: string | null; groupId?: string | null }
 ): string {
   if (!mediaItems || mediaItems.length === 0) return "";
   const isMobile = isMobilePlatform(snapshot?.platform);
@@ -1513,6 +1575,14 @@ function renderMessageMediaHtml(
       const safeCache = m.localPath ? escapeHtml(m.localPath) : "";
       const safeMime = m.mimeType ? escapeHtml(m.mimeType) : "";
       const safePreview = m.textPreview ? escapeHtml(m.textPreview.slice(0, 1500)) : "";
+      const rawAbs = m.textPreview?.startsWith("本地大文件路径：")
+        ? m.textPreview.slice("本地大文件路径：".length).trim()
+        : "";
+      const canForwardToGroup = Boolean(ctx?.groupId && (m.localPath || rawAbs));
+      const forwardBtnHtml = (cls: string) =>
+        canForwardToGroup
+          ? `<button class="${cls}" type="button" data-media-attach-group="${escapeHtml(ctx!.groupId!)}" data-media-attach-cache="${safeCache}" data-media-attach-abs="${escapeHtml(rawAbs)}" data-media-attach-name="${safeName}" data-media-attach-mime="${safeMime}" data-media-attach-size="${m.sizeBytes ?? 0}">${tHtml("转发")}</button>`
+          : "";
       const sizeStr = formatFileBytes(m.sizeBytes);
       const readyBlob = m.localPath ? mediaObjectUrlCache.get(m.localPath) ?? "" : "";
       const imgSrc = readyBlob || m.url;
@@ -1526,6 +1596,7 @@ function renderMessageMediaHtml(
         const imgTag = m.localPath
           ? `<img class="group-media-img" ${imgSrc ? `src="${escapeHtml(imgSrc)}"` : ""} data-cache-file="${safeCache}" data-dim-key="${escapeHtml(dimKey)}"${dimAttrs} alt="${escapeHtml(m.name || t("生成图片"))}" />`
           : `<img class="group-media-img" src="${safeUrl}" data-dim-key="${escapeHtml(dimKey)}"${dimAttrs} alt="${escapeHtml(m.name || t("生成图片"))}" />`;
+        const imgFwd = forwardBtnHtml("mini-link-btn");
         return `
           <div class="group-media-thumb-wrap">
             <button
@@ -1541,9 +1612,9 @@ function renderMessageMediaHtml(
             >${imgTag}</button>
             ${
               m.localPath
-                ? `<div class="group-media-doc-ops"><button class="mini-link-btn" data-media-save-cache="${safeCache}" data-media-save-name="${safeName}" type="button">${imgSaveLabel}</button></div>`
-                : canSaveRawUrl(m.url)
-                  ? `<div class="group-media-doc-ops"><button class="mini-link-btn" ${saveMediaUrlAttrs(safeUrl, safeName, safeMime)} type="button">${imgSaveLabel}</button></div>`
+                ? `<div class="group-media-doc-ops"><button class="mini-link-btn" data-media-save-cache="${safeCache}" data-media-save-name="${safeName}" type="button">${imgSaveLabel}</button>${imgFwd}</div>`
+                : canSaveRawUrl(m.url) || imgFwd
+                  ? `<div class="group-media-doc-ops">${canSaveRawUrl(m.url) ? `<button class="mini-link-btn" ${saveMediaUrlAttrs(safeUrl, safeName, safeMime)} type="button">${imgSaveLabel}</button>` : ""}${imgFwd}</div>`
                   : ""
             }
           </div>
@@ -1570,6 +1641,7 @@ function renderMessageMediaHtml(
                     ? `<button class="mini-btn" ${saveMediaUrlAttrs(safeUrl, safeName, safeMime)} type="button">${videoSaveLabel}</button>`
                     : ""
               }
+              ${forwardBtnHtml("mini-btn")}
               ${!m.localPath && isSafeExternalHttpUrl(m.url) ? `<a class="mini-btn" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${tHtml("打开链接")}</a>` : ""}
             </div>
           </div>
@@ -1584,6 +1656,7 @@ function renderMessageMediaHtml(
           <div class="group-media-audio-wrap">
             <audio class="group-media-audio" ${srcAttr} controls preload="metadata"></audio>
             ${m.localPath ? `<button class="mini-btn" data-media-save-cache="${safeCache}" data-media-save-name="${safeName}" type="button">${tHtml("保存")}</button>` : ""}
+            ${forwardBtnHtml("mini-btn")}
           </div>
         `;
       }
@@ -1615,6 +1688,7 @@ function renderMessageMediaHtml(
                 ? `<button class="mini-btn" type="button" data-media-save-cache="${safeCache}" data-media-save-name="${safeName}">${tHtml("保存")}</button>`
                 : ""
             }
+            ${forwardBtnHtml("mini-btn")}
             ${
               !m.localPath && isSafeExternalHttpUrl(m.url)
                 ? `<a class="mini-btn" href="${safeUrl}" target="_blank" rel="noopener noreferrer">${tHtml("打开")}</a>`
@@ -1626,6 +1700,92 @@ function renderMessageMediaHtml(
     })
     .join("");
   return `<div class="group-msg-media">${cards}</div>`;
+}
+
+type GroupSharedFileItem = {
+  cacheFile: string;
+  absPath: string;
+  name: string;
+  kind: string;
+  mimeType: string;
+  sizeBytes: number;
+  senderName: string;
+  createdAtMs: number;
+  url: string;
+};
+
+function collectGroupSharedFiles(
+  group: GroupChatRecord,
+  state: ManagerSnapshot
+): GroupSharedFileItem[] {
+  const seen = new Set<string>();
+  const out: GroupSharedFileItem[] = [];
+  for (let i = group.messages.length - 1; i >= 0; i -= 1) {
+    const msg = group.messages[i];
+    const media = msg.media ?? [];
+    if (media.length === 0) continue;
+    const senderName =
+      msg.role === "user" ? t("我") : resolveGroupMessageSenderName(state, msg);
+    for (const m of media) {
+      const cacheFile = (m.localPath ?? "").trim();
+      const absPath = m.textPreview?.startsWith("本地大文件路径：")
+        ? m.textPreview.slice("本地大文件路径：".length).trim()
+        : "";
+      if (!cacheFile && !absPath) continue;
+      const dedupKey = cacheFile ? `c:${cacheFile}` : `a:${absPath}`;
+      if (seen.has(dedupKey)) continue;
+      seen.add(dedupKey);
+      out.push({
+        cacheFile,
+        absPath,
+        name: m.name?.trim() || cacheFile || t("附件"),
+        kind: (m.kind || "file").toLowerCase(),
+        mimeType: m.mimeType?.trim() || "application/octet-stream",
+        sizeBytes: m.sizeBytes ?? 0,
+        senderName,
+        createdAtMs: msg.createdAtMs || 0,
+        url: m.url || "",
+      });
+    }
+  }
+  return out;
+}
+
+function attachMediaToGroupComposer(
+  groupId: string,
+  item: {
+    cacheFile?: string;
+    absPath?: string;
+    name: string;
+    mimeType?: string;
+    sizeBytes?: number;
+  }
+): void {
+  const localPath = item.cacheFile
+    ? `cache:${item.cacheFile}`
+    : (item.absPath ?? "").trim();
+  if (!localPath) return;
+  const arr = groupAttachedFiles[groupId] ?? [];
+  if (arr.some((f) => f.localPath === localPath)) {
+    showInlineNotice(t("该附件已在输入框中"));
+    return;
+  }
+  if (arr.length >= 6) {
+    showInlineNotice(t("附件数量已达上限（6 个）"));
+    return;
+  }
+  arr.push({
+    name: item.name || t("附件"),
+    mimeType: item.mimeType || "application/octet-stream",
+    size: item.sizeBytes ?? 0,
+    isBinary: true,
+    dataBase64: "",
+    localPath,
+  });
+  groupAttachedFiles[groupId] = arr;
+  showInlineNotice(t("已附到输入框：{0}", item.name || t("附件")));
+  rerenderPreservingScroll();
+  document.querySelector<HTMLTextAreaElement>("#group-chat-input")?.focus();
 }
 
 let directTopicsOpen = false;
@@ -2156,8 +2316,8 @@ const ICON_PANEL_RIGHT_OPEN = `<svg width="15" height="15" viewBox="0 0 24 24" f
 const ICON_PANEL_RIGHT_CLOSE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="3" x2="15" y2="21"/><polyline points="10 9 13 12 10 15"/></svg>`;
 const ICON_CHEVRON_DOWN = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
 const ICON_CHEVRON_RIGHT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
-const ICON_COMMUNITY = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 14v7h-6"/></svg>`;
-const ICON_SPONSOR = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-4.5-9.2-8.5C1 9.1 2.7 5 6.5 5c2.2 0 4 1.2 5.5 3 1.5-1.8 3.3-3 5.5-3C21.3 5 23 9.1 21.2 12.5 19 16.5 12 21 12 21z"/></svg>`;
+const PROJECT_GITHUB_URL = "https://github.com/ldjx7/multi-agent-account-manager";
+const ICON_GITHUB = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z"/></svg>`;
 const ICON_WIN_MIN = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><line x1="2" y1="6" x2="10" y2="6"/></svg>`;
 const ICON_WIN_MAX = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="7" height="7" rx="0.8"/></svg>`;
 const ICON_WIN_CLOSE = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>`;
@@ -2578,6 +2738,46 @@ let proLicenseStatus: ProLicenseStatusSnapshot | null = null;
 let proPluginAvailable = false;
 let accountAuthOpSeq = 0;
 let hoverPrewarmTimer: number | null = null;
+
+const MUSE_NETWORK_LINKS_STORAGE_KEY = "maam.museNetworkLinks.v1";
+
+interface MuseNetworkLinkEntry {
+  id: string;
+  hostUuid: string;
+  hostLabel: string;
+  targetUuid: string;
+  targetLabel: string;
+  url: string;
+  createdAtMs: number;
+}
+
+function readMuseNetworkLinks(): MuseNetworkLinkEntry[] {
+  try {
+    const raw = localStorage.getItem(MUSE_NETWORK_LINKS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 50) : [];
+  } catch {
+    return [];
+  }
+}
+
+function appendMuseNetworkLink(entry: MuseNetworkLinkEntry): void {
+  try {
+    const cur = readMuseNetworkLinks().filter(
+      (x) => !(x.targetUuid === entry.targetUuid && x.url === entry.url)
+    );
+    cur.unshift(entry);
+    localStorage.setItem(MUSE_NETWORK_LINKS_STORAGE_KEY, JSON.stringify(cur.slice(0, 50)));
+  } catch {}
+}
+
+function deleteMuseNetworkLink(id: string): void {
+  try {
+    const cur = readMuseNetworkLinks().filter((x) => x.id !== id);
+    localStorage.setItem(MUSE_NETWORK_LINKS_STORAGE_KEY, JSON.stringify(cur));
+  } catch {}
+}
 
 function sameSyncOrigin(a: string | undefined, b: string | undefined): boolean {
   const cleanA = (a || "").trim().replace(/\/+$/, "").toLowerCase();
@@ -4794,6 +4994,13 @@ function hideQuotaHoverPopover(): void {
   }
 }
 
+function resolveAccountEmail(acc: AccountRecord): string {
+  const stored = (acc.accountEmail || "").trim();
+  if (stored) return stored;
+  const alias = acc.alias.trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(alias) ? alias : "";
+}
+
 function showQuotaHoverPopover(stripEl: HTMLElement, fromRerender = false): void {
   if (!snapshot || isMobilePlatform(snapshot.platform) || modal.kind !== "none") {
     hideQuotaHoverPopover();
@@ -4846,15 +5053,20 @@ function showQuotaHoverPopover(stripEl: HTMLElement, fromRerender = false): void
           : ""
       }`
     : `<div class="wx-quota-popover-fallback">${escapeHtml(tBackend(acc.quotaText || ""))}</div>`;
+  const accountEmail = resolveAccountEmail(acc);
 
+  const aliasDisplay = localizeAccountAlias(acc.alias);
+  const showEmail =
+    accountEmail && accountEmail.trim().toLowerCase() !== aliasDisplay.trim().toLowerCase();
   const nextHtml = `
     <div class="wx-quota-popover-head">
       <div class="wx-quota-popover-title-wrap">
-        <span class="wx-quota-popover-title">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+        <span class="wx-quota-popover-title">${escapeHtml(aliasDisplay)}</span>
         <span class="wx-quota-popover-sub">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
       </div>
       <span class="wx-quota-popover-badge ${badgeTone}"><i></i>${escapeHtml(badgeText)}</span>
     </div>
+    ${showEmail ? `<div class="wx-quota-popover-email" title="${escapeHtml(accountEmail)}">${escapeHtml(accountEmail)}</div>` : ""}
     <div class="wx-quota-popover-body">${detailHtml}</div>
   `;
 
@@ -4931,22 +5143,6 @@ function renderGroupAvatarGrid(
   return `<div class="wx-group-grid count-${members.length} ${sizeClass}">${cells}</div>`;
 }
 
-async function openCommunityModal(force = false): Promise<void> {
-  await setModal({ kind: "community", loading: true, data: null });
-  try {
-    const data = await invoke<CommunityQrInfo>("get_community_qr", { force });
-    if (modal.kind === "community") {
-      modal = { kind: "community", loading: false, data };
-      rerenderPreservingScroll();
-    }
-  } catch (err) {
-    if (modal.kind === "community") {
-      modal = { kind: "community", loading: false, data: null, error: String(err) };
-      rerenderPreservingScroll();
-    }
-  }
-}
-
 async function openSpecialThanksModal(force = false): Promise<void> {
   await setModal({ kind: "thanks", loading: true, data: null });
   try {
@@ -4998,15 +5194,17 @@ const welfareState: {
   unclaimedCount: 0,
 };
 
-function trackSponsorImpressions(items: SponsorItem[], slot: "welfare" | "proxy_pool" | "banner" | "sidebar_card"): void {
+function trackSponsorImpressions(items: SponsorItem[], slot: "welfare" | "proxy_pool" | "account_proxy" | "banner" | "sidebar_card"): void {
   const prefix =
     slot === "proxy_pool"
       ? "sp.pp.imp."
-      : slot === "banner"
-        ? "sp.bn.imp."
-        : slot === "sidebar_card"
-          ? "sp.sb.imp."
-          : "sp.imp.";
+      : slot === "account_proxy"
+        ? "sp.ap.imp."
+        : slot === "banner"
+          ? "sp.bn.imp."
+          : slot === "sidebar_card"
+            ? "sp.sb.imp."
+            : "sp.imp.";
   for (const sp of items) {
     if (!sp?.id) continue;
     const key = `${prefix}${sp.id}`;
@@ -5016,7 +5214,7 @@ function trackSponsorImpressions(items: SponsorItem[], slot: "welfare" | "proxy_
   }
 }
 
-function isSponsorInSlot(item: SponsorItem, slot: "welfare" | "proxy_pool" | "banner" | "sidebar_card"): boolean {
+function isSponsorInSlot(item: SponsorItem, slot: "welfare" | "proxy_pool" | "account_proxy" | "banner" | "sidebar_card"): boolean {
   const pls = Array.isArray(item.placements) && item.placements.length > 0 ? item.placements : ["welfare"];
   if (slot === "welfare") {
     return pls.includes("welfare") || pls.includes("sponsor_page");
@@ -5034,6 +5232,12 @@ function getActiveProxyPoolSponsors(): SponsorItem[] {
   const sp = welfareState.sponsors;
   if (!sp || !sp.enabled || !Array.isArray(sp.items) || sp.items.length === 0) return [];
   return sp.items.filter((it) => it.enabled !== false && isSponsorInSlot(it, "proxy_pool"));
+}
+
+function getActiveAccountProxySponsors(): SponsorItem[] {
+  const sp = welfareState.sponsors;
+  if (!sp || !sp.enabled || !Array.isArray(sp.items) || sp.items.length === 0) return [];
+  return sp.items.filter((it) => it.enabled !== false && isSponsorInSlot(it, "account_proxy"));
 }
 
 function getActiveBannerSponsors(): SponsorItem[] {
@@ -5453,7 +5657,7 @@ function renderDesktopSidebarSponsorZone(): string {
   return `
     <div class="sidebar-sponsor-zone" data-sponsor-sidebar-root="1" data-sponsor-sidebar-ids="${escapeHtml(shownIds)}">
       <div class="sp-zone-head">
-        <span class="sp-zone-label">${tHtml("赞助专区")} <span class="sp-zone-ad-tag">${tHtml("赞助")}</span></span>
+        <span class="sp-zone-label">${tHtml("赞助专区")} <span class="sp-zone-ad-tag">${tHtml("广告")}</span></span>
         <div class="sp-zone-controls">
           ${dotsHtml}
           ${allBtn}
@@ -5485,22 +5689,26 @@ function bindSponsorClickTargets(scope: ParentNode): void {
       const slot =
         rawSlot === "proxy_pool"
           ? "proxy_pool"
-          : rawSlot === "banner"
-            ? "banner"
-            : rawSlot === "sidebar_card"
-              ? "sidebar_card"
-              : "welfare";
+          : rawSlot === "account_proxy"
+            ? "account_proxy"
+            : rawSlot === "banner"
+              ? "banner"
+              : rawSlot === "sidebar_card"
+                ? "sidebar_card"
+                : "welfare";
       const coupon = target.dataset.sponsorCoupon ?? "";
       if (!url) return;
       if (spId) {
         trackFeature(
           slot === "proxy_pool"
             ? `sp.pp.clk.${spId}`
-            : slot === "banner"
-              ? `sp.bn.clk.${spId}`
-              : slot === "sidebar_card"
-                ? `sp.sb.clk.${spId}`
-                : `sp.clk.${spId}`
+            : slot === "account_proxy"
+              ? `sp.ap.clk.${spId}`
+              : slot === "banner"
+                ? `sp.bn.clk.${spId}`
+                : slot === "sidebar_card"
+                  ? `sp.sb.clk.${spId}`
+                  : `sp.clk.${spId}`
         );
       }
       if (coupon && target instanceof HTMLButtonElement && !target.classList.contains("sponsor-banner-img-btn") && !target.classList.contains("welfare-sponsor-banner-box")) {
@@ -5688,7 +5896,7 @@ function renderMobileMineSponsorZone(): string {
   return `
     <div class="m-mine-sponsor-zone" data-sponsor-mine-root="1" data-sponsor-mine-ids="${escapeHtml(ids)}">
       <div class="m-mine-sponsor-head">
-        <span class="sp-zone-label">${tHtml("赞助专区")} <span class="sp-zone-ad-tag">${tHtml("赞助")}</span></span>
+        <span class="sp-zone-label">${tHtml("赞助专区")} <span class="sp-zone-ad-tag">${tHtml("广告")}</span></span>
         ${allBtn}
       </div>
       <div class="m-mine-sponsor-rail">
@@ -5834,7 +6042,8 @@ async function refreshWelfareData(force = false, silent = true): Promise<void> {
   const prevBannerSig = sigOf(getVisibleBannerSponsors());
   const prevSidebarSig = sigOf(getVisibleSidebarSponsors());
   const prevSponsorsKey = `${getActiveWelfareSponsors().length}|${prevBannerSig}|${prevSidebarSig}|${isSponsorBannerDismissible()}|${getSponsorSidebarLayout()}|${welfareState.sponsors?.carouselIntervalSec ?? 6}|${welfareState.sponsors?.carouselOrder ?? "weight"}|${welfareState.sponsors?.entryText ?? ""}|${welfareState.sponsors?.entryBadge ?? ""}`;
-  const prevPoolCount = getActiveProxyPoolSponsors().length;
+  const prevPoolSig = sigOf(getActiveProxyPoolSponsors());
+  const prevAccountProxySig = sigOf(getActiveAccountProxySponsors());
   const prevUnclaimed = getUnclaimedWinsCount();
   const task = (async () => {
     try {
@@ -5882,15 +6091,16 @@ async function refreshWelfareData(force = false, silent = true): Promise<void> {
       const nextBannerSig = sigOf(getVisibleBannerSponsors());
       const nextSidebarSig = sigOf(getVisibleSidebarSponsors());
       const nextSponsorsKey = `${getActiveWelfareSponsors().length}|${nextBannerSig}|${nextSidebarSig}|${isSponsorBannerDismissible()}|${getSponsorSidebarLayout()}|${welfareState.sponsors?.carouselIntervalSec ?? 6}|${welfareState.sponsors?.carouselOrder ?? "weight"}|${welfareState.sponsors?.entryText ?? ""}|${welfareState.sponsors?.entryBadge ?? ""}`;
-      const nextPoolCount = getActiveProxyPoolSponsors().length;
+      const nextPoolSig = sigOf(getActiveProxyPoolSponsors());
+      const nextAccountProxySig = sigOf(getActiveAccountProxySponsors());
       const nextUnclaimed = getUnclaimedWinsCount();
       if (
         !silent ||
         nextTopbar !== prevTopbar ||
         nextSponsorsKey !== prevSponsorsKey ||
-        nextPoolCount !== prevPoolCount ||
+        nextPoolSig !== prevPoolSig ||
+        nextAccountProxySig !== prevAccountProxySig ||
         nextUnclaimed !== prevUnclaimed ||
-        modal.kind === "sponsors" ||
         modal.kind === "welfare" ||
         modal.kind === "proxy-pool" ||
         modal.kind === "account"
@@ -5937,6 +6147,145 @@ async function openSponsorsModal(force = false): Promise<void> {
   }
 }
 
+type TurnstileAction = "email_send" | "register";
+type TurnstileSlot = "welfare_email" | "account_register" | "self_hosted_register";
+
+interface TurnstileSlotState {
+  config: TurnstilePublicConfig | null;
+  configKey: string;
+  loading: boolean;
+  token: string;
+  status: "idle" | "ok" | "expired" | "error" | "disabled";
+  nonce: number;
+}
+
+const turnstileState: Record<TurnstileSlot, TurnstileSlotState> = {
+  welfare_email: { config: null, configKey: "", loading: false, token: "", status: "idle", nonce: 0 },
+  account_register: { config: null, configKey: "", loading: false, token: "", status: "idle", nonce: 0 },
+  self_hosted_register: { config: null, configKey: "", loading: false, token: "", status: "idle", nonce: 0 },
+};
+
+function turnstileExpectedAction(slot: TurnstileSlot): TurnstileAction {
+  return slot === "welfare_email" ? "email_send" : "register";
+}
+
+function isTurnstileSlotVisible(slot: TurnstileSlot): boolean {
+  if (slot === "welfare_email") return modal.kind === "welfare";
+  if (slot === "account_register") return modal.kind === "account" && !snapshot?.cloudAccount?.loggedIn && modal.authTab === "register";
+  return modal.kind === "sync" && modal.selfHostedAuthMode === "register";
+}
+
+function isTurnstileRequiredForSlot(slot: TurnstileSlot): boolean {
+  const cfg = turnstileState[slot].config;
+  if (!cfg || !cfg.enabled || !cfg.siteKey) return false;
+  return slot === "welfare_email" ? Boolean(cfg.requireEmailCode) : Boolean(cfg.requireRegister);
+}
+
+function resetTurnstileSlot(slot: TurnstileSlot): void {
+  const st = turnstileState[slot];
+  st.token = "";
+  st.status = "idle";
+  st.nonce += 1;
+}
+
+async function ensureTurnstileConfig(
+  slot: TurnstileSlot,
+  serverUrl: string | null | undefined,
+  force = false
+): Promise<void> {
+  const cleanUrl = (serverUrl ?? "").trim();
+  const st = turnstileState[slot];
+  if (!force && st.configKey === cleanUrl && (st.config !== null || st.loading)) return;
+  st.configKey = cleanUrl;
+  st.loading = true;
+  try {
+    const cfg = await invoke<TurnstilePublicConfig>("get_server_turnstile_config", {
+      serverUrl: cleanUrl || null,
+    });
+    if (st.configKey !== cleanUrl) return;
+    const prevSig = st.config
+      ? `${st.config.enabled}:${st.config.siteKey}:${st.config.requireEmailCode}:${st.config.requireRegister}:${st.config.serverOrigin}`
+      : "";
+    const nextSig = `${cfg.enabled}:${cfg.siteKey}:${cfg.requireEmailCode}:${cfg.requireRegister}:${cfg.serverOrigin}`;
+    st.config = cfg;
+    st.loading = false;
+    if (prevSig !== nextSig) {
+      resetTurnstileSlot(slot);
+      if (isTurnstileSlotVisible(slot)) {
+        if (slot === "welfare_email") {
+          rerenderPreservingScroll();
+        } else {
+          render();
+        }
+      }
+    }
+  } catch {
+    if (st.configKey === cleanUrl) {
+      st.loading = false;
+    }
+  }
+}
+
+function renderTurnstileBlock(slot: TurnstileSlot, action: TurnstileAction): string {
+  if (!isTurnstileRequiredForSlot(slot)) return "";
+  const st = turnstileState[slot];
+  const cfg = st.config!;
+  const lang = getLanguage() === "en" ? "en" : "zh-CN";
+  const theme = effectiveTheme() === "dark" ? "dark" : "light";
+  const params = new URLSearchParams({
+    action,
+    theme,
+    lang,
+    n: String(st.nonce),
+  });
+  const iframeSrc = `${cfg.widgetBaseUrl}?${params.toString()}`;
+  return `
+    <div class="turnstile-widget-wrap" data-turnstile-slot="${slot}">
+      <iframe
+        class="turnstile-iframe"
+        src="${escapeHtml(iframeSrc)}"
+        title="Cloudflare Turnstile"
+        sandbox="allow-scripts allow-same-origin allow-popups"
+        referrerpolicy="no-referrer"
+        loading="eager"
+      ></iframe>
+    </div>
+  `;
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("message", (ev) => {
+    const data = ev.data as
+      | { type?: unknown; status?: unknown; action?: unknown; token?: unknown }
+      | null
+      | undefined;
+    if (!data || data.type !== "diehao-turnstile") return;
+    const action = typeof data.action === "string" ? data.action : "";
+    const slots: TurnstileSlot[] = ["welfare_email", "account_register", "self_hosted_register"];
+    for (const slot of slots) {
+      if (!isTurnstileSlotVisible(slot)) continue;
+      if (turnstileExpectedAction(slot) !== action) continue;
+      const st = turnstileState[slot];
+      if (!st.config?.serverOrigin || ev.origin !== st.config.serverOrigin) continue;
+      const status = typeof data.status === "string" ? data.status : "error";
+      if (status === "ok" && typeof data.token === "string" && data.token.trim()) {
+        st.token = data.token.trim();
+        st.status = "ok";
+      } else if (status === "expired") {
+        st.token = "";
+        st.status = "expired";
+      } else if (status === "disabled") {
+        st.token = "";
+        st.status = "disabled";
+      } else {
+        st.token = "";
+        st.status = "error";
+      }
+      break;
+    }
+  });
+}
+
 async function openWelfareModal(preferredTab?: "lottery" | "wins", force = false): Promise<void> {
   const hasRound = hasActiveLotteryRound();
   const unclaimed = getUnclaimedWinsCount();
@@ -5955,6 +6304,7 @@ async function openWelfareModal(preferredTab?: "lottery" | "wins", force = false
     emailDraft: "",
     emailCodeDraft: "",
   });
+  void ensureTurnstileConfig("welfare_email", null, false);
 
   if (!welfareState.loaded || force) {
     await refreshWelfareData(force, false);
@@ -6123,7 +6473,7 @@ function renderSponsorCardsHtml(
                   <span class="welfare-sponsor-poster-title">${escapeHtml(sp.name)}${sp.category ? ` · ${escapeHtml(sp.category)}` : ""}</span>
                   <div class="welfare-sponsor-poster-tags">
                     ${previewBadgeHtml}
-                    <span class="sp-zone-ad-tag">${tHtml("赞助")}</span>
+                    <span class="sp-zone-ad-tag">${tHtml("广告")}</span>
                   </div>
                 </div>
                 <button class="welfare-sponsor-poster-btn" data-sponsor-visit="${escapeHtml(sp.linkUrl)}" data-sponsor-id="${escapeHtml(sp.id)}" data-sponsor-slot="${slot}" data-sponsor-coupon="${escapeHtml(sp.couponCode || "")}" title="${escapeHtml(sp.name)}${sp.tagline ? ` · ${escapeHtml(sp.tagline)}` : ""}" type="button">
@@ -6160,30 +6510,258 @@ function renderSponsorCardsHtml(
   `;
 }
 
-function renderProxyPoolIpSponsorControl(isOpen: boolean, disabled: boolean): string {
-  const items = getActiveProxyPoolSponsors();
-  if (items.length === 0) return "";
-  const hasCoupon = items.some((it) => Boolean(it.couponCode));
-  const label =
-    items.length === 1
-      ? t("住宅 IP · {0}", items[0].name.slice(0, 12))
-      : t("住宅 IP ({0})", items.length);
-  const badgeHtml = hasCoupon ? `<span class="welfare-entry-badge accent">${tHtml("赞助")}</span>` : "";
-  return `<button id="pool-ip-sponsor-btn" class="btn mini-test-btn pool-ip-sponsor-btn ${isOpen ? "active" : ""}" type="button" title="${tHtml("查看第三方住宅 IP 赞助信息")}" ${disabled ? "disabled" : ""}><span>${escapeHtml(label)}</span>${badgeHtml}</button>`;
+type InlineProxySponsorSlot = "proxy_pool" | "account_proxy";
+
+const inlineProxySponsorState: Record<
+  InlineProxySponsorSlot,
+  { index: number; rootHovered: boolean; tabsHovered: boolean; timer: number | null; timerKey: string }
+> = {
+  proxy_pool: { index: 0, rootHovered: false, tabsHovered: false, timer: null, timerKey: "" },
+  account_proxy: { index: 0, rootHovered: false, tabsHovered: false, timer: null, timerKey: "" },
+};
+
+function getInlineProxySponsors(slot: InlineProxySponsorSlot): SponsorItem[] {
+  return slot === "account_proxy"
+    ? getActiveAccountProxySponsors()
+    : getActiveProxyPoolSponsors();
 }
 
-function renderProxyPoolIpSponsorPanel(): string {
-  const items = getActiveProxyPoolSponsors();
+function renderInlineProxySponsorTabs(slot: InlineProxySponsorSlot): string {
+  const items = getInlineProxySponsors(slot);
   if (items.length === 0) return "";
+  const st = inlineProxySponsorState[slot];
+  if (st.index >= items.length) st.index = 0;
   return `
-    <div class="pool-ip-sponsor-panel">
-      <div class="pool-ip-sponsor-head">
-        <span class="pool-ip-sponsor-title">${tHtml("第三方住宅 IP 赞助")} <span class="modal-hint" style="margin:0">(${items.length})</span></span>
-        <button id="pool-ip-sponsor-close-btn" class="mini-link-btn" type="button">${tHtml("收起")}</button>
-      </div>
-      ${renderSponsorCardsHtml(items, true, "proxy_pool")}
+    <div class="inline-proxy-sponsor-tabs" data-inline-proxy-tabs="${slot}" role="tablist">
+      ${items
+        .map((it, i) => {
+          const initial = Array.from((it.name || "").trim())[0]?.toUpperCase() || "★";
+          const iconHtml = it.logoUrl
+            ? `<img class="inline-proxy-sponsor-pill-logo" src="${escapeHtml(it.logoUrl)}" alt="" draggable="false" />`
+            : `<span class="inline-proxy-sponsor-pill-initial">${escapeHtml(initial)}</span>`;
+          const active = i === st.index;
+          const title = `${it.name}${it.tagline ? ` · ${it.tagline}` : ""}`;
+          return `<button class="inline-proxy-sponsor-pill ${active ? "active" : ""}" type="button" role="tab" aria-selected="${active}" data-inline-proxy-pill="${slot}:${i}" title="${escapeHtml(title)}">${iconHtml}<span class="inline-proxy-sponsor-pill-name">${escapeHtml(it.name)}</span></button>`;
+        })
+        .join("")}
     </div>
   `;
+}
+
+function renderInlineProxySponsorStrip(slot: InlineProxySponsorSlot): string {
+  const items = getInlineProxySponsors(slot);
+  if (items.length === 0) return "";
+  const st = inlineProxySponsorState[slot];
+  if (st.index >= items.length) st.index = 0;
+  const sp = items[st.index];
+  if (!sp) return "";
+  const isMob = currentBannerMode() === "mobile";
+  const imgSrc = (
+    isMob
+      ? sp.mobileBannerUrl || sp.bannerUrl || ""
+      : sp.desktopBannerUrl || sp.bannerUrl || ""
+  ).trim();
+  const previewBadgeHtml =
+    sp.visibility === "admin_only"
+      ? `<span class="welfare-sponsor-badge tone-preview">${tHtml("仅管理员")}</span>`
+      : "";
+  const badgeTone = sp.badgeTone === "hot" || sp.badgeTone === "new" ? sp.badgeTone : "accent";
+  const badgeHtml = sp.badge
+    ? `<span class="welfare-sponsor-badge tone-${badgeTone}">${escapeHtml(sp.badge)}</span>`
+    : `<span class="inline-proxy-sponsor-tag">${tHtml("赞助")}</span>`;
+
+  if (imgSrc) {
+    return `
+      <div class="inline-proxy-sponsor is-image" data-inline-proxy-root="${slot}" data-inline-proxy-id="${escapeHtml(sp.id)}">
+        <button class="sponsor-banner-img-btn inline-proxy-sponsor-img-btn" data-sponsor-visit="${escapeHtml(sp.linkUrl)}" data-sponsor-id="${escapeHtml(sp.id)}" data-sponsor-slot="${slot}" data-sponsor-coupon="${escapeHtml(sp.couponCode || "")}" title="${escapeHtml(sp.name)}${sp.tagline ? ` · ${escapeHtml(sp.tagline)}` : ""}" type="button">
+          <img class="inline-proxy-sponsor-img" src="${escapeHtml(imgSrc)}" alt="${escapeHtml(sp.name)}" draggable="false" />
+        </button>
+        <div class="inline-proxy-sponsor-overlay">
+          ${previewBadgeHtml}
+          <span class="inline-proxy-sponsor-ad-pill">${tHtml("赞助")}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  const initial = Array.from((sp.name || "").trim())[0]?.toUpperCase() || "★";
+  const logoHtml = sp.logoUrl
+    ? `<img src="${escapeHtml(sp.logoUrl)}" alt="${escapeHtml(sp.name)}" class="inline-proxy-sponsor-logo-img" draggable="false" />`
+    : `<span>${escapeHtml(initial)}</span>`;
+  const couponBtn = sp.couponCode
+    ? `<button class="inline-proxy-sponsor-coupon" data-sponsor-copy="${escapeHtml(sp.couponCode)}" data-sponsor-id="${escapeHtml(sp.id)}" title="${tHtml("点击复制优惠码")}" type="button">${escapeHtml(sp.couponCode)}</button>`
+    : "";
+
+  return `
+    <div class="inline-proxy-sponsor is-rich" data-inline-proxy-root="${slot}" data-inline-proxy-id="${escapeHtml(sp.id)}">
+      <div class="inline-proxy-sponsor-row">
+        <div class="inline-proxy-sponsor-main" data-sponsor-visit="${escapeHtml(sp.linkUrl)}" data-sponsor-id="${escapeHtml(sp.id)}" data-sponsor-slot="${slot}" data-sponsor-coupon="${escapeHtml(sp.couponCode || "")}" role="button" tabindex="0">
+          <div class="inline-proxy-sponsor-logo">${logoHtml}</div>
+          <div class="inline-proxy-sponsor-info">
+            <div class="inline-proxy-sponsor-title-row">
+              <span class="inline-proxy-sponsor-name">${escapeHtml(sp.name)}</span>
+              ${badgeHtml}
+              ${previewBadgeHtml}
+            </div>
+            ${sp.tagline ? `<div class="inline-proxy-sponsor-tagline">${escapeHtml(sp.tagline)}</div>` : ""}
+          </div>
+        </div>
+        <div class="inline-proxy-sponsor-actions">
+          ${couponBtn}
+          <button class="btn primary mini-test-btn inline-proxy-sponsor-cta" data-sponsor-visit="${escapeHtml(sp.linkUrl)}" data-sponsor-id="${escapeHtml(sp.id)}" data-sponsor-slot="${slot}" data-sponsor-coupon="${escapeHtml(sp.couponCode || "")}" type="button">${escapeHtml(sp.ctaText || t("前往了解"))} ↗</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function syncInlineProxySponsorTabsActive(slot: InlineProxySponsorSlot): void {
+  const tabsEl = document.querySelector<HTMLElement>(`[data-inline-proxy-tabs="${slot}"]`);
+  if (!tabsEl) return;
+  const st = inlineProxySponsorState[slot];
+  tabsEl.querySelectorAll<HTMLButtonElement>("[data-inline-proxy-pill]").forEach((btn) => {
+    const raw = btn.dataset.inlineProxyPill ?? "";
+    const parts = raw.split(":");
+    const idx = Number(parts[1]);
+    const active = idx === st.index;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+}
+
+function syncInlineProxySponsorRotation(
+  slot: InlineProxySponsorSlot,
+  itemCount: number,
+  forceRestart = false
+): void {
+  const st = inlineProxySponsorState[slot];
+  if (itemCount <= 1) {
+    if (st.timer !== null) {
+      window.clearTimeout(st.timer);
+      st.timer = null;
+    }
+    st.timerKey = "";
+    return;
+  }
+  const items = getInlineProxySponsors(slot);
+  if (items.length <= 1) {
+    syncInlineProxySponsorRotation(slot, 0);
+    return;
+  }
+  const curIdx = st.index % items.length;
+  const curItem = items[curIdx];
+  const delayMs = getSponsorSlideDurationMs(curItem);
+  const key = `${curIdx}|${curItem?.id ?? ""}|${delayMs}|${items.length}`;
+  if (!forceRestart && st.timer !== null && st.timerKey === key) {
+    return;
+  }
+  if (st.timer !== null) {
+    window.clearTimeout(st.timer);
+    st.timer = null;
+  }
+  st.timerKey = key;
+  st.timer = window.setTimeout(() => {
+    st.timer = null;
+    st.timerKey = "";
+    const curEl = document.querySelector<HTMLElement>(`[data-inline-proxy-root="${slot}"]`);
+    if (!curEl) return;
+    const latest = getInlineProxySponsors(slot);
+    if (latest.length <= 1) return;
+    if (st.rootHovered || st.tabsHovered || document.visibilityState === "hidden") {
+      syncInlineProxySponsorRotation(slot, latest.length, true);
+      return;
+    }
+    st.index = (st.index + 1) % latest.length;
+    patchInlineProxySponsorInPlace(slot, false);
+  }, delayMs);
+}
+
+function bindInlineProxySponsorRoot(
+  root: HTMLElement,
+  slot: InlineProxySponsorSlot,
+  forceRestart = false
+): void {
+  const items = getInlineProxySponsors(slot);
+  const curId = root.dataset.inlineProxyId;
+  const curItem = items.find((it) => it.id === curId);
+  if (curItem) {
+    trackSponsorImpressions([curItem], slot);
+  }
+  const st = inlineProxySponsorState[slot];
+  syncInlineProxySponsorRotation(slot, items.length, forceRestart);
+  root.addEventListener("mouseenter", () => {
+    st.rootHovered = true;
+  });
+  root.addEventListener("mouseleave", () => {
+    st.rootHovered = false;
+  });
+}
+
+function bindInlineProxySponsorTabs(tabsEl: HTMLElement, slot: InlineProxySponsorSlot): void {
+  const st = inlineProxySponsorState[slot];
+  tabsEl.addEventListener("mouseenter", () => {
+    st.tabsHovered = true;
+  });
+  tabsEl.addEventListener("mouseleave", () => {
+    st.tabsHovered = false;
+  });
+  tabsEl.querySelectorAll<HTMLButtonElement>("[data-inline-proxy-pill]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const raw = btn.dataset.inlineProxyPill ?? "";
+      const parts = raw.split(":");
+      const idx = Number(parts[1]);
+      const items = getInlineProxySponsors(slot);
+      if (!Number.isFinite(idx) || idx < 0 || idx >= items.length) return;
+      st.index = idx;
+      patchInlineProxySponsorInPlace(slot, true);
+    });
+  });
+}
+
+function patchInlineProxySponsorInPlace(
+  slot: InlineProxySponsorSlot,
+  forceRestart = false
+): void {
+  const curEl = document.querySelector<HTMLElement>(`[data-inline-proxy-root="${slot}"]`);
+  if (!curEl) {
+    syncInlineProxySponsorRotation(slot, 0);
+    return;
+  }
+  const html = renderInlineProxySponsorStrip(slot);
+  if (!html) {
+    curEl.remove();
+    syncInlineProxySponsorRotation(slot, 0);
+    return;
+  }
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html.trim();
+  const nextEl = tpl.content.firstElementChild as HTMLElement | null;
+  if (!nextEl) return;
+  inlineProxySponsorState[slot].rootHovered = false;
+  curEl.replaceWith(nextEl);
+  bindSponsorClickTargets(nextEl);
+  bindInlineProxySponsorRoot(nextEl, slot, forceRestart);
+  syncInlineProxySponsorTabsActive(slot);
+}
+
+function bindInlineProxySponsorRoots(): void {
+  for (const slot of ["proxy_pool", "account_proxy"] as const) {
+    const el = document.querySelector<HTMLElement>(`[data-inline-proxy-root="${slot}"]`);
+    const tabsEl = document.querySelector<HTMLElement>(`[data-inline-proxy-tabs="${slot}"]`);
+    const st = inlineProxySponsorState[slot];
+    if (tabsEl) {
+      bindInlineProxySponsorTabs(tabsEl, slot);
+    } else {
+      st.tabsHovered = false;
+    }
+    if (el) {
+      bindInlineProxySponsorRoot(el, slot);
+    } else {
+      st.rootHovered = false;
+      syncInlineProxySponsorRotation(slot, 0);
+    }
+  }
 }
 
 function renderAppLogoSvg(className: string): string {
@@ -6394,10 +6972,9 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
       </nav>
       ${pagerHtml}
       <div class="wx-rail-footer">
-        <button id="rail-brain-btn" class="wx-rail-util-btn ${modal.kind === "brain" ? "active" : ""}" title="${tHtml("内置大脑 · 接入第三方模型与控制电脑")}" type="button">
+        <button id="rail-brain-btn" class="wx-rail-util-btn ${modal.kind === "brain" ? "active" : ""}" title="${tHtml("内置大脑 · 配置主模型与多号大脑")}" type="button">
           <span class="wx-rail-icon">
             ${ICON_BRAIN}
-            ${state.settings.computerUse?.enabled ? `<span class="brain-rail-dot" aria-hidden="true"></span>` : ""}
           </span>
         </button>
         ${
@@ -6407,15 +6984,12 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
                </button>`
             : ""
         }
-        <button id="community-btn" class="wx-rail-util-btn" title="${tHtml("加入 AI 交流群 · QQ 1138663613")}" type="button">
-          ${ICON_COMMUNITY}
+        <button id="github-btn" class="wx-rail-util-btn" title="${tHtml("GitHub 开源仓库")}" type="button">
+          ${ICON_GITHUB}
         </button>
-        <button id="sponsor-btn" class="wx-rail-util-btn" title="${tHtml("Token 赞助 · 支持项目持续维护")}" type="button">
-          ${ICON_SPONSOR}
-        </button>
-        <button id="settings-btn" class="wx-rail-util-btn ${state.globalShortcutError || updateState.result?.hasUpdate ? "has-warn" : ""}" title="${state.globalShortcutError ? escapeHtml(state.globalShortcutError) : t("设置与外观")}" type="button">
+        <button id="settings-btn" class="wx-rail-util-btn ${state.globalShortcutError || updateState.result?.hasUpdate || updateState.result?.hotUpdateAvailable || updateState.result?.graceUpdateRequired || updateState.result?.forceUpdateRequired ? "has-warn" : ""}" title="${state.globalShortcutError ? escapeHtml(state.globalShortcutError) : t("设置与外观")}" type="button">
           ${ICON_SETTINGS}
-          ${state.globalShortcutError || updateState.result?.hasUpdate ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}
+          ${state.globalShortcutError || updateState.result?.hasUpdate || updateState.result?.hotUpdateAvailable || updateState.result?.graceUpdateRequired || updateState.result?.forceUpdateRequired ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}
         </button>
       </div>
     </aside>
@@ -6486,9 +7060,9 @@ function renderDesktopSplitRightRail(
         </button>
         ${
           !leftVisible
-            ? `<button id="settings-btn" class="wx-rail-util-btn ${_state.globalShortcutError || updateState.result?.hasUpdate ? "has-warn" : ""}" title="${_state.globalShortcutError ? escapeHtml(_state.globalShortcutError) : t("设置与外观")}" type="button">
+            ? `<button id="settings-btn" class="wx-rail-util-btn ${_state.globalShortcutError || updateState.result?.hasUpdate || updateState.result?.hotUpdateAvailable || updateState.result?.graceUpdateRequired || updateState.result?.forceUpdateRequired ? "has-warn" : ""}" title="${_state.globalShortcutError ? escapeHtml(_state.globalShortcutError) : t("设置与外观")}" type="button">
                  ${ICON_SETTINGS}
-                 ${_state.globalShortcutError || updateState.result?.hasUpdate ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}
+                 ${_state.globalShortcutError || updateState.result?.hasUpdate || updateState.result?.hotUpdateAvailable || updateState.result?.graceUpdateRequired || updateState.result?.forceUpdateRequired ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}
                </button>`
             : rightVisible
               ? `<button class="wx-rail-util-btn" data-collapse-split-side="right" title="${tHtml("收起右侧内容")}" aria-label="${tHtml("收起右侧内容")}" type="button">${ICON_PANEL_RIGHT_CLOSE}</button>`
@@ -6582,7 +7156,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
               ? t("电脑控制已开启 · 共 {0} 台电脑在线（点击管理）", String(hostCount))
               : t("电脑控制已开启（点击管理设置）")
             : t("{0} 台远程电脑在线（点击管理）", String(remoteCount));
-          const activeClass = modal.kind === "brain" && modal.tab === "computer" ? "active" : "";
+          const activeClass = modal.kind === "settings" && modal.tab === "computer" ? "active" : "";
           const badgeHtml =
             hostCount > 1
               ? `<span class="computer-control-count">${hostCount}</span>`
@@ -6614,7 +7188,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           return `<button id="open-account-btn" class="glass-account-pill is-logged-in" title="${tHtml("管理叠号账号：{0}", acctName)}" type="button"><span class="glass-account-avatar">${escapeHtml(initial)}</span><span class="glass-account-name">${escapeHtml(acctName)}</span>${showProUi && isPro ? `<span class="account-pro-badge">PRO</span>` : ""}</button>`;
         })()}
         <button id="sync-btn" class="glass-icon-pill ${syncInd?.dotClass === "online" ? "active" : ""}" title="${escapeHtml(syncInd ? syncInd.tooltip : t("多端加密同步"))}" type="button">${ICON_SYNC}</button>
-        ${updateState.result?.hasUpdate ? `<button id="check-update-btn" class="lg-topbar-chip active" title="${tHtml("发现新版本")}" type="button">${tHtml("更新")}</button>` : ""}
+        ${updateState.result?.hasUpdate || updateState.result?.hotUpdateAvailable || updateState.result?.graceUpdateRequired || updateState.result?.forceUpdateRequired ? `<button id="check-update-btn" class="lg-topbar-chip active" title="${tHtml("发现新版本")}" type="button">${tHtml("更新")}</button>` : ""}
         ${winControls}
       </div>
     </header>
@@ -7317,6 +7891,7 @@ function renderDesktopContactsTab(
       <button id="sync-all-btn" class="wx-tool-chip" title="${tHtml("刷新全平台可用额度")}" type="button">${ICON_REFRESH}<span>${tHtml("刷额度")}</span></button>
       <button id="export-quota-btn" class="wx-tool-chip" title="${tHtml("导出所有账号额度明细 (CSV)")}" type="button">${ICON_UPDATE}<span>${tHtml("导出额度")}</span></button>
       <button id="open-dashboard-btn" class="wx-tool-chip ${alertCount > 0 ? "has-alert" : ""}" title="${tHtml("额度与登录态总览看板")}" type="button"><span>${tHtml("总览")}</span>${alertCount > 0 ? `<span class="wx-tool-alert-dot">${alertCount > 99 ? "99+" : alertCount}</span>` : ""}</button>
+      <button id="open-muse-network-btn" class="wx-tool-chip" title="${tHtml("选择本机 Muse 账号完成官方 Muse Network / 共享空间互联确认")}" type="button"><span>${tHtml("Muse 互联")}</span></button>
       <button class="wx-tool-chip" data-desktop-quick-action="custom-provider" title="${tHtml("添加自定义隔离网页站点")}" type="button">${ICON_PLUS}<span>${tHtml("自定义站点")}</span></button>
     </div>
     <div class="wx-contacts-scroll-body">
@@ -7786,6 +8361,7 @@ function renderDesktopDetailDrawer(
       : (acc.providerId === "hark" || acc.providerId === "muse") &&
         (acc.authState === "authenticated" || Boolean(acc.lightweightChat));
 
+  const accountEmail = resolveAccountEmail(acc);
   return `
     <aside class="wx-detail-drawer">
       ${closeHeader}
@@ -7795,6 +8371,7 @@ function renderDesktopDetailDrawer(
             <span class="wx-drawer-name" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
             <span class="wx-brand-tag">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
           </div>
+          ${accountEmail ? `<div class="wx-drawer-kv"><span>${tHtml("账号邮箱")}</span><strong title="${escapeHtml(accountEmail)}">${escapeHtml(accountEmail)}</strong></div>` : ""}
           <div class="wx-drawer-kv"><span>${tHtml("运行模式")}</span><strong>${acc.providerId === "cue" || acc.providerId === "dot" || acc.providerId === "gemini" ? t("⚡ 纯原生协议") : lightweight ? t("⚡ 轻量原生协议") : t("网页隔离模式")}</strong></div>
           <div class="wx-drawer-kv"><span>${tHtml("账号状态")}</span><strong class="${presence.state === "offline" || presence.state === "limited" ? "text-warn" : ""}" title="${escapeHtml(`${presence.label}${presence.resetText ? ` (${presence.resetText})` : ""}`)}">${escapeHtml(presence.label)}${presence.resetText ? ` (${escapeHtml(presence.resetText)})` : ""}</strong></div>
           ${cookieExp ? `<div class="wx-drawer-kv"><span>Cookie</span><strong class="${cookieExp.tone === "critical" || cookieExp.tone === "expired" ? "text-warn" : ""}" title="${escapeHtml(cookieExp.tooltip)}">${escapeHtml(cookieExp.shortText)}</strong></div>` : ""}
@@ -9641,6 +10218,9 @@ async function runCheckForUpdates(silent: boolean): Promise<void> {
     updateState.error = null;
     updateState.lastCheckedAt = Date.now();
     updateState.lastFailedAt = 0;
+    if (res.forceUpdateRequired && modal.kind !== "update") {
+      await setModal({ kind: "update" });
+    }
   } catch (err) {
     updateState.lastFailedAt = Date.now();
     if (!silent) {
@@ -9648,7 +10228,14 @@ async function runCheckForUpdates(silent: boolean): Promise<void> {
     }
   } finally {
     updateState.checking = false;
-    if (!silent || updateState.result?.hasUpdate || modal.kind === "update") {
+    if (
+      !silent ||
+      updateState.result?.hasUpdate ||
+      updateState.result?.hotUpdateAvailable ||
+      updateState.result?.graceUpdateRequired ||
+      updateState.result?.forceUpdateRequired ||
+      modal.kind === "update"
+    ) {
       rerenderPreservingScroll();
     }
   }
@@ -9704,9 +10291,44 @@ async function runDownloadAndInstall(): Promise<void> {
   }
 }
 
+async function runApplyFrontendHotUpdate(): Promise<void> {
+  const res = updateState.result;
+  if (!res?.hotUpdateAvailable || updateState.checking || updateState.installing) return;
+  updateState.installing = true;
+  updateState.error = null;
+  updateState.outcomeStatus = null;
+  updateState.outcomeMessage = null;
+  lastRenderedUpdateStage = "downloading";
+  updateState.progress = {
+    stage: "downloading",
+    downloaded: 0,
+    total: res.hotUpdateChangedBytes ?? 0,
+    percent: 0,
+    message: t("正在应用增量更新..."),
+  };
+  rerenderPreservingScroll();
+  try {
+    const outcome = await invoke<InstallUpdateOutcome>("apply_frontend_hot_update");
+    updateState.outcomeStatus = outcome.status;
+    updateState.outcomeMessage = outcome.message;
+    if (outcome.status === "hot_applied") {
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 450);
+    }
+  } catch (err) {
+    updateState.error = String(err);
+  } finally {
+    updateState.installing = false;
+    rerenderPreservingScroll();
+  }
+}
+
 function isModalCloseBlocked(m: ModalMode): boolean {
   if (m.kind === "none") return false;
-  if (m.kind === "update") return updateState.installing;
+  if (m.kind === "update") {
+    return updateState.installing || Boolean(updateState.result?.forceUpdateRequired);
+  }
   if (
     m.kind === "add" ||
     m.kind === "rename" ||
@@ -9721,7 +10343,10 @@ function isModalCloseBlocked(m: ModalMode): boolean {
     return Boolean(m.saving);
   }
   if (m.kind === "settings") {
-    return Boolean(m.saving || m.bridgeSaving || m.imSaving);
+    return Boolean(m.saving || m.bridgeSaving || m.imSaving || m.broadcastSending);
+  }
+  if (m.kind === "muse-network") {
+    return Boolean(m.busy);
   }
   if (m.kind === "sync") {
     return Boolean(
@@ -9793,8 +10418,17 @@ async function setModal(
   next: ModalMode,
   opts?: { preserveReturnStack?: boolean }
 ): Promise<void> {
-  if (modal.kind === "sync" && next.kind !== "sync" && modal.lanShareInfo) {
-    void invoke("stop_lan_sync_share").catch(() => {});
+  if (modal.kind === "sync" && next.kind !== "sync") {
+    resetTurnstileSlot("self_hosted_register");
+    if (modal.lanShareInfo) {
+      void invoke("stop_lan_sync_share").catch(() => {});
+    }
+  }
+  if (modal.kind === "account" && next.kind !== "account") {
+    resetTurnstileSlot("account_register");
+  }
+  if (modal.kind === "welfare" && next.kind !== "welfare") {
+    resetTurnstileSlot("welfare_email");
   }
   if (!opts?.preserveReturnStack) {
     const isParentModal = modal.kind === "cue-auth" || modal.kind === "notes-mobile";
@@ -10034,6 +10668,7 @@ function renderUpdateModal(): string {
     ? `
       <div class="update-version-row">
         <span class="update-version-pill">${tHtml("当前 v{0}", escapeHtml(curVer))}</span>
+        ${res.activeHotVersion ? `<span class="update-version-pill">${tHtml("当前热更 {0}", escapeHtml(res.activeHotVersion))}</span>` : ""}
         ${
           hasUpdate
             ? `<span>→</span><span class="update-version-pill latest">${tHtml("最新 v{0}", escapeHtml(res.latestVersion))}</span>`
@@ -10045,6 +10680,36 @@ function renderUpdateModal(): string {
     : `<div class="modal-desc">${tHtml("正在连接 GitHub Releases 检查版本信息...")}</div>`;
 
   let bodyHtml = "";
+  if (res?.forceUpdateRequired && res.minSupportedVersion) {
+    const msg = res.minVersionNotice?.trim()
+      ? tBackend(res.minVersionNotice.trim())
+      : t("当前版本过低，请升级至 v{0} 或以上版本后继续使用", res.minSupportedVersion);
+    bodyHtml += `<div class="update-force-banner" role="alert">${escapeHtml(msg)}</div>`;
+  } else if (res?.graceUpdateRequired && res.minSupportedVersion && res.minVersionEnforceAtMs) {
+    const due = new Date(res.minVersionEnforceAtMs).toLocaleString();
+    const msg = res.minVersionNotice?.trim()
+      ? tBackend(res.minVersionNotice.trim())
+      : t("请在 {0} 前升级至 v{1} 或以上版本，到期后旧版本将停止使用", due, res.minSupportedVersion);
+    bodyHtml += `<div class="update-grace-banner" role="alert">${escapeHtml(msg)}</div>`;
+  }
+
+  if (res?.hotUpdateAvailable && !res.forceUpdateRequired && res.hotUpdateVersion) {
+    const changed = res.hotUpdateChangedFiles ?? 0;
+    const total = res.hotUpdateTotalFiles ?? changed;
+    const bytes = formatBytes(res.hotUpdateChangedBytes ?? 0);
+    bodyHtml += `
+      <div class="update-hot-box">
+        <div class="update-hot-title">${tHtml("增量热更新可用：{0}", escapeHtml(res.hotUpdateVersion))}</div>
+        <div class="update-hot-meta">${tHtml("仅下载 {0}/{1} 个变更文件 · {2}，无需重装", changed, total, escapeHtml(bytes))}</div>
+        ${res.hotUpdateNotes?.trim() ? `<div class="update-hot-meta">${escapeHtml(res.hotUpdateNotes.trim())}</div>` : ""}
+        <div>
+          <button id="update-hot-apply-btn" class="btn primary" type="button" ${updateState.checking || updateState.installing ? "disabled" : ""}>${
+            updateState.installing ? t("更新中...") : t("立即增量热更新")
+          }</button>
+        </div>
+      </div>
+    `;
+  }
   if (updateState.checking && !res) {
     bodyHtml = `
       <div class="update-progress-wrap">
@@ -10124,8 +10789,8 @@ function renderUpdateModal(): string {
         ${versionRow}
         ${bodyHtml}
         <div class="modal-footer">
-          <button id="modal-cancel-btn" class="btn" type="button" ${updateState.installing ? "disabled" : ""}>${tHtml("关闭")}</button>
-          <button id="update-community-btn" class="btn" type="button">${tHtml("交流群")}</button>
+          ${res?.forceUpdateRequired ? "" : `<button id="modal-cancel-btn" class="btn" type="button" ${updateState.installing ? "disabled" : ""}>${tHtml("关闭")}</button>`}
+          <button id="update-github-btn" class="btn" type="button">GitHub</button>
           ${pageBtn}
           ${primaryBtn}
         </div>
@@ -10172,94 +10837,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   }
   if (modal.kind === "update") {
     return renderUpdateModal();
-  }
-  if (modal.kind === "community") {
-    const info = modal.data;
-    const qqQrSrc = info?.qrDataUrl || "/community-qr.jpg";
-    const wechatQrSrc = info?.wechatQrDataUrl || "/community-wechat-qr.jpg";
-    const qqQr2Src = info?.qr2DataUrl || "/community-qr-2.jpg";
-    const wechatQr2Src = info?.wechatQr2DataUrl || "/community-wechat-qr-2.jpg";
-    const groupNumber = info?.wechatId || "550964438";
-    const groupNumber2 = info?.qqGroup2 || "1138663613";
-    const telegramUrl = info?.telegramUrl || "https://t.me/+MvesIGdQFGxiODk9";
-    const qrBody = modal.loading
-      ? `<div class="community-qr-placeholder"><div class="community-spinner"></div><span>${tHtml("正在获取最新交流群二维码…")}</span></div>`
-      : `
-        <div class="community-qr-grid">
-          <div class="community-qr-item">
-            <div class="community-qr-label">${tHtml("QQ 交流 3群")}</div>
-            <div class="community-qr-frame"><img src="${escapeHtml(qqQr2Src)}" alt="${tHtml("QQ 交流 3群")}" class="community-qr-img" /></div>
-          </div>
-          <div class="community-qr-item">
-            <div class="community-qr-label">${tHtml("微信交流 3群")}</div>
-            <div class="community-qr-frame"><img src="${escapeHtml(wechatQr2Src)}" alt="${tHtml("微信交流 3群")}" class="community-qr-img" /></div>
-          </div>
-          <div class="community-qr-item">
-            <div class="community-qr-label">${tHtml("作者 QQ")}</div>
-            <div class="community-qr-frame"><img src="${escapeHtml(qqQrSrc)}" alt="${tHtml("作者 QQ")}" class="community-qr-img" /></div>
-          </div>
-          <div class="community-qr-item">
-            <div class="community-qr-label">${tHtml("作者微信")}</div>
-            <div class="community-qr-frame"><img src="${escapeHtml(wechatQrSrc)}" alt="${tHtml("作者微信")}" class="community-qr-img" /></div>
-          </div>
-        </div>
-      `;
-
-    return `
-      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card community-modal-card">
-          <div class="modal-title">${escapeHtml(t(info?.title || "加入「叠号」AI交流群"))}</div>
-          <div class="modal-desc">${escapeHtml(t(info?.subtitle || "问题反馈 · 许愿新 AI 平台适配 · 交流多账号玩法"))}</div>
-          <div class="community-qr-stage">${qrBody}</div>
-          <div class="community-tip-box">${escapeHtml(t(info?.groupTip || "1/2群已满可加3群：QQ 3群 1138663613，或扫码加入微信 3群 / 添加作者 QQ 550964438 或个人微信。"))}</div>
-          <div class="community-wechat-row">
-            <span>${tHtml("QQ 3群：")}<code>${escapeHtml(groupNumber2)}</code></span>
-            <button class="btn mini-test-btn" data-copy-wechat="${escapeHtml(groupNumber2)}" type="button">${tHtml("复制群号")}</button>
-            <span>${tHtml("作者 QQ：")}<code>${escapeHtml(groupNumber)}</code></span>
-            <button id="community-copy-wechat-btn" class="btn mini-test-btn" data-copy-wechat="${escapeHtml(groupNumber)}" type="button">${tHtml("复制 QQ 号")}</button>
-          </div>
-          <div class="community-wechat-row">
-            <span>${tHtml("Telegram 群组：")}</span>
-            <button id="community-open-telegram-btn" class="btn mini-test-btn" data-telegram-url="${escapeHtml(telegramUrl)}" type="button">${tHtml("打开 Telegram 群")}</button>
-            <button id="community-copy-telegram-btn" class="btn mini-test-btn" data-copy-telegram="${escapeHtml(telegramUrl)}" type="button">${tHtml("复制链接")}</button>
-          </div>
-          ${info?.updatedAt ? `<div class="modal-hint">${tHtml("更新时间：{0}", escapeHtml(info.updatedAt))}</div>` : ""}
-          <div class="modal-footer">
-            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("关闭")}</button>
-            <button id="community-open-github-btn" class="btn" data-github-url="${escapeHtml(info?.githubUrl || "https://github.com/ldjx7/multi-agent-account-manager/discussions")}" type="button">${tHtml("GitHub 讨论区")}</button>
-            <button id="community-refresh-btn" class="btn primary" type="button" ${modal.loading ? "disabled" : ""}>${modal.loading ? t("刷新中...") : t("刷新二维码")}</button>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-  if (modal.kind === "sponsor") {
-    return `
-      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card sponsor-modal-card">
-          <div class="modal-title">${tHtml("Token 赞助")}</div>
-          <div class="modal-desc">${tHtml("如果「叠号」帮你省下了时间，欢迎赞助一点 AI Token 续命 ☕")}</div>
-          <div class="sponsor-qr-grid">
-            <div class="community-qr-item">
-              <div class="community-qr-label">${tHtml("微信支付")}</div>
-              <div class="community-qr-frame"><img src="/sponsor-wechat.jpg" alt="${tHtml("微信支付二维码")}" class="sponsor-qr-img" /></div>
-            </div>
-            <div class="community-qr-item">
-              <div class="community-qr-label">${tHtml("支付宝")}</div>
-              <div class="community-qr-frame"><img src="/sponsor-alipay.jpg" alt="${tHtml("支付宝二维码")}" class="sponsor-qr-img" /></div>
-            </div>
-            <div class="community-qr-item">
-              <div class="community-qr-label">${tHtml("币安支付")}</div>
-              <div class="community-qr-frame"><img src="/sponsor-binance.png" alt="${tHtml("币安支付二维码")}" class="sponsor-qr-img" /></div>
-            </div>
-          </div>
-          <div class="community-tip-box">${tHtml("开源免费、纯属自愿，感谢每一份支持！")}</div>
-          <div class="modal-footer">
-            <button id="modal-cancel-btn" class="btn primary" type="button">${tHtml("关闭")}</button>
-          </div>
-        </div>
-      </div>
-    `;
   }
   if (modal.kind === "thanks") {
     const info = modal.data;
@@ -10325,7 +10902,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ${info?.updatedAt ? `<div class="modal-hint">${tHtml("更新时间：{0}", escapeHtml(info.updatedAt))}</div>` : ""}
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button">${tHtml("关闭")}</button>
-            <button id="thanks-open-sponsor-btn" class="btn" type="button">${tHtml("Token 赞助")}</button>
             <button id="thanks-refresh-btn" class="btn primary" type="button" ${modal.loading ? "disabled" : ""}>${modal.loading ? t("刷新中...") : t("刷新名单")}</button>
           </div>
         </div>
@@ -10406,7 +10982,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const modalSubtitle =
       activeTab === "lottery"
         ? t("免费报名参与，服务端随机开奖，中奖奖品可在「我的奖品」长期查看")
-        : t("Pro 会员、住宅 IP、账号与兑换码中奖后统一在此领取查看");
+        : shouldShowProAccountUi(state)
+          ? t("Pro 会员、住宅 IP、账号与兑换码中奖后统一在此领取查看")
+          : t("住宅 IP、账号与兑换码等奖品中奖后统一在此领取查看");
 
     const maskSecretValue = (raw: string, head = 6, tail = 4): string => {
       const s = (raw || "").trim();
@@ -10423,6 +11001,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       return t("福利奖品");
     };
 
+    const pickLocalizedText = (primary: string, en?: string): string =>
+      getLanguage() === "en" && en && en.trim() ? en.trim() : primary;
     const revealedSet = new Set(wfModal.revealedWinIds ?? []);
 
     const renderWinCard = (w: LotteryWinItem, isCurrent: boolean) => {
@@ -10594,13 +11174,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="welfare-win-card ${isCurrent || isIssued ? "is-highlight" : ""}">
           <div class="welfare-win-head">
             <div class="welfare-win-title-wrap">
-              <span class="welfare-win-title">${isCurrent || isIssued ? "🎉 " : ""}${escapeHtml(w.prizeName)}</span>
+              <span class="welfare-win-title">${isCurrent || isIssued ? "🎉 " : ""}${escapeHtml(pickLocalizedText(w.prizeName, w.prizeNameEn))}</span>
               <span class="welfare-sponsor-cat">${escapeHtml(prizeKindLabel(w.prizeKind))}</span>
             </div>
             <span class="welfare-status-tag ${statusCls}">${escapeHtml(statusLabel)}</span>
           </div>
           <div class="welfare-win-submeta">
-            ${w.roundTitle ? `<span>${escapeHtml(w.roundTitle)}</span>` : ""}
+            ${w.roundTitle ? `<span>${escapeHtml(pickLocalizedText(w.roundTitle, w.roundTitleEn))}</span>` : ""}
             ${w.createdAtMs ? `<span>${escapeHtml(formatWelfareDateTime(w.createdAtMs))}</span>` : ""}
           </div>
           ${detailHtml}
@@ -10659,7 +11239,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   .map(
                     (p) => `
                       <div class="welfare-prize-item">
-                        <div class="welfare-prize-name">${escapeHtml(p.name)}</div>
+                        <div class="welfare-prize-name">${escapeHtml(pickLocalizedText(p.name, p.nameEn))}</div>
                         <div class="welfare-prize-sub">${escapeHtml(prizeKindLabel(p.kind))} · ${tHtml("{0} 份", p.count)}</div>
                       </div>
                     `
@@ -10689,7 +11269,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           } else if (lt?.needEmailBind) {
             actionHtml = `
               <div class="welfare-cta-row">
-                <span class="welfare-warn-text">${escapeHtml(lt.ineligibleReason || t("请先完善个人信息（绑定并验证邮箱）后再参与抽奖"))}</span>
+                <span class="welfare-warn-text">${escapeHtml(lt.ineligibleReason ? tBackend(lt.ineligibleReason) : t("请先完善个人信息（绑定并验证邮箱）后再参与抽奖"))}</span>
                 <button class="btn mini-test-btn" type="button" disabled>${tHtml("暂不可报名")}</button>
               </div>
             `;
@@ -10700,6 +11280,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   <input id="welfare-email-input" class="modal-input" type="email" maxlength="120" placeholder="${tHtml("输入常用邮箱地址")}" value="${escapeHtml(modal.emailDraft)}" ${modal.emailSending || modal.emailBinding ? "disabled" : ""} />
                   <button id="welfare-send-email-code-btn" class="btn mini-test-btn" type="button" ${modal.emailSending || modal.emailBinding ? "disabled" : ""}>${modal.emailSending ? t("发送中...") : t("发送验证码")}</button>
                 </div>
+                ${renderTurnstileBlock("welfare_email", "email_send")}
                 <div class="sync-inline-row">
                   <input id="welfare-email-code-input" class="modal-input" maxlength="16" placeholder="${tHtml("输入邮件收到的 6 位验证码")}" value="${escapeHtml(modal.emailCodeDraft)}" ${modal.emailBinding ? "disabled" : ""} />
                   <button id="welfare-bind-email-btn" class="btn primary mini-test-btn" type="button" ${modal.emailBinding ? "disabled" : ""}>${modal.emailBinding ? t("验证中...") : t("验证并绑定")}</button>
@@ -10710,7 +11291,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           } else if (!lt?.eligible) {
             actionHtml = `
               <div class="welfare-cta-row">
-                <span class="welfare-warn-text">${escapeHtml(lt?.ineligibleReason || t("暂不满足本期参与条件"))}</span>
+                <span class="welfare-warn-text">${escapeHtml(lt?.ineligibleReason ? tBackend(lt.ineligibleReason) : t("暂不满足本期参与条件"))}</span>
                 <button class="btn mini-test-btn" type="button" disabled>${tHtml("暂不可报名")}</button>
               </div>
             `;
@@ -10756,7 +11337,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       (w) => `
                         <div class="welfare-winner-row">
                           <span class="welfare-winner-user">${escapeHtml(w.usernameMasked)}</span>
-                          <span class="welfare-winner-prize">${escapeHtml(w.prizeName)}</span>
+                          <span class="welfare-winner-prize">${escapeHtml(pickLocalizedText(w.prizeName, w.prizeNameEn))}</span>
                         </div>
                       `
                     )
@@ -10769,10 +11350,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         roundHtml = `
           <div class="welfare-lottery-card">
             <div class="welfare-lottery-head">
-              <div class="welfare-lottery-title">${escapeHtml(round.title)}</div>
+              <div class="welfare-lottery-title">${escapeHtml(pickLocalizedText(round.title, round.titleEn))}</div>
               <span class="welfare-status-tag ${st.cls}">${escapeHtml(st.label)}</span>
             </div>
-            ${round.description ? `<div class="welfare-sponsor-tagline">${escapeHtml(round.description)}</div>` : ""}
+            ${round.description || round.descriptionEn ? `<div class="welfare-sponsor-tagline">${escapeHtml(pickLocalizedText(round.description, round.descriptionEn))}</div>` : ""}
             <div class="welfare-lottery-meta">
               <span>${tHtml("已报名：{0} 人", round.entryCount)}</span>
               ${drawText ? `<span>${tHtml("预计开奖：{0}", escapeHtml(drawText))}</span>` : ""}
@@ -11207,7 +11788,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               </div>
               ${
                 modal.selfHostedAuthMode === "register"
-                  ? `<input id="sync-sh-invite" class="modal-input" maxlength="128" placeholder="${tHtml("注册邀请码（若服务端未设置 INVITE_CODE 可留空）")}" value="${escapeHtml(modal.selfHostedInviteDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />`
+                  ? `<input id="sync-sh-invite" class="modal-input" maxlength="128" placeholder="${tHtml("注册邀请码（若服务端未设置 INVITE_CODE 可留空）")}" value="${escapeHtml(modal.selfHostedInviteDraft)}" autocomplete="off" spellcheck="false" ${busyAny ? "disabled" : ""} />
+                     ${renderTurnstileBlock("self_hosted_register", "register")}`
                   : ""
               }
               <input id="sync-sh-e2ee-pass" class="modal-input" type="password" maxlength="128" placeholder="${tHtml("端到端加密口令（至少 4 位，本机加密不传服务端）")}" value="${escapeHtml(modal.webdavSyncPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
@@ -11243,6 +11825,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <button id="sync-webdav-push-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavPushBusy ? t("加密上传中...") : t("加密上传到云端")}</button>
               <button id="sync-webdav-pull-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavPullBusy ? t("拉取解密中...") : t("从云端拉取并合并")}</button>
             </div>
+            ${modal.error ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
+            ${summary ? `<div class="modal-hint">${tHtml("同步成功：新增 {0} 个账号，更新 {1} 个账号，写入 {2} 个登录态", summary.addedAccounts, summary.updatedAccounts, summary.importedCookieAccounts)}</div>` : ""}
           </div>
           <div class="sync-section webdav-auto-box">
             <div class="sync-section-title">${tHtml("WebDAV 定时自动同步")}</div>
@@ -11408,7 +11992,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { id: "automation", label: t("智能与保活") },
       { id: "broadcast" as const, label: t("一键群发") },
       { id: "notifications", label: t("消息提醒") },
-      ...(!isMobile ? [{ id: "integrations" as const, label: t("扩展与通道") }] : []),
+      ...(!isMobile
+        ? [
+            { id: "computer" as const, label: t("电脑控制") },
+            { id: "mcp" as const, label: t("MCP 扩展") },
+            ...(hasProExtensions() ? [{ id: "gateway" as const, label: t("API 网关") }] : []),
+            { id: "integrations" as const, label: t("扩展与通道") },
+          ]
+        : []),
       { id: "network" as const, label: t("网络与诊断") },
     ];
     const requestedTab = modal.tab;
@@ -12060,7 +12651,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       .join("、");
     const broadcastPreviewSuffix =
       broadcastTargets.length > 6 ? t(" 等 {0} 个", String(broadcastTargets.length)) : "";
-    const broadcastPromptIsDefault = (modal.broadcastPrompt.trim() || BROADCAST_DEFAULT_PROMPT) === BROADCAST_DEFAULT_PROMPT && modal.broadcastPrompt === BROADCAST_DEFAULT_PROMPT;
+    const defaultBroadcastPrompt = getDefaultBroadcastPrompt();
+    const broadcastPromptIsDefault = modal.broadcastPrompt === defaultBroadcastPrompt;
     const broadcastTabHtml = `
       <div class="appearance-section">
         <div class="appearance-row-head">
@@ -12136,6 +12728,392 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="modal-hint">${tHtml("发送渠道与提示词自动保存在本地；点击「一键发送」后后台并发执行各账号回复。")}</div>
     `;
 
+    const macPermsHtml =
+      !isMobile && state.platform === "macos"
+        ? `
+          <div class="cu-perms-row">
+            <span class="cu-perm-pill ${modal.cuPerms?.screenRecording ? "ok" : "warn"}">${tHtml("屏幕录制")}: ${modal.cuPerms ? (modal.cuPerms.screenRecording ? tHtml("已授权") : tHtml("未授权")) : tHtml("检测中")}</span>
+            <span class="cu-perm-pill ${modal.cuPerms?.accessibility ? "ok" : "warn"}">${tHtml("辅助功能")}: ${modal.cuPerms ? (modal.cuPerms.accessibility ? tHtml("已授权") : tHtml("未授权")) : tHtml("检测中")}</span>
+            <button id="cu-refresh-perms-btn" class="mini-btn" type="button">${tHtml("刷新权限")}</button>
+            ${!modal.cuPerms?.screenRecording ? `<button id="cu-open-screen-perm-btn" class="mini-btn" type="button">${tHtml("授权录屏")}</button>` : ""}
+            ${!modal.cuPerms?.accessibility ? `<button id="cu-open-ax-perm-btn" class="mini-btn" type="button">${tHtml("授权辅助功能")}</button>` : ""}
+          </div>
+        `
+        : "";
+
+    const remoteAllowed = Boolean(snapshot?.remoteControlSyncAllowed);
+    const computerTabHtml = `
+      <label class="modal-check-row">
+        <input id="cu-enabled-checkbox" class="setting-checkbox" type="checkbox" ${modal.cuEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
+        <span>${tHtml("允许叠号中的 AI 助手控制当前电脑（Muse / Hark / Cue / 内置大脑均可用，无需强制配置大脑）")}</span>
+      </label>
+      ${
+        remoteAllowed
+          ? `<label class="modal-check-row">
+        <input id="cu-remote-control-checkbox" class="setting-checkbox" type="checkbox" ${modal.cuAllowRemoteControlDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
+        <span>${tHtml("允许已同步设备远程控制本机（默认关闭，需开启端到端加密实时同步）")}</span>
+      </label>`
+          : `<div class="modal-desc">${tHtml("当前同步服务暂不支持跨设备远程控制电脑；支持账号、Cookie、代理池、笔记与聊天记录同步。")}</div>`
+      }
+      ${macPermsHtml}
+      ${
+        !isMobile
+          ? `<div class="cu-perms-row">
+              <span class="cu-perm-pill ${modal.cuQueueStatus?.busy ? "warn" : "ok"}">${
+                modal.cuQueueStatus?.busy
+                  ? tHtml(
+                      "控制队列：执行中 {0} ({1}) · 排队 {2}",
+                      escapeHtml(modal.cuQueueStatus.activeTool || "desktop"),
+                      escapeHtml(modal.cuQueueStatus.activeCaller || "-"),
+                      modal.cuQueueStatus.waitingCount ?? 0
+                    )
+                  : tHtml("控制队列：空闲")
+              }</span>
+              <button id="cu-refresh-queue-btn" class="mini-btn" type="button">${tHtml("刷新队列")}</button>
+            </div>
+            <label class="modal-check-row">
+              <input id="cu-serialize-shell-file-checkbox" class="setting-checkbox" type="checkbox" ${modal.cuSerializeShellFileDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
+              <span>${tHtml("Shell 与文件读写也加入全局串行队列（防止多成员并发跑命令抢资源）")}</span>
+            </label>`
+          : ""
+      }
+      <div class="cu-grid-row">
+        <div class="cu-field">
+          <label class="modal-desc" for="cu-approval-select">${tHtml("安全审批策略")}</label>
+          <select id="cu-approval-select" class="modal-input" ${saving ? "disabled" : ""}>
+            <option value="auto_gui_ask_shell" ${modal.cuApprovalModeDraft === "auto_gui_ask_shell" ? "selected" : ""}>${tHtml("键鼠自动 · Shell/写文件审批（推荐）")}</option>
+            <option value="always_ask" ${modal.cuApprovalModeDraft === "always_ask" ? "selected" : ""}>${tHtml("每步操作前都确认")}</option>
+            <option value="auto_all" ${modal.cuApprovalModeDraft === "auto_all" ? "selected" : ""}>${tHtml("全部自动执行（仅黑名单拦截）")}</option>
+          </select>
+        </div>
+        <div class="cu-field cu-field-sm">
+          <label class="modal-desc" for="cu-max-steps-input">${tHtml("单次最大轮次（0 = 不限）")}</label>
+          <input id="cu-max-steps-input" class="modal-input" type="number" min="0" max="100" list="cu-max-steps-presets" value="${modal.cuMaxStepsDraft}" ${saving ? "disabled" : ""} />
+          <datalist id="cu-max-steps-presets">
+            <option value="0"></option>
+            <option value="20"></option>
+            <option value="40"></option>
+            <option value="80"></option>
+          </datalist>
+        </div>
+      </div>
+      <div class="setting-field">
+        <label class="modal-desc" for="cu-blocklist-input">${tHtml("安全黑名单（禁止在这些前台应用内执行键鼠操作，每行一个）")}</label>
+        <textarea id="cu-blocklist-input" class="modal-input" rows="3" ${saving ? "disabled" : ""}>${escapeHtml(modal.cuBlocklistDraft)}</textarea>
+      </div>
+      <div class="modal-hint">${tHtml("急停快捷键：Cmd/Ctrl+Shift+Esc（执行中可随时一键中止）")}</div>
+    `;
+
+    const sModal = modal;
+    const localMcpSt = sModal.localMcpStatus;
+    const mcpServers = state.settings.mcpServers ?? [];
+    const mcpListHtml =
+      mcpServers.length === 0
+        ? `<div class="group-picker-empty">${tHtml("暂未接入外部 MCP 工具，可点击下方预设或手动添加。")}</div>`
+        : mcpServers
+            .map((srv) => {
+              const summary =
+                srv.transport === "stdio"
+                  ? `${srv.command} ${srv.args.join(" ")}`.trim()
+                  : srv.url;
+              const testing = sModal.mcpTestingId === srv.id;
+              const testRes = sModal.mcpTestResults[srv.id];
+              const testBadge = testRes
+                ? testRes.ok
+                  ? `<div class="mcp-test-ok">${tHtml("已发现 {0} 个工具：{1}", testRes.tools.length, escapeHtml(testRes.tools.map((x) => x.name).slice(0, 6).join(", ")))}</div>`
+                  : `<div class="mcp-test-err">${escapeHtml(testRes.error || t("连接失败"))}</div>`
+                : "";
+              return `
+                <div class="ext-agent-card mcp-server-row">
+                  <div class="ext-agent-main">
+                    <div class="ext-agent-meta">
+                      <div class="ext-agent-name">${escapeHtml(srv.name)} <span class="ext-cap-badge">${srv.transport === "http" ? "HTTP" : "Stdio"}</span></div>
+                      <div class="ext-agent-desc">${escapeHtml(summary)}</div>
+                      ${testBadge}
+                    </div>
+                  </div>
+                  <div class="ext-agent-actions">
+                    <label class="mcp-toggle-label">
+                      <input type="checkbox" class="setting-checkbox" data-mcp-toggle-id="${escapeHtml(srv.id)}" ${srv.enabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+                      <span>${tHtml("启用")}</span>
+                    </label>
+                    <button class="mini-btn" data-mcp-test-id="${escapeHtml(srv.id)}" type="button" ${saving || testing ? "disabled" : ""}>${testing ? t("测试中...") : t("测试连接")}</button>
+                    <button class="mini-link-btn danger" data-mcp-del-id="${escapeHtml(srv.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("");
+
+    const mcpTabHtml = `
+      <div class="mcp-section-box">
+        <div class="mcp-section-head">
+          <span class="mcp-section-title">${tHtml("本地 MCP Server（开放叠号能力给 Claude Code / Codex）")}</span>
+          <span class="cu-perm-pill ${localMcpSt?.running ? "ok" : "warn"}">${localMcpSt?.running ? tHtml("运行中") : tHtml("未启动")}</span>
+        </div>
+        <label class="modal-check-row">
+          <input id="mcp-local-enabled" class="setting-checkbox" type="checkbox" ${modal.localMcpEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
+          <span>${tHtml("开启本地 HTTP MCP 服务（仅监听 127.0.0.1，支持外部 Agent 识别在线账号并调用多平台/群聊/笔记，不暴露 Cookie）")}</span>
+        </label>
+        <div class="cu-grid-row">
+          <div class="cu-field cu-field-sm">
+            <label class="modal-desc" for="mcp-local-port">${tHtml("监听端口")}</label>
+            <input id="mcp-local-port" class="modal-input" type="number" min="1024" max="65535" value="${modal.localMcpPortDraft}" ${saving ? "disabled" : ""} />
+          </div>
+          <div class="cu-field">
+            <label class="modal-desc">${tHtml("服务地址")}</label>
+            <input class="modal-input" readonly value="${escapeHtml(localMcpSt?.endpoint || `http://127.0.0.1:${modal.localMcpPortDraft}/mcp`)}" />
+          </div>
+        </div>
+        <div class="mcp-btn-row">
+          <button id="mcp-local-save-btn" class="mini-btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("保存本地服务")}</button>
+          <button id="mcp-local-regen-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("重置密钥")}</button>
+          <button id="mcp-local-copy-cfg-btn" class="mini-btn" type="button">${tHtml("复制 Claude / Codex 配置")}</button>
+        </div>
+        ${localMcpSt?.lastError ? `<div class="mcp-test-err">${escapeHtml(localMcpSt.lastError)}</div>` : ""}
+      </div>
+
+      <div class="mcp-section-box">
+        <div class="mcp-section-title">${tHtml("接入外部 MCP 工具（内置大脑自动调用）")}</div>
+        <div class="skill-presets-row">
+          <span class="skill-presets-label">${tHtml("预设：")}</span>
+          <button class="skill-preset-chip" data-mcp-preset="playwright" type="button">+ Playwright ${tHtml("浏览器")}</button>
+          <button class="skill-preset-chip" data-mcp-preset="filesystem" type="button">+ ${tHtml("桌面文件")}</button>
+          <button class="skill-preset-chip" data-mcp-preset="http" type="button">+ HTTP MCP</button>
+        </div>
+        <div class="cu-grid-row">
+          <div class="cu-field">
+            <input id="mcp-srv-name" class="modal-input" maxlength="40" placeholder="${tHtml("扩展名称（如：Playwright）")}" value="${escapeHtml(modal.mcpNameDraft)}" ${saving ? "disabled" : ""} />
+          </div>
+          <div class="cu-field cu-field-sm">
+            <select id="mcp-srv-transport" class="modal-input" ${saving ? "disabled" : ""}>
+              <option value="stdio" ${modal.mcpTransportDraft === "stdio" ? "selected" : ""}>Stdio</option>
+              <option value="http" ${modal.mcpTransportDraft === "http" ? "selected" : ""}>HTTP</option>
+            </select>
+          </div>
+        </div>
+        ${
+          modal.mcpTransportDraft === "stdio"
+            ? `
+              <div class="cu-grid-row">
+                <div class="cu-field cu-field-sm">
+                  <input id="mcp-srv-cmd" class="modal-input" placeholder="${tHtml("命令（如 npx）")}" value="${escapeHtml(modal.mcpCommandDraft)}" ${saving ? "disabled" : ""} />
+                </div>
+                <div class="cu-field">
+                  <input id="mcp-srv-args" class="modal-input" placeholder="${tHtml("参数（空格分隔，如 @playwright/mcp@latest）")}" value="${escapeHtml(modal.mcpArgsDraft)}" ${saving ? "disabled" : ""} />
+                </div>
+              </div>
+            `
+            : `
+              <div class="cu-grid-row">
+                <div class="cu-field">
+                  <input id="mcp-srv-url" class="modal-input" placeholder="http://127.0.0.1:8931/mcp" value="${escapeHtml(modal.mcpUrlDraft)}" ${saving ? "disabled" : ""} />
+                </div>
+                <div class="cu-field cu-field-sm">
+                  <input id="mcp-srv-token" class="modal-input" type="password" placeholder="${tHtml("Bearer Token（可选）")}" value="${escapeHtml(modal.mcpTokenDraft)}" ${saving ? "disabled" : ""} />
+                </div>
+              </div>
+            `
+        }
+        <div class="mcp-btn-row">
+          <button id="mcp-srv-add-btn" class="mini-btn primary" type="button" ${saving ? "disabled" : ""}>+ ${tHtml("添加 MCP 扩展")}</button>
+        </div>
+        <div class="mcp-list-wrap">${mcpListHtml}</div>
+      </div>
+    `;
+
+    const gwSt = modal.gwStatus;
+    const gwCfg = state.settings.localGateway;
+    const gwPools = gwCfg?.pools ?? [];
+    const gwEndpoint = gwSt?.baseUrl || `http://127.0.0.1:${modal.gwPortDraft || 19735}/v1`;
+    const gwApiKey = gwSt?.apiKey || gwCfg?.apiKey || "";
+    const gwMaskedKey = gwApiKey
+      ? modal.gwShowKey
+        ? gwApiKey
+        : `${gwApiKey.slice(0, 10)}••••••${gwApiKey.slice(-4)}`
+      : t("保存后自动生成");
+    const gwEligibleAccounts = state.accounts
+      .filter((a) => BRAIN_PROTOCOL_PROVIDERS.has(a.providerId) && a.authState !== "logged_out")
+      .sort((a, b) => a.alias.localeCompare(b.alias));
+    const gwAccountMap = new Map(
+      state.accounts.map((a) => [makeBrainKeyForAccount(a.providerId, a.uuid), a])
+    );
+
+    const gwPoolsListHtml =
+      gwPools.length === 0
+        ? `<div class="group-picker-empty">${tHtml("暂未创建网关账号池，可在下方勾选已登录协议账号组建并发/容灾池。")}</div>`
+        : gwPools
+            .map((pool) => {
+              const testing = sModal.gwPoolTestingId === pool.id;
+              const testRes = sModal.gwPoolTestResults[pool.id];
+              const testHtml = testRes
+                ? testRes.ok
+                  ? `<div class="mcp-test-ok">${tHtml("连通正常：{0}（{1}ms）· {2}", escapeHtml(testRes.accountLabel || ""), testRes.latencyMs, escapeHtml(testRes.replyPreview || "OK"))}</div>`
+                  : `<div class="mcp-test-err">${escapeHtml(testRes.error || t("测试失败"))}</div>`
+                : "";
+              const membersHtml = pool.accountKeys
+                .map((k) => {
+                  const acc = gwAccountMap.get(k);
+                  if (!acc) {
+                    return `<span class="preset-chip"><span class="ext-remote-pill offline">${escapeHtml(k)} · ${tHtml("已移除")}</span></span>`;
+                  }
+                  const tag = getBrainProviderShortLabel(acc.providerId, state);
+                  const sideHint = acc.providerId === "muse" ? ` · ${tHtml("旁聊")}` : "";
+                  const off = acc.authState === "logged_out";
+                  return `<span class="preset-chip" style="display:inline-flex;align-items:center;gap:4px;"><span class="wx-brand-tag">${escapeHtml(tag)}${escapeHtml(sideHint)}</span><span>${escapeHtml(localizeAccountAlias(acc.alias))}</span>${off ? `<span class="ext-remote-pill offline">${tHtml("离线")}</span>` : ""}</span>`;
+                })
+                .join("");
+              return `
+                <div class="ext-agent-card mcp-server-row">
+                  <div class="ext-agent-main">
+                    <div class="ext-agent-meta">
+                      <div class="ext-agent-name">
+                        ${escapeHtml(pool.name)}
+                        <span class="ext-cap-badge">${escapeHtml(pool.modelAlias)}</span>
+                        <span class="ext-cap-badge">${pool.strategy === "failover" ? tHtml("主备") : tHtml("轮询")}</span>
+                      </div>
+                      <div class="preset-chips" style="margin-top:4px;">${membersHtml}</div>
+                      ${testHtml}
+                    </div>
+                  </div>
+                  <div class="ext-agent-actions">
+                    <label class="mcp-toggle-label">
+                      <input type="checkbox" class="setting-checkbox" data-gw-pool-toggle-id="${escapeHtml(pool.id)}" ${pool.enabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+                      <span>${tHtml("启用")}</span>
+                    </label>
+                    <button class="mini-btn" data-gw-pool-test-id="${escapeHtml(pool.id)}" type="button" ${saving || testing ? "disabled" : ""}>${testing ? t("测试中...") : t("测试")}</button>
+                    <button class="mini-btn" data-gw-pool-edit-id="${escapeHtml(pool.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("编辑")}</button>
+                    <button class="mini-link-btn danger" data-gw-pool-del-id="${escapeHtml(pool.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("");
+
+    const gatewayTabHtml = `
+      <div class="mcp-section-box">
+        <div class="mcp-section-head">
+          <span class="mcp-section-title">${tHtml("本地 OpenAI 兼容网关（仅暴露已登录协议账号，Muse 走旁聊）")}</span>
+          <span class="cu-perm-pill ${gwSt?.running ? "ok" : "warn"}">${
+            gwSt?.running
+              ? tHtml(
+                  gwSt.coolingAccounts && gwSt.coolingAccounts > 0
+                    ? "运行中 · {0} 次请求 · 冷却 {1}"
+                    : "运行中 · {0} 次请求",
+                  gwSt.totalRequests,
+                  gwSt.coolingAccounts ?? 0
+                )
+              : tHtml("未启动")
+          }</span>
+        </div>
+        <label class="modal-check-row">
+          <input id="gw-enabled-checkbox" class="setting-checkbox" type="checkbox" ${modal.gwEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
+          <span>${tHtml("开启本地 HTTP API 网关（/v1/models、/v1/chat/completions、/v1/responses、/v1/messages）")}</span>
+        </label>
+        <div class="cu-grid-row">
+          <div class="cu-field cu-field-sm">
+            <label class="modal-desc" for="gw-port-input">${tHtml("监听端口")}</label>
+            <input id="gw-port-input" class="modal-input" type="number" min="1024" max="65535" value="${modal.gwPortDraft}" ${saving ? "disabled" : ""} />
+          </div>
+          <div class="cu-field">
+            <label class="modal-desc">${tHtml("Base URL（OpenAI 接口地址）")}</label>
+            <input class="modal-input" readonly value="${escapeHtml(gwEndpoint)}" />
+          </div>
+        </div>
+        <label class="modal-check-row">
+          <input id="gw-allow-lan-checkbox" class="setting-checkbox" type="checkbox" ${modal.gwAllowLanDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
+          <span>${tHtml("允许局域网设备访问（绑定 0.0.0.0，配合下方 API Key 鉴权）")}</span>
+        </label>
+        <label class="modal-check-row">
+          <input id="gw-media-enabled-checkbox" class="setting-checkbox" type="checkbox" ${modal.gwMediaEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
+          <span>${tHtml("开放 Muse 多模态接口（/v1/images/*、/v1/videos、/v1/media/*，支持画幅、4-30s、@Image1/@Video1/@Audio1 与 edit/extend）")}</span>
+        </label>
+        <div class="cu-grid-row">
+          <div class="cu-field cu-field-sm">
+            <label class="modal-desc" for="gw-min-interval-input">${tHtml("单号最小间隔（秒）")}</label>
+            <input id="gw-min-interval-input" class="modal-input" type="number" min="0" max="600" value="${modal.gwMinIntervalDraft}" ${saving ? "disabled" : ""} />
+          </div>
+          <div class="cu-field cu-field-sm">
+            <label class="modal-desc" for="gw-error-cooldown-input">${tHtml("限流/额度冷却（秒）")}</label>
+            <input id="gw-error-cooldown-input" class="modal-input" type="number" min="5" max="3600" value="${modal.gwErrorCooldownDraft}" ${saving ? "disabled" : ""} />
+          </div>
+        </div>
+        <div class="modal-hint">${tHtml("风控提示：网页协议反代存在踢登出/封号风险，建议仅限个人低频使用，为每个账号配置独立住宅代理并设置冷却间隔。")}</div>
+        ${
+          gwSt?.lanUrls && gwSt.lanUrls.length > 0
+            ? `<div class="modal-hint">${tHtml("局域网访问地址：")}${escapeHtml(gwSt.lanUrls.join(" · "))}</div>`
+            : ""
+        }
+        <div class="setting-field">
+          <label class="modal-desc">${tHtml("API Key（Bearer / X-API-Key 鉴权）")}</label>
+          <input class="modal-input" readonly value="${escapeHtml(gwMaskedKey)}" />
+        </div>
+        <div class="mcp-btn-row">
+          <button id="gw-save-btn" class="mini-btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("保存网关配置")}</button>
+          <button id="gw-copy-url-btn" class="mini-btn" type="button">${tHtml("复制 Base URL")}</button>
+          <button id="gw-toggle-key-btn" class="mini-btn" type="button">${modal.gwShowKey ? tHtml("隐藏 Key") : tHtml("显示 Key")}</button>
+          <button id="gw-copy-key-btn" class="mini-btn" type="button">${tHtml("复制 Key")}</button>
+          <button id="gw-regen-key-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("重置密钥")}</button>
+          <button id="gw-copy-curl-btn" class="mini-btn" type="button">${tHtml("复制 curl 示例")}</button>
+        </div>
+        ${gwSt?.lastError ? `<div class="mcp-test-err">${escapeHtml(gwSt.lastError)}</div>` : ""}
+      </div>
+
+      <div class="mcp-section-box">
+        <div class="mcp-section-title">${tHtml("自定义协议账号池（从已登录协议 Agent 中勾选组建模型池）")}</div>
+        <div class="cu-grid-row">
+          <div class="cu-field">
+            <label class="modal-desc" for="gw-pool-name-input">${tHtml("池名称")}</label>
+            <input id="gw-pool-name-input" class="modal-input" maxlength="60" placeholder="${tHtml("如：Muse 旁聊主力池")}" value="${escapeHtml(modal.gwPoolNameDraft)}" ${saving ? "disabled" : ""} />
+          </div>
+          <div class="cu-field">
+            <label class="modal-desc" for="gw-pool-alias-input">${tHtml("对外 Model 别名")}</label>
+            <input id="gw-pool-alias-input" class="modal-input" maxlength="80" placeholder="${tHtml("如：muse-pool（调用时传 model）")}" value="${escapeHtml(modal.gwPoolAliasDraft)}" ${saving ? "disabled" : ""} />
+          </div>
+          <div class="cu-field cu-field-sm">
+            <label class="modal-desc" for="gw-pool-strategy-select">${tHtml("调度策略")}</label>
+            <select id="gw-pool-strategy-select" class="modal-input" ${saving ? "disabled" : ""}>
+              <option value="round_robin" ${modal.gwPoolStrategyDraft === "round_robin" ? "selected" : ""}>${tHtml("轮询负载均衡")}</option>
+              <option value="failover" ${modal.gwPoolStrategyDraft === "failover" ? "selected" : ""}>${tHtml("顺序主备兜底")}</option>
+            </select>
+          </div>
+        </div>
+        <div class="setting-field">
+          <div class="setting-field-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <label class="modal-desc">${tHtml("勾选池内协议账号（仅支持 Muse / Hark / Cue / 小豆 / Dot，Muse 自动旁聊；已选 {0} 个）", modal.gwPoolKeysDraft.length)}</label>
+            <div style="display:inline-flex;gap:6px;">
+              <button id="gw-pool-select-all-btn" class="mini-btn" type="button" ${saving || gwEligibleAccounts.length === 0 ? "disabled" : ""}>${tHtml("全选协议号")}</button>
+              <button id="gw-pool-clear-btn" class="mini-btn" type="button" ${saving || modal.gwPoolKeysDraft.length === 0 ? "disabled" : ""}>${tHtml("清空")}</button>
+            </div>
+          </div>
+          ${
+            gwEligibleAccounts.length > 0
+              ? `<div class="preset-chips">
+                  ${gwEligibleAccounts
+                    .map((acc) => {
+                      const k = makeBrainKeyForAccount(acc.providerId, acc.uuid);
+                      const checked = sModal.gwPoolKeysDraft.includes(k);
+                      const tag = getBrainProviderShortLabel(acc.providerId, state);
+                      const sideBadge = acc.providerId === "muse" ? ` · ${tHtml("旁聊")}` : "";
+                      return `<label class="preset-chip" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                        <input type="checkbox" data-gw-account-key="${escapeHtml(k)}" ${checked ? "checked" : ""} ${saving ? "disabled" : ""} />
+                        <span class="wx-brand-tag">${escapeHtml(tag)}${escapeHtml(sideBadge)}</span>
+                        <span>${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                      </label>`;
+                    })
+                    .join("")}
+                </div>`
+              : `<div class="modal-hint">${tHtml("暂无已登录的协议账号，请先登录 Muse / Hark / Cue / 小豆 / Dot 账号后再建池。")}</div>`
+          }
+        </div>
+        <div class="mcp-btn-row">
+          <button id="gw-pool-submit-btn" class="mini-btn primary" type="button" ${saving || gwEligibleAccounts.length === 0 ? "disabled" : ""}>${modal.gwEditingPoolId ? tHtml("更新账号池") : `+ ${tHtml("添加账号池")}`}</button>
+          ${modal.gwEditingPoolId ? `<button id="gw-pool-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消编辑")}</button>` : ""}
+        </div>
+        <div class="mcp-list-wrap">${gwPoolsListHtml}</div>
+      </div>
+    `;
+
     const tabBodyHtml =
       activeTab === "appearance"
         ? appearanceTabHtml
@@ -12145,6 +13123,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         ? broadcastTabHtml
         : activeTab === "notifications"
         ? notificationsTabHtml
+        : activeTab === "computer" && !isMobile
+        ? computerTabHtml
+        : activeTab === "mcp" && !isMobile
+        ? mcpTabHtml
+        : activeTab === "gateway" && !isMobile && hasProExtensions()
+        ? gatewayTabHtml
         : activeTab === "integrations" && !isMobile
         ? integrationsTabHtml
         : activeTab === "network"
@@ -12171,13 +13155,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   )
                   .join("")}
                 <div class="settings-nav-footer">
-                  <button id="settings-community-btn" class="settings-nav-link" type="button" title="${tHtml("QQ 群 1138663613 · 微信群 · Telegram 群")}">
-                    <span class="settings-nav-link-icon">${ICON_COMMUNITY}</span>
-                    <span>${tHtml("AI 交流群")}</span>
-                  </button>
-                  <button id="settings-sponsor-btn" class="settings-nav-link" type="button" title="${tHtml("微信支付 · 支付宝 · 币安支付")}">
-                    <span class="settings-nav-link-icon">${ICON_SPONSOR}</span>
-                    <span>${tHtml("Token 赞助")}</span>
+                  <button id="settings-github-btn" class="settings-nav-link" type="button" title="${tHtml("GitHub 开源仓库")}">
+                    <span class="settings-nav-link-icon">${ICON_GITHUB}</span>
+                    <span>GitHub</span>
                   </button>
                   <button id="settings-update-btn" class="settings-nav-link" type="button">
                     <span class="settings-nav-link-icon">${ICON_UPDATE}</span>
@@ -12329,33 +13309,51 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   </div>
                 `
                 : `
-                  <label class="modal-desc" for="modal-proxy-input">${tHtml("独立代理（HTTP / HTTPS / SOCKS5，留空使用系统网络）")}</label>
+                  <div class="account-proxy-label-row">
+                    <label class="modal-desc" for="modal-proxy-input">${tHtml("独立代理（HTTP / HTTPS / SOCKS5，留空使用系统网络）")}</label>
+                    ${renderInlineProxySponsorTabs("account_proxy")}
+                  </div>
+                  ${renderInlineProxySponsorStrip("account_proxy")}
                   <div class="proxy-input-row">
                     <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="${tHtml("http:// / https:// / socks5://user:pass@ip:port")}" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
                     ${!creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("切换中...") : t("换 IP")}</button>` : ""}
                     <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("探测中...") : t("测速查IP")}</button>
                   </div>
-                  ${
-                    !isMobilePlatform(state.platform)
-                      ? `
-                        <label class="modal-check-row">
-                          <input id="modal-proxy-via-relay-toggle" class="setting-checkbox" type="checkbox" ${modal.proxyViaRelayDraft ? "checked" : ""} ${saving || proxyTesting ? "disabled" : ""} />
-                          <span>${tHtml("经全局前置线路中转（二级链式代理：前置线路 → 落地 IP）")}</span>
-                        </label>
+                  ${(() => {
+                    const mobile = isMobilePlatform(state.platform);
+                    const rawMode = modal.proxyRelayModeDraft ?? "system";
+                    const relayMode = mobile && rawMode === "relay" ? "system" : rawMode;
+                    return `
+                      <label class="modal-desc" for="modal-proxy-relay-mode-select">${tHtml("前置代理")}</label>
+                      <select id="modal-proxy-relay-mode-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
+                        <option value="system" ${relayMode === "system" ? "selected" : ""}>${tHtml("跟随系统代理（SOCKS5 默认）")}</option>
+                        <option value="none" ${relayMode === "none" ? "selected" : ""}>${tHtml("无（直连落地 IP，不走系统代理）")}</option>
                         ${
-                          modal.proxyViaRelayDraft
-                            ? `<div class="modal-hint">${
-                                state.settings.relayProxy?.enabled
-                                  ? tHtml("当前已启用前置线路；开启后本机无需运行 Clash / 小火箭即可完成「前置线路 → 落地 IP」双层链式访问。")
-                                  : tHtml("尚未在「代理池」中启用全局前置线路；SOCKS5 模式将自动回退经系统代理连接落地 SOCKS5，也可在「代理池」配置专用前置。")
-                              }</div>`
-                            : /^\s*socks5h?:\/\//i.test(modal.proxyDraft || "")
-                              ? `<div class="modal-hint">${tHtml("SOCKS5 模式默认先经系统代理连接 SOCKS5 服务器，最终出口 IP 为 SOCKS5 配置；如需指定专用前置线路，可勾选上方前置中转。")}</div>`
-                              : ""
+                          !mobile
+                            ? `<option value="relay" ${relayMode === "relay" ? "selected" : ""}>${tHtml("经前置线路中转（全局 / 账号专属）")}</option>`
+                            : ""
                         }
-                      `
-                      : ""
-                  }
+                      </select>
+                      ${
+                        relayMode === "relay"
+                          ? `
+                            <input id="modal-proxy-relay-input" class="modal-input" maxlength="2048" placeholder="${tHtml("账号专属前置（留空走全局前置）：http:// / socks5:// / vless:// / vmess:// / ss:// / trojan:// / hy2://...")}" value="${escapeHtml(modal.proxyRelayUrlDraft ?? "")}" autocomplete="off" spellcheck="false" ${saving || proxyTesting ? "disabled" : ""} />
+                            <div class="modal-hint">${
+                              (modal.proxyRelayUrlDraft ?? "").trim()
+                                ? tHtml("当前账号使用上方专属前置线路（支持 HTTP/HTTPS/SOCKS5/VLESS/VMess/SS/Trojan/Hysteria2/TUIC），经 sing-box 链式转发到落地 IP。")
+                                : state.settings.relayProxy?.enabled
+                                  ? tHtml("留空则沿用全局前置线路；本机无需运行 Clash / 小火箭即可完成「前置线路 → 落地 IP」双层链式访问。")
+                                  : tHtml("尚未启用全局前置线路；可直接填写上方账号专属前置，或在「代理池」配置全局前置。")
+                            }</div>
+                          `
+                          : relayMode === "none"
+                            ? `<div class="modal-hint">${tHtml("直连落地代理服务器，不经本机系统代理或前置线路中转。")}</div>`
+                            : /^\s*socks5h?:\/\//i.test(modal.proxyDraft || "")
+                              ? `<div class="modal-hint">${tHtml("SOCKS5 模式默认先经系统代理连接 SOCKS5 服务器，最终出口 IP 为 SOCKS5 配置；无需系统代理可选择「无」。")}</div>`
+                              : ""
+                      }
+                    `;
+                  })()}
                 `
             }
             ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(testRes.message)}</div>` : ""}
@@ -12597,6 +13595,72 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
             <button id="modal-confirm-btn" class="btn primary" type="button" ${saving || gModal.selectedMembers.length === 0 ? "disabled" : ""}>${saving ? (editing ? t("保存中...") : t("创建中...")) : (editing ? t("保存") : t("创建群聊"))}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+  if (modal.kind === "group-files") {
+    const fModal = modal;
+    const targetGroup = state.groupChats.find((g) => g.id === fModal.groupId);
+    const allFiles = targetGroup ? collectGroupSharedFiles(targetGroup, state) : [];
+    const filtered = allFiles.filter((it) => {
+      if (fModal.filter === "all") return true;
+      if (fModal.filter === "video") return it.kind === "video";
+      if (fModal.filter === "image") return it.kind === "image";
+      return it.kind !== "video" && it.kind !== "image";
+    });
+    const filterChip = (key: "all" | "video" | "image" | "file", label: string, count: number) =>
+      `<button class="group-target-chip ${fModal.filter === key ? "active" : ""}" data-group-files-filter="${key}" type="button">${escapeHtml(label)} (${count})</button>`;
+    const videoCount = allFiles.filter((it) => it.kind === "video").length;
+    const imageCount = allFiles.filter((it) => it.kind === "image").length;
+    const otherCount = allFiles.length - videoCount - imageCount;
+    const rowsHtml =
+      filtered.length === 0
+        ? `<div class="group-files-empty">${tHtml("当前群聊暂无已缓存的图片、视频或文件")}</div>`
+        : filtered
+            .map((it, idx) => {
+              const kindBadge =
+                it.kind === "video"
+                  ? t("视频")
+                  : it.kind === "image"
+                    ? t("图片")
+                    : it.kind === "audio"
+                      ? t("音频")
+                      : t("文件");
+              const sizeStr = formatFileBytes(it.sizeBytes);
+              const timeStr = it.createdAtMs
+                ? new Date(it.createdAtMs).toLocaleString()
+                : "";
+              const subParts = [it.senderName, sizeStr, timeStr].filter(Boolean).join(" · ");
+              return `
+                <div class="group-files-row">
+                  <span class="group-media-ext-badge">${escapeHtml(kindBadge)}</span>
+                  <div class="group-files-meta">
+                    <div class="group-files-name" title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</div>
+                    <div class="group-files-sub">${escapeHtml(subParts)}</div>
+                  </div>
+                  <div class="group-files-ops">
+                    <button class="mini-btn primary-text" type="button" data-group-file-attach-idx="${idx}">${tHtml("附到输入框")}</button>
+                    ${it.cacheFile ? `<button class="mini-btn" type="button" data-media-save-cache="${escapeHtml(it.cacheFile)}" data-media-save-name="${escapeHtml(it.name)}">${tHtml("保存")}</button>` : ""}
+                  </div>
+                </div>
+              `;
+            })
+            .join("");
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div class="modal-card group-files-modal">
+          <div class="modal-title" id="modal-title">${tHtml("群共享文件")}</div>
+          <div class="group-files-filters">
+            ${filterChip("all", t("全部"), allFiles.length)}
+            ${filterChip("video", t("视频"), videoCount)}
+            ${filterChip("image", t("图片"), imageCount)}
+            ${filterChip("file", t("文件"), otherCount)}
+          </div>
+          <div class="group-files-list">${rowsHtml}</div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("关闭")}</button>
           </div>
         </div>
       </div>
@@ -12931,7 +13995,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const saving = Boolean(bModal.saving);
     const fetchingModels = Boolean(bModal.fetchingModels);
     const isDesktop = !isMobilePlatform(state.platform);
-    const activeTab = isDesktop ? (!hasProExtensions() && bModal.tab === "gateway" ? "model" : bModal.tab) : "model";
     const localBrainCandidates = getLocalBrainCandidates(state);
     const configuredBrainKeys = getConfiguredLocalBrainKeys(state);
     const hasSavedBrain =
@@ -13030,19 +14093,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </select>
         `
         : "";
-    const macPermsHtml =
-      isDesktop && state.platform === "macos"
-        ? `
-          <div class="cu-perms-row">
-            <span class="cu-perm-pill ${bModal.cuPerms?.screenRecording ? "ok" : "warn"}">${tHtml("屏幕录制")}: ${bModal.cuPerms ? (bModal.cuPerms.screenRecording ? tHtml("已授权") : tHtml("未授权")) : tHtml("检测中")}</span>
-            <span class="cu-perm-pill ${bModal.cuPerms?.accessibility ? "ok" : "warn"}">${tHtml("辅助功能")}: ${bModal.cuPerms ? (bModal.cuPerms.accessibility ? tHtml("已授权") : tHtml("未授权")) : tHtml("检测中")}</span>
-            <button id="cu-refresh-perms-btn" class="mini-btn" type="button">${tHtml("刷新权限")}</button>
-            ${!bModal.cuPerms?.screenRecording ? `<button id="cu-open-screen-perm-btn" class="mini-btn" type="button">${tHtml("授权录屏")}</button>` : ""}
-            ${!bModal.cuPerms?.accessibility ? `<button id="cu-open-ax-perm-btn" class="mini-btn" type="button">${tHtml("授权辅助功能")}</button>` : ""}
-          </div>
-        `
-        : "";
-
     const modelTabHtml = `
       ${
         !isDesktop
@@ -13083,376 +14133,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </label>
     `;
 
-    const remoteAllowed = Boolean(snapshot?.remoteControlSyncAllowed);
-    const computerTabHtml = `
-      <label class="modal-check-row">
-        <input id="cu-enabled-checkbox" class="setting-checkbox" type="checkbox" ${bModal.cuEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-        <span>${tHtml("允许叠号中的 AI 助手控制当前电脑（Muse / Hark / Cue / 内置大脑均可用，无需强制配置大脑）")}</span>
-      </label>
-      ${
-        remoteAllowed
-          ? `<label class="modal-check-row">
-        <input id="cu-remote-control-checkbox" class="setting-checkbox" type="checkbox" ${bModal.cuAllowRemoteControlDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-        <span>${tHtml("允许已同步设备远程控制本机（默认关闭，仅限官方 Pro 端到端加密实时同步）")}</span>
-      </label>`
-          : `<div class="modal-desc">${tHtml("跨设备远程指令控制电脑仅限官方 Pro 同步服务；开源版与自建同步支持账号、Cookie、代理池、笔记与聊天记录同步。")}</div>`
-      }
-      ${macPermsHtml}
-      ${
-        isDesktop
-          ? `<div class="cu-perms-row">
-              <span class="cu-perm-pill ${bModal.cuQueueStatus?.busy ? "warn" : "ok"}">${
-                bModal.cuQueueStatus?.busy
-                  ? tHtml(
-                      "控制队列：执行中 {0} ({1}) · 排队 {2}",
-                      escapeHtml(bModal.cuQueueStatus.activeTool || "desktop"),
-                      escapeHtml(bModal.cuQueueStatus.activeCaller || "-"),
-                      bModal.cuQueueStatus.waitingCount ?? 0
-                    )
-                  : tHtml("控制队列：空闲")
-              }</span>
-              <button id="cu-refresh-queue-btn" class="mini-btn" type="button">${tHtml("刷新队列")}</button>
-            </div>
-            <label class="modal-check-row">
-              <input id="cu-serialize-shell-file-checkbox" class="setting-checkbox" type="checkbox" ${bModal.cuSerializeShellFileDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-              <span>${tHtml("Shell 与文件读写也加入全局串行队列（防止多成员并发跑命令抢资源）")}</span>
-            </label>`
-          : ""
-      }
-      <div class="cu-grid-row">
-        <div class="cu-field">
-          <label class="modal-desc" for="cu-approval-select">${tHtml("安全审批策略")}</label>
-          <select id="cu-approval-select" class="modal-input" ${saving ? "disabled" : ""}>
-            <option value="auto_gui_ask_shell" ${bModal.cuApprovalModeDraft === "auto_gui_ask_shell" ? "selected" : ""}>${tHtml("键鼠自动 · Shell/写文件审批（推荐）")}</option>
-            <option value="always_ask" ${bModal.cuApprovalModeDraft === "always_ask" ? "selected" : ""}>${tHtml("每步操作前都确认")}</option>
-            <option value="auto_all" ${bModal.cuApprovalModeDraft === "auto_all" ? "selected" : ""}>${tHtml("全部自动执行（仅黑名单拦截）")}</option>
-          </select>
-        </div>
-        <div class="cu-field cu-field-sm">
-          <label class="modal-desc" for="cu-max-steps-input">${tHtml("单次最大轮次（0 = 不限）")}</label>
-          <input id="cu-max-steps-input" class="modal-input" type="number" min="0" max="100" list="cu-max-steps-presets" value="${bModal.cuMaxStepsDraft}" ${saving ? "disabled" : ""} />
-          <datalist id="cu-max-steps-presets">
-            <option value="0"></option>
-            <option value="20"></option>
-            <option value="40"></option>
-            <option value="80"></option>
-          </datalist>
-        </div>
-      </div>
-      <div class="setting-field">
-        <label class="modal-desc" for="cu-blocklist-input">${tHtml("安全黑名单（禁止在这些前台应用内执行键鼠操作，每行一个）")}</label>
-        <textarea id="cu-blocklist-input" class="modal-input" rows="3" ${saving ? "disabled" : ""}>${escapeHtml(bModal.cuBlocklistDraft)}</textarea>
-      </div>
-      <div class="modal-hint">${tHtml("急停快捷键：Cmd/Ctrl+Shift+Esc（执行中可随时一键中止）")}</div>
-    `;
-
-    const localMcpSt = bModal.localMcpStatus;
-    const mcpServers = state.settings.mcpServers ?? [];
-    const mcpListHtml =
-      mcpServers.length === 0
-        ? `<div class="group-picker-empty">${tHtml("暂未接入外部 MCP 工具，可点击下方预设或手动添加。")}</div>`
-        : mcpServers
-            .map((srv) => {
-              const summary =
-                srv.transport === "stdio"
-                  ? `${srv.command} ${srv.args.join(" ")}`.trim()
-                  : srv.url;
-              const testing = bModal.mcpTestingId === srv.id;
-              const testRes = bModal.mcpTestResults[srv.id];
-              const testBadge = testRes
-                ? testRes.ok
-                  ? `<div class="mcp-test-ok">${tHtml("已发现 {0} 个工具：{1}", testRes.tools.length, escapeHtml(testRes.tools.map((x) => x.name).slice(0, 6).join(", ")))}</div>`
-                  : `<div class="mcp-test-err">${escapeHtml(testRes.error || t("连接失败"))}</div>`
-                : "";
-              return `
-                <div class="ext-agent-card mcp-server-row">
-                  <div class="ext-agent-main">
-                    <div class="ext-agent-meta">
-                      <div class="ext-agent-name">${escapeHtml(srv.name)} <span class="ext-cap-badge">${srv.transport === "http" ? "HTTP" : "Stdio"}</span></div>
-                      <div class="ext-agent-desc">${escapeHtml(summary)}</div>
-                      ${testBadge}
-                    </div>
-                  </div>
-                  <div class="ext-agent-actions">
-                    <label class="mcp-toggle-label">
-                      <input type="checkbox" class="setting-checkbox" data-mcp-toggle-id="${escapeHtml(srv.id)}" ${srv.enabled ? "checked" : ""} ${saving ? "disabled" : ""} />
-                      <span>${tHtml("启用")}</span>
-                    </label>
-                    <button class="mini-btn" data-mcp-test-id="${escapeHtml(srv.id)}" type="button" ${saving || testing ? "disabled" : ""}>${testing ? t("测试中...") : t("测试连接")}</button>
-                    <button class="mini-link-btn danger" data-mcp-del-id="${escapeHtml(srv.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>
-                  </div>
-                </div>
-              `;
-            })
-            .join("");
-
-    const mcpTabHtml = `
-      <div class="mcp-section-box">
-        <div class="mcp-section-head">
-          <span class="mcp-section-title">${tHtml("本地 MCP Server（开放叠号能力给 Claude Code / Codex）")}</span>
-          <span class="cu-perm-pill ${localMcpSt?.running ? "ok" : "warn"}">${localMcpSt?.running ? tHtml("运行中") : tHtml("未启动")}</span>
-        </div>
-        <label class="modal-check-row">
-          <input id="mcp-local-enabled" class="setting-checkbox" type="checkbox" ${bModal.localMcpEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-          <span>${tHtml("开启本地 HTTP MCP 服务（仅监听 127.0.0.1，支持外部 Agent 识别在线账号并调用多平台/群聊/笔记，不暴露 Cookie）")}</span>
-        </label>
-        <div class="cu-grid-row">
-          <div class="cu-field cu-field-sm">
-            <label class="modal-desc" for="mcp-local-port">${tHtml("监听端口")}</label>
-            <input id="mcp-local-port" class="modal-input" type="number" min="1024" max="65535" value="${bModal.localMcpPortDraft}" ${saving ? "disabled" : ""} />
-          </div>
-          <div class="cu-field">
-            <label class="modal-desc">${tHtml("服务地址")}</label>
-            <input class="modal-input" readonly value="${escapeHtml(localMcpSt?.endpoint || `http://127.0.0.1:${bModal.localMcpPortDraft}/mcp`)}" />
-          </div>
-        </div>
-        <div class="mcp-btn-row">
-          <button id="mcp-local-save-btn" class="mini-btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("保存本地服务")}</button>
-          <button id="mcp-local-regen-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("重置密钥")}</button>
-          <button id="mcp-local-copy-cfg-btn" class="mini-btn" type="button">${tHtml("复制 Claude / Codex 配置")}</button>
-        </div>
-        ${localMcpSt?.lastError ? `<div class="mcp-test-err">${escapeHtml(localMcpSt.lastError)}</div>` : ""}
-      </div>
-
-      <div class="mcp-section-box">
-        <div class="mcp-section-title">${tHtml("接入外部 MCP 工具（内置大脑自动调用）")}</div>
-        <div class="skill-presets-row">
-          <span class="skill-presets-label">${tHtml("预设：")}</span>
-          <button class="skill-preset-chip" data-mcp-preset="playwright" type="button">+ Playwright ${tHtml("浏览器")}</button>
-          <button class="skill-preset-chip" data-mcp-preset="filesystem" type="button">+ ${tHtml("桌面文件")}</button>
-          <button class="skill-preset-chip" data-mcp-preset="http" type="button">+ HTTP MCP</button>
-        </div>
-        <div class="cu-grid-row">
-          <div class="cu-field">
-            <input id="mcp-srv-name" class="modal-input" maxlength="40" placeholder="${tHtml("扩展名称（如：Playwright）")}" value="${escapeHtml(bModal.mcpNameDraft)}" ${saving ? "disabled" : ""} />
-          </div>
-          <div class="cu-field cu-field-sm">
-            <select id="mcp-srv-transport" class="modal-input" ${saving ? "disabled" : ""}>
-              <option value="stdio" ${bModal.mcpTransportDraft === "stdio" ? "selected" : ""}>Stdio</option>
-              <option value="http" ${bModal.mcpTransportDraft === "http" ? "selected" : ""}>HTTP</option>
-            </select>
-          </div>
-        </div>
-        ${
-          bModal.mcpTransportDraft === "stdio"
-            ? `
-              <div class="cu-grid-row">
-                <div class="cu-field cu-field-sm">
-                  <input id="mcp-srv-cmd" class="modal-input" placeholder="${tHtml("命令（如 npx）")}" value="${escapeHtml(bModal.mcpCommandDraft)}" ${saving ? "disabled" : ""} />
-                </div>
-                <div class="cu-field">
-                  <input id="mcp-srv-args" class="modal-input" placeholder="${tHtml("参数（空格分隔，如 @playwright/mcp@latest）")}" value="${escapeHtml(bModal.mcpArgsDraft)}" ${saving ? "disabled" : ""} />
-                </div>
-              </div>
-            `
-            : `
-              <div class="cu-grid-row">
-                <div class="cu-field">
-                  <input id="mcp-srv-url" class="modal-input" placeholder="http://127.0.0.1:8931/mcp" value="${escapeHtml(bModal.mcpUrlDraft)}" ${saving ? "disabled" : ""} />
-                </div>
-                <div class="cu-field cu-field-sm">
-                  <input id="mcp-srv-token" class="modal-input" type="password" placeholder="${tHtml("Bearer Token（可选）")}" value="${escapeHtml(bModal.mcpTokenDraft)}" ${saving ? "disabled" : ""} />
-                </div>
-              </div>
-            `
-        }
-        <div class="mcp-btn-row">
-          <button id="mcp-srv-add-btn" class="mini-btn primary" type="button" ${saving ? "disabled" : ""}>+ ${tHtml("添加 MCP 扩展")}</button>
-        </div>
-        <div class="mcp-list-wrap">${mcpListHtml}</div>
-      </div>
-    `;
-
-    const gwSt = bModal.gwStatus;
-    const gwCfg = state.settings.localGateway;
-    const gwPools = gwCfg?.pools ?? [];
-    const gwEndpoint = gwSt?.baseUrl || `http://127.0.0.1:${bModal.gwPortDraft || 19735}/v1`;
-    const gwApiKey = gwSt?.apiKey || gwCfg?.apiKey || "";
-    const gwMaskedKey = gwApiKey
-      ? bModal.gwShowKey
-        ? gwApiKey
-        : `${gwApiKey.slice(0, 10)}••••••${gwApiKey.slice(-4)}`
-      : t("保存后自动生成");
-    const gwEligibleAccounts = state.accounts
-      .filter((a) => BRAIN_PROTOCOL_PROVIDERS.has(a.providerId) && a.authState !== "logged_out")
-      .sort((a, b) => a.alias.localeCompare(b.alias));
-    const gwAccountMap = new Map(
-      state.accounts.map((a) => [makeBrainKeyForAccount(a.providerId, a.uuid), a])
-    );
-
-    const gwPoolsListHtml =
-      gwPools.length === 0
-        ? `<div class="group-picker-empty">${tHtml("暂未创建网关账号池，可在下方勾选已登录协议账号组建并发/容灾池。")}</div>`
-        : gwPools
-            .map((pool) => {
-              const testing = bModal.gwPoolTestingId === pool.id;
-              const testRes = bModal.gwPoolTestResults[pool.id];
-              const testHtml = testRes
-                ? testRes.ok
-                  ? `<div class="mcp-test-ok">${tHtml("连通正常：{0}（{1}ms）· {2}", escapeHtml(testRes.accountLabel || ""), testRes.latencyMs, escapeHtml(testRes.replyPreview || "OK"))}</div>`
-                  : `<div class="mcp-test-err">${escapeHtml(testRes.error || t("测试失败"))}</div>`
-                : "";
-              const membersHtml = pool.accountKeys
-                .map((k) => {
-                  const acc = gwAccountMap.get(k);
-                  if (!acc) {
-                    return `<span class="preset-chip"><span class="ext-remote-pill offline">${escapeHtml(k)} · ${tHtml("已移除")}</span></span>`;
-                  }
-                  const tag = getBrainProviderShortLabel(acc.providerId, state);
-                  const sideHint = acc.providerId === "muse" ? ` · ${tHtml("旁聊")}` : "";
-                  const off = acc.authState === "logged_out";
-                  return `<span class="preset-chip" style="display:inline-flex;align-items:center;gap:4px;"><span class="wx-brand-tag">${escapeHtml(tag)}${escapeHtml(sideHint)}</span><span>${escapeHtml(localizeAccountAlias(acc.alias))}</span>${off ? `<span class="ext-remote-pill offline">${tHtml("离线")}</span>` : ""}</span>`;
-                })
-                .join("");
-              return `
-                <div class="ext-agent-card mcp-server-row">
-                  <div class="ext-agent-main">
-                    <div class="ext-agent-meta">
-                      <div class="ext-agent-name">
-                        ${escapeHtml(pool.name)}
-                        <span class="ext-cap-badge">${escapeHtml(pool.modelAlias)}</span>
-                        <span class="ext-cap-badge">${pool.strategy === "failover" ? tHtml("主备") : tHtml("轮询")}</span>
-                      </div>
-                      <div class="preset-chips" style="margin-top:4px;">${membersHtml}</div>
-                      ${testHtml}
-                    </div>
-                  </div>
-                  <div class="ext-agent-actions">
-                    <label class="mcp-toggle-label">
-                      <input type="checkbox" class="setting-checkbox" data-gw-pool-toggle-id="${escapeHtml(pool.id)}" ${pool.enabled ? "checked" : ""} ${saving ? "disabled" : ""} />
-                      <span>${tHtml("启用")}</span>
-                    </label>
-                    <button class="mini-btn" data-gw-pool-test-id="${escapeHtml(pool.id)}" type="button" ${saving || testing ? "disabled" : ""}>${testing ? t("测试中...") : t("测试")}</button>
-                    <button class="mini-btn" data-gw-pool-edit-id="${escapeHtml(pool.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("编辑")}</button>
-                    <button class="mini-link-btn danger" data-gw-pool-del-id="${escapeHtml(pool.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>
-                  </div>
-                </div>
-              `;
-            })
-            .join("");
-
-    const gatewayTabHtml = `
-      <div class="mcp-section-box">
-        <div class="mcp-section-head">
-          <span class="mcp-section-title">${tHtml("本地 OpenAI 兼容网关（仅暴露已登录协议账号，Muse 走旁聊）")}</span>
-          <span class="cu-perm-pill ${gwSt?.running ? "ok" : "warn"}">${
-            gwSt?.running
-              ? tHtml("运行中 · {0} 次请求", gwSt.totalRequests)
-              : tHtml("未启动")
-          }</span>
-        </div>
-        <label class="modal-check-row">
-          <input id="gw-enabled-checkbox" class="setting-checkbox" type="checkbox" ${bModal.gwEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-          <span>${tHtml("开启本地 HTTP API 网关（对外提供 /v1/models 与 /v1/chat/completions，支持流式 SSE）")}</span>
-        </label>
-        <div class="cu-grid-row">
-          <div class="cu-field cu-field-sm">
-            <label class="modal-desc" for="gw-port-input">${tHtml("监听端口")}</label>
-            <input id="gw-port-input" class="modal-input" type="number" min="1024" max="65535" value="${bModal.gwPortDraft}" ${saving ? "disabled" : ""} />
-          </div>
-          <div class="cu-field">
-            <label class="modal-desc">${tHtml("Base URL（OpenAI 接口地址）")}</label>
-            <input class="modal-input" readonly value="${escapeHtml(gwEndpoint)}" />
-          </div>
-        </div>
-        <label class="modal-check-row">
-          <input id="gw-allow-lan-checkbox" class="setting-checkbox" type="checkbox" ${bModal.gwAllowLanDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-          <span>${tHtml("允许局域网设备访问（绑定 0.0.0.0，配合下方 API Key 鉴权）")}</span>
-        </label>
-        ${
-          gwSt?.lanUrls && gwSt.lanUrls.length > 0
-            ? `<div class="modal-hint">${tHtml("局域网访问地址：")}${escapeHtml(gwSt.lanUrls.join(" · "))}</div>`
-            : ""
-        }
-        <div class="setting-field">
-          <label class="modal-desc">${tHtml("API Key（Bearer / X-API-Key 鉴权）")}</label>
-          <input class="modal-input" readonly value="${escapeHtml(gwMaskedKey)}" />
-        </div>
-        <div class="mcp-btn-row">
-          <button id="gw-save-btn" class="mini-btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("保存网关配置")}</button>
-          <button id="gw-copy-url-btn" class="mini-btn" type="button">${tHtml("复制 Base URL")}</button>
-          <button id="gw-toggle-key-btn" class="mini-btn" type="button">${bModal.gwShowKey ? tHtml("隐藏 Key") : tHtml("显示 Key")}</button>
-          <button id="gw-copy-key-btn" class="mini-btn" type="button">${tHtml("复制 Key")}</button>
-          <button id="gw-regen-key-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("重置密钥")}</button>
-          <button id="gw-copy-curl-btn" class="mini-btn" type="button">${tHtml("复制 curl 示例")}</button>
-        </div>
-        ${gwSt?.lastError ? `<div class="mcp-test-err">${escapeHtml(gwSt.lastError)}</div>` : ""}
-      </div>
-
-      <div class="mcp-section-box">
-        <div class="mcp-section-title">${tHtml("自定义协议账号池（从已登录协议 Agent 中勾选组建模型池）")}</div>
-        <div class="cu-grid-row">
-          <div class="cu-field">
-            <label class="modal-desc" for="gw-pool-name-input">${tHtml("池名称")}</label>
-            <input id="gw-pool-name-input" class="modal-input" maxlength="60" placeholder="${tHtml("如：Muse 旁聊主力池")}" value="${escapeHtml(bModal.gwPoolNameDraft)}" ${saving ? "disabled" : ""} />
-          </div>
-          <div class="cu-field">
-            <label class="modal-desc" for="gw-pool-alias-input">${tHtml("对外 Model 别名")}</label>
-            <input id="gw-pool-alias-input" class="modal-input" maxlength="80" placeholder="${tHtml("如：muse-pool（调用时传 model）")}" value="${escapeHtml(bModal.gwPoolAliasDraft)}" ${saving ? "disabled" : ""} />
-          </div>
-          <div class="cu-field cu-field-sm">
-            <label class="modal-desc" for="gw-pool-strategy-select">${tHtml("调度策略")}</label>
-            <select id="gw-pool-strategy-select" class="modal-input" ${saving ? "disabled" : ""}>
-              <option value="round_robin" ${bModal.gwPoolStrategyDraft === "round_robin" ? "selected" : ""}>${tHtml("轮询负载均衡")}</option>
-              <option value="failover" ${bModal.gwPoolStrategyDraft === "failover" ? "selected" : ""}>${tHtml("顺序主备兜底")}</option>
-            </select>
-          </div>
-        </div>
-        <div class="setting-field">
-          <div class="setting-field-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-            <label class="modal-desc">${tHtml("勾选池内协议账号（仅支持 Muse / Hark / Cue / 小豆 / Dot，Muse 自动旁聊；已选 {0} 个）", bModal.gwPoolKeysDraft.length)}</label>
-            <div style="display:inline-flex;gap:6px;">
-              <button id="gw-pool-select-all-btn" class="mini-btn" type="button" ${saving || gwEligibleAccounts.length === 0 ? "disabled" : ""}>${tHtml("全选协议号")}</button>
-              <button id="gw-pool-clear-btn" class="mini-btn" type="button" ${saving || bModal.gwPoolKeysDraft.length === 0 ? "disabled" : ""}>${tHtml("清空")}</button>
-            </div>
-          </div>
-          ${
-            gwEligibleAccounts.length > 0
-              ? `<div class="preset-chips">
-                  ${gwEligibleAccounts
-                    .map((acc) => {
-                      const k = makeBrainKeyForAccount(acc.providerId, acc.uuid);
-                      const checked = bModal.gwPoolKeysDraft.includes(k);
-                      const tag = getBrainProviderShortLabel(acc.providerId, state);
-                      const sideBadge = acc.providerId === "muse" ? ` · ${tHtml("旁聊")}` : "";
-                      return `<label class="preset-chip" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
-                        <input type="checkbox" data-gw-account-key="${escapeHtml(k)}" ${checked ? "checked" : ""} ${saving ? "disabled" : ""} />
-                        <span class="wx-brand-tag">${escapeHtml(tag)}${escapeHtml(sideBadge)}</span>
-                        <span>${escapeHtml(localizeAccountAlias(acc.alias))}</span>
-                      </label>`;
-                    })
-                    .join("")}
-                </div>`
-              : `<div class="modal-hint">${tHtml("暂无已登录的协议账号，请先登录 Muse / Hark / Cue / 小豆 / Dot 账号后再建池。")}</div>`
-          }
-        </div>
-        <div class="mcp-btn-row">
-          <button id="gw-pool-submit-btn" class="mini-btn primary" type="button" ${saving || gwEligibleAccounts.length === 0 ? "disabled" : ""}>${bModal.gwEditingPoolId ? tHtml("更新账号池") : `+ ${tHtml("添加账号池")}`}</button>
-          ${bModal.gwEditingPoolId ? `<button id="gw-pool-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消编辑")}</button>` : ""}
-        </div>
-        <div class="mcp-list-wrap">${gwPoolsListHtml}</div>
-      </div>
-    `;
-
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card brain-modal-card">
           <div class="modal-title">${tHtml("内置大脑")}</div>
           <div class="modal-desc">${tHtml("为叠号配置唯一的主大模型（支持视觉识图与控制电脑），可用于单聊与群聊协作。")}</div>
-          ${
-            isDesktop
-              ? `
-                <div class="settings-tabs" role="tablist">
-                  <button class="settings-tab-btn${activeTab === "model" ? " active" : ""}" data-brain-tab="model" type="button" role="tab" aria-selected="${activeTab === "model" ? "true" : "false"}" ${saving ? "disabled" : ""}>${tHtml("模型配置")}</button>
-                  <button class="settings-tab-btn${activeTab === "computer" ? " active" : ""}" data-brain-tab="computer" type="button" role="tab" aria-selected="${activeTab === "computer" ? "true" : "false"}" ${saving ? "disabled" : ""}>${tHtml("电脑控制")}</button>
-                  <button class="settings-tab-btn${activeTab === "mcp" ? " active" : ""}" data-brain-tab="mcp" type="button" role="tab" aria-selected="${activeTab === "mcp" ? "true" : "false"}" ${saving ? "disabled" : ""}>${tHtml("MCP 扩展")}</button>
-                  ${hasProExtensions() ? `<button class="settings-tab-btn${activeTab === "gateway" ? " active" : ""}" data-brain-tab="gateway" type="button" role="tab" aria-selected="${activeTab === "gateway" ? "true" : "false"}" ${saving ? "disabled" : ""}>${tHtml("API 网关")}</button>` : ""}
-                </div>
-              `
-              : ""
-          }
           <div class="settings-tab-body" role="tabpanel">
-            ${activeTab === "computer" ? computerTabHtml : activeTab === "mcp" ? mcpTabHtml : activeTab === "gateway" ? gatewayTabHtml : modelTabHtml}
+            ${modelTabHtml}
           </div>
           ${bModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(bModal.error))}</div>` : ""}
           <div class="modal-footer brain-footer">
@@ -13790,7 +14477,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         : `
                           <div>
                             <label class="modal-desc" for="relay-manual-url-input">${tHtml("手填节点地址")}</label>
-                            <input id="relay-manual-url-input" class="modal-input" maxlength="512" placeholder="http:// / https:// / socks5://..." value="${escapeHtml(ppModal.relayManualUrlDraft)}" autocomplete="off" spellcheck="false" ${relayBusy ? "disabled" : ""} />
+                            <input id="relay-manual-url-input" class="modal-input" maxlength="2048" placeholder="http:// / https:// / socks5:// / vless:// / vmess:// / ss:// / trojan:// / hy2://..." value="${escapeHtml(ppModal.relayManualUrlDraft)}" autocomplete="off" spellcheck="false" ${relayBusy ? "disabled" : ""} />
                           </div>
                         `
                     }
@@ -13834,13 +14521,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     <button class="pool-source-tab ${activeTab === "sub" ? "active" : ""}" data-pool-source-tab="sub" type="button" role="tab" aria-selected="${activeTab === "sub"}" ${busyPool ? "disabled" : ""}>${tHtml("订阅节点")} <span>(${enabledSubCount})</span></button>
                     <button class="pool-source-tab ${activeTab === "manual" ? "active" : ""}" data-pool-source-tab="manual" type="button" role="tab" aria-selected="${activeTab === "manual"}" ${busyPool ? "disabled" : ""}>${tHtml("手动节点")} <span id="pool-manual-count">(${manualCount})</span></button>
                   </div>
+                  ${renderInlineProxySponsorTabs("proxy_pool")}
                   <div class="pool-source-actions">
-                    ${renderProxyPoolIpSponsorControl(Boolean(ppModal.ipSponsorsOpen), busyPool)}
                     <select id="pool-test-target-select" class="mini-select" title="${escapeHtml(t("选择测速目标平台"))}" ${busyPool ? "disabled" : ""}>${testTargetOptions}</select>
                     <button id="pool-test-btn" class="btn mini-test-btn" type="button" title="${escapeHtml(t("按「{0}」入口真实测速", testTargetShortName))}" ${busyPool ? "disabled" : ""}>${testing ? t("测速中...") : t("测速")}</button>
                   </div>
                 </div>
-                ${ppModal.ipSponsorsOpen ? renderProxyPoolIpSponsorPanel() : ""}
+                ${renderInlineProxySponsorStrip("proxy_pool")}
                 ${
                   activeTab === "sub"
                     ? `
@@ -14273,6 +14960,140 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
     `;
   }
+  if (modal.kind === "muse-network") {
+    const mNet = modal;
+    const museAccs = state.accounts.filter((a) => a.providerId === "muse");
+    const onlineMuseAccs = museAccs.filter((a) => a.authState === "authenticated");
+    const selectableAccs = onlineMuseAccs.length > 0 ? onlineMuseAccs : museAccs;
+    const accLabel = (uuid: string): string => {
+      const a = museAccs.find((x) => x.uuid === uuid);
+      if (!a) return uuid.slice(0, 8);
+      return `${localizeAccountAlias(a.alias)}${a.authState === "authenticated" ? "" : ` (${t("未登录")})`}`;
+    };
+    const peerPool = selectableAccs.filter((a) => a.uuid !== mNet.hostUuid);
+    const activePeers = mNet.peerUuids.filter((u) => peerPool.some((p) => p.uuid === u));
+    const links = readMuseNetworkLinks();
+    return `
+      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+        <div class="modal-card" style="width:min(680px,94vw);max-height:86vh;display:flex;flex-direction:column;">
+          <div class="modal-head">
+            <div class="modal-title">${tHtml("Muse 官方互联中心")}</div>
+            <div class="modal-sub">${tHtml("不用来回切浏览器，直接选择本机已登录的 Muse 账号打开官方 Muse Network / 共享空间链接完成确认")}</div>
+          </div>
+          <div class="modal-body" style="overflow-y:auto;display:flex;flex-direction:column;gap:12px;">
+            ${mNet.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(mNet.error))}</div>` : ""}
+            <div class="mcp-section-box">
+              <div class="mcp-section-title">${tHtml("1. 外部邀请链接 · 选号确认")}</div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <input id="muse-net-url-input" class="modal-input" style="flex:1;" placeholder="${tHtml("粘贴 https://muse.ai/... 互联或共享空间链接")}" value="${escapeHtml(mNet.inviteUrl)}" ${mNet.busy ? "disabled" : ""} />
+                <button id="muse-net-paste-btn" class="mini-btn" type="button" ${mNet.busy ? "disabled" : ""}>${tHtml("粘贴")}</button>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+                <select id="muse-net-target-select" class="modal-input" style="flex:1;min-width:180px;" ${mNet.busy ? "disabled" : ""}>
+                  ${
+                    selectableAccs.length === 0
+                      ? `<option value="">${tHtml("暂无 Muse 账号")}</option>`
+                      : selectableAccs
+                          .map(
+                            (a) =>
+                              `<option value="${escapeHtml(a.uuid)}" ${mNet.targetUuid === a.uuid ? "selected" : ""}>${escapeHtml(accLabel(a.uuid))}</option>`
+                          )
+                          .join("")
+                  }
+                </select>
+                <button id="muse-net-open-target-btn" class="btn primary" type="button" ${mNet.busy || !mNet.targetUuid ? "disabled" : ""}>${mNet.busy ? tHtml("打开中...") : tHtml("用此账号打开并确认")}</button>
+              </div>
+            </div>
+
+            <div class="mcp-section-box">
+              <div class="mcp-section-title">${tHtml("2. 本机多号互连助手")}</div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <span class="modal-desc" style="margin:0;">${tHtml("发起号")}</span>
+                <select id="muse-net-host-select" class="modal-input" style="flex:1;min-width:180px;" ${mNet.busy ? "disabled" : ""}>
+                  ${
+                    selectableAccs.length === 0
+                      ? `<option value="">${tHtml("暂无 Muse 账号")}</option>`
+                      : selectableAccs
+                          .map(
+                            (a) =>
+                              `<option value="${escapeHtml(a.uuid)}" ${mNet.hostUuid === a.uuid ? "selected" : ""}>${escapeHtml(accLabel(a.uuid))}</option>`
+                          )
+                          .join("")
+                  }
+                </select>
+                <button id="muse-net-open-host-btn" class="mini-btn" type="button" ${mNet.busy || !mNet.hostUuid ? "disabled" : ""}>${tHtml("打开发起号 Network 生成链接")}</button>
+              </div>
+              <div class="modal-hint" style="margin-top:6px;">${tHtml("先在发起号里生成官方互联链接并粘贴到上方输入框，再勾选接收号逐个打开确认。多号互连建议一账号一独立住宅代理并间隔数秒操作。")}</div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+                ${
+                  peerPool.length === 0
+                    ? `<span class="modal-hint">${tHtml("至少需要 2 个 Muse 账号才能互连")}</span>`
+                    : peerPool
+                        .map((p) => {
+                          const checked = activePeers.includes(p.uuid);
+                          return `<label class="preset-chip" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                            <input type="checkbox" class="setting-checkbox" data-muse-net-peer-uuid="${escapeHtml(p.uuid)}" ${checked ? "checked" : ""} ${mNet.busy ? "disabled" : ""} />
+                            <span>${escapeHtml(accLabel(p.uuid))}</span>
+                          </label>`;
+                        })
+                        .join("")
+                }
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
+                <button id="muse-net-next-peer-btn" class="btn primary" type="button" ${mNet.busy || activePeers.length === 0 || !mNet.inviteUrl.trim() ? "disabled" : ""}>${tHtml(
+                  "逐号打开确认 ({0}/{1})",
+                  String(Math.min(mNet.peerCursor, activePeers.length)),
+                  String(activePeers.length)
+                )}</button>
+              </div>
+            </div>
+
+            <div class="mcp-section-box">
+              <div class="mcp-section-title">${tHtml("3. 本机 Muse 账号直达")}</div>
+              <div style="display:flex;flex-direction:column;gap:6px;">
+                ${
+                  selectableAccs.length === 0
+                    ? `<div class="modal-hint">${tHtml("尚未添加 Muse 账号")}</div>`
+                    : selectableAccs
+                        .map(
+                          (a) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--wx-border-subtle,rgba(128,128,128,0.14));">
+                            <span style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(accLabel(a.uuid))}</span>
+                            <button class="mini-btn" data-muse-net-direct-uuid="${escapeHtml(a.uuid)}" type="button" ${mNet.busy ? "disabled" : ""}>${tHtml("打开 Network")}</button>
+                          </div>`
+                        )
+                        .join("")
+                }
+              </div>
+            </div>
+
+            <div class="mcp-section-box">
+              <div class="mcp-section-title">${tHtml("已记录互联 ({0})", String(links.length))}</div>
+              <div style="display:flex;flex-direction:column;gap:6px;">
+                ${
+                  links.length === 0
+                    ? `<div class="modal-hint">${tHtml("暂无本地记录，打开确认后会自动记录在这里")}</div>`
+                    : links
+                        .map(
+                          (item) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;font-size:12px;">
+                            <div style="min-width:0;flex:1;">
+                              <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.hostLabel || t("外部邀请"))} → ${escapeHtml(item.targetLabel)}</div>
+                              <div class="modal-hint" style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.url)}</div>
+                            </div>
+                            <button class="mini-link-btn danger" data-muse-net-del-link="${escapeHtml(item.id)}" type="button">${tHtml("删除")}</button>
+                          </div>`
+                        )
+                        .join("")
+                }
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("关闭")}</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
   if (modal.kind === "dashboard") {
     const dModal = modal;
     const enabledProvs = state.providers.filter((p) => p.enabled);
@@ -14520,8 +15341,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       { label: state.cloudAccount?.loggedIn ? t("管理叠号账号与设备") : t("登录 / 注册叠号账号"), tag: t("账号"), action: "open-account" },
       { label: t("打开外观与毛玻璃设置"), tag: t("设置"), action: "open-appearance" },
       { label: t("切换浅色 / 深色主题"), tag: t("主题"), action: "cycle-theme" },
-      { label: t("加入 AI 交流群"), tag: t("社区"), action: "open-community" },
-      { label: t("Token 赞助支持"), tag: t("赞赏"), action: "open-sponsor" },
+      { label: t("打开 GitHub 开源仓库"), tag: "GitHub", action: "open-github" },
     ];
     for (const qc of quickCmds) {
       if (!q || qc.label.toLowerCase().includes(q)) {
@@ -14630,6 +15450,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               `
                   : ""
               }
+              ${isReg ? renderTurnstileBlock("account_register", "register") : ""}
             </div>
             ${aModal.hint ? `<div class="update-hint-box">${escapeHtml(tBackend(aModal.hint))}</div>` : ""}
             ${aModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(aModal.error))}</div>` : ""}
@@ -15010,6 +15831,14 @@ function renderAccountRowHtml(
     acc.autoAlias &&
     acc.alias === "已登录账号";
 
+  const lightweightBadgeHtml =
+    (acc.providerId === "hark" || acc.providerId === "muse") && acc.lightweightChat
+      ? `<span class="proxy-badge lightweight-pill" title="${tHtml("已开启原生轻量单聊")}">${tHtml("轻量")}</span>`
+      : "";
+  const mobileBadgesInner = isMobile
+    ? [lightweightBadgeHtml, timezoneBadgeHtml, alertBadgeHtml].filter(Boolean).join("")
+    : "";
+
   return `
     <div class="${rowClass}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" ${!isMobile && canReorder ? `draggable="true"` : ""}>
       <div class="account-header">
@@ -15022,17 +15851,15 @@ function renderAccountRowHtml(
           <div class="account-alias-row">
             <span class="account-alias" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
             ${proxyBadgeHtml}
-            ${(acc.providerId === "hark" || acc.providerId === "muse") && acc.lightweightChat ? `<span class="proxy-badge lightweight-pill" title="${tHtml("已开启原生轻量单聊")}">${tHtml("轻量")}</span>` : ""}
-            ${shortcutHint}
-            ${timezoneBadgeHtml}
-            ${alertBadgeHtml}
+            ${!isMobile ? `${lightweightBadgeHtml}${shortcutHint}${timezoneBadgeHtml}${alertBadgeHtml}` : ""}
           </div>
+          ${mobileBadgesInner ? `<div class="account-mobile-badges">${mobileBadgesInner}</div>` : ""}
           ${showManualAliasHint ? `<div class="alias-manual-hint"><span>${tHtml("未获取到邮箱")}</span><button class="inline-rename-link" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("手动改名")}</button></div>` : ""}
           ${compactSubHtml}
           ${!hasDetail && !isLoggedOut && !hasPageError && !switching && cookieInfo ? `<div class="cookie-expiry-line inline ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
         </div>
         <div class="row-ops">
-          ${canReorder ? `
+          ${!isMobile && canReorder ? `
             <div class="reorder-stack">
               <button class="reorder-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${idx === 0 ? "disabled" : ""}>▲</button>
               <button class="reorder-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${idx === totalCount - 1 ? "disabled" : ""}>▼</button>
@@ -15850,19 +16677,11 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             ${hasUpdate ? `<span class="me-update-badge">v${escapeHtml(updateState.result!.latestVersion)}</span>` : ""}
             <span class="me-cell-arrow">›</span>
           </button>
-          <button id="community-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_COMMUNITY}</span>
+          <button id="github-btn" class="me-cell" type="button">
+            <span class="me-cell-icon">${ICON_GITHUB}</span>
             <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("AI 交流群")}</span>
-              <span class="me-cell-sub">${tHtml("QQ 群 1138663613 · 微信群 · Telegram 群")}</span>
-            </span>
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="sponsor-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_SPONSOR}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("Token 赞助")}</span>
-              <span class="me-cell-sub">${tHtml("微信支付 · 支付宝 · 币安支付")}</span>
+              <span class="me-cell-label">GitHub</span>
+              <span class="me-cell-sub">github.com/ldjx7/multi-agent-account-manager</span>
             </span>
             <span class="me-cell-arrow">›</span>
           </button>
@@ -16978,7 +17797,7 @@ function renderExternalDirectStageCard(
   const hasBrainKeys = configuredKeys.length > 0 && Boolean(primaryBrainTarget);
   const badgeHtml = remoteSt.isRemote
     ? !remoteSt.allowed
-      ? `<span class="cue-proto-pill offline">💻 ${escapeHtml(remoteSt.hostName)} · ${tHtml("需官方 Pro 同步")}</span>`
+      ? `<span class="cue-proto-pill offline">💻 ${escapeHtml(remoteSt.hostName)} · ${tHtml("暂不支持远程控制")}</span>`
       : `<span class="cue-proto-pill ${remoteSt.online ? (remoteSt.remoteControlEnabled ? "ok" : "warn") : "offline"}">💻 ${escapeHtml(remoteSt.hostName)} · ${
           remoteSt.online
             ? remoteSt.remoteControlEnabled
@@ -16993,8 +17812,8 @@ function renderExternalDirectStageCard(
       : `<span class="cue-proto-pill ok">${ext.kind === "openai_api" ? t("OpenAI API 直连") : t("本地 CLI 直连")}</span>`;
   const subLabel = remoteSt.isRemote
     ? remoteSt.allowed
-      ? t("通过官方 Pro 端到端加密通道远程控制 {0}", remoteSt.hostName)
-      : t("跨设备远程控制电脑仅限官方 Pro 同步服务")
+      ? t("通过端到端加密通道远程控制 {0}", remoteSt.hostName)
+      : t("当前同步服务暂不支持跨设备远程控制电脑")
     : hasBrainKeys
       ? getConfiguredLocalBrainSummary(state) || ext.model || ext.baseUrl
       : ext.kind === "openai_api"
@@ -17002,11 +17821,11 @@ function renderExternalDirectStageCard(
         : `${ext.command} ${ext.args.join(" ")}`.trim();
   const limitBannerHtml = remoteSt.isRemote
     ? !remoteSt.allowed
-      ? `<div class="wx-limit-banner warn">${tHtml("开源版与自建同步不支持跨设备远程控制电脑（仅支持同步账号、Cookie、代理池与聊天记录），请切换官方 Pro 同步服务后使用。")}</div>`
+      ? `<div class="wx-limit-banner warn">${tHtml("当前同步服务暂不支持跨设备远程控制电脑（仅支持同步账号、Cookie、代理池与聊天记录）。")}</div>`
       : !remoteSt.online
         ? `<div class="wx-limit-banner warn">${tHtml("目标电脑「{0}」当前离线，请保持电脑端叠号运行并连接官方实时同步。", escapeHtml(remoteSt.hostName))}</div>`
         : !remoteSt.remoteControlEnabled
-          ? `<div class="wx-limit-banner warn">${tHtml("目标电脑「{0}」未开启「允许远程控制」，请在电脑端 内置大脑 → 电脑控制 中勾选。", escapeHtml(remoteSt.hostName))}</div>`
+          ? `<div class="wx-limit-banner warn">${tHtml("目标电脑「{0}」未开启「允许远程控制」，请在电脑端 设置 → 电脑控制 中勾选。", escapeHtml(remoteSt.hostName))}</div>`
           : ""
     : "";
   const avatarHtml = renderMemberAvatarNode(state, undefined, ext.name, "mini", ext.kind);
@@ -17024,8 +17843,8 @@ function renderExternalDirectStageCard(
     emptyTitle: t("{0} 单聊已就绪", ext.name),
     emptyDesc: remoteSt.isRemote
       ? remoteSt.allowed
-        ? t("通过官方 Pro 端到端加密通道远程控制 {0}", remoteSt.hostName)
-        : t("跨设备远程控制电脑仅限官方 Pro 同步服务")
+        ? t("通过端到端加密通道远程控制 {0}", remoteSt.hostName)
+        : t("当前同步服务暂不支持跨设备远程控制电脑")
       : ext.kind === "openai_api"
         ? t("直接与该 OpenAI 兼容接口流式对话，支持多轮上下文、Markdown 渲染与文件附件。")
         : t("直接调用本地 CLI 成员对话（桌面端支持实时输出与停止中断）。"),
@@ -17829,10 +18648,8 @@ async function openGroupKnowledgeModal(
   });
 }
 
-async function openBrainModal(initialTab: "model" | "computer" | "mcp" | "gateway" = "model"): Promise<void> {
+async function openBrainModal(): Promise<void> {
   const cu = snapshot?.settings.computerUse;
-  const lm = snapshot?.settings.localMcp;
-  const gw = snapshot?.settings.localGateway;
   const isDesktop = !isMobilePlatform(snapshot?.platform);
   const brain = snapshot
     ? getConfiguredLocalBrainAgent(snapshot)
@@ -17840,7 +18657,6 @@ async function openBrainModal(initialTab: "model" | "computer" | "mcp" | "gatewa
   const defaultBrainId = isDesktop ? BUILTIN_BRAIN_AGENT_ID : MOBILE_BRAIN_AGENT_ID;
   const targetModal: Extract<ModalMode, { kind: "brain" }> = {
     kind: "brain",
-    tab: !isDesktop || (!hasProExtensions() && initialTab === "gateway") ? "model" : initialTab,
     nameDraft: brain?.name ?? (isDesktop ? t("内置大脑") : t("本机内置大脑")),
     baseUrlDraft: brain?.baseUrl ?? "",
     apiKeyDraft: brain?.apiKey ?? "",
@@ -17848,72 +18664,10 @@ async function openBrainModal(initialTab: "model" | "computer" | "mcp" | "gatewa
     providerPresetDraft: brain?.providerPreset ?? "",
     supportsVisionDraft: brain ? Boolean(brain.supportsVision) : true,
     fetchedModels: [],
-    cuEnabledDraft: Boolean(cu?.enabled),
-    cuApprovalModeDraft: cu?.approvalMode ?? "auto_gui_ask_shell",
-    cuMaxStepsDraft: cu?.maxSteps ?? 0,
-    cuBlocklistDraft: (cu?.appBlocklist ?? [
-      "Keychain Access",
-      "1Password",
-      "Bitwarden",
-      "Passwords",
-      "System Settings",
-    ]).join("\n"),
-    cuAllowRemoteControlDraft: Boolean(cu?.allowRemoteControl),
-    cuSerializeShellFileDraft: Boolean(cu?.serializeShellAndFile),
-    cuQueueStatus: null,
     localBrainIdDraft: brain?.id ?? defaultBrainId,
     localBrainKeysDraft: [...(cu?.localBrainAgentKeys ?? [])],
-    cuPerms: null,
-    localMcpEnabledDraft: Boolean(lm?.enabled),
-    localMcpPortDraft: lm?.port ?? 19732,
-    localMcpStatus: null,
-    mcpNameDraft: "",
-    mcpTransportDraft: "stdio",
-    mcpCommandDraft: "",
-    mcpArgsDraft: "",
-    mcpUrlDraft: "",
-    mcpTokenDraft: "",
-    mcpTestResults: {},
-    gwEnabledDraft: Boolean(gw?.enabled),
-    gwPortDraft: gw?.port ?? 19735,
-    gwAllowLanDraft: Boolean(gw?.allowLan),
-    gwShowKey: false,
-    gwStatus: null,
-    gwEditingPoolId: null,
-    gwPoolNameDraft: "",
-    gwPoolAliasDraft: "",
-    gwPoolStrategyDraft: "round_robin",
-    gwPoolKeysDraft: [],
-    gwPoolTestingId: null,
-    gwPoolTestResults: {},
   };
   await setModal(targetModal);
-  if (!isMobilePlatform(snapshot?.platform)) {
-    try {
-      const [perms, queueSt, mcpSt, gwSt] = await Promise.all([
-        invoke<DesktopPermissionStatus>("check_desktop_control_permissions"),
-        invoke<DesktopQueueStatus>("get_desktop_queue_status"),
-        invoke<LocalMcpStatus>("get_local_mcp_status"),
-        hasProExtensions()
-          ? invoke<LocalGatewayStatus>("plugin:pro|get_local_gateway_status")
-          : Promise.resolve<LocalGatewayStatus | null>(null),
-      ]);
-      if (modal === targetModal) {
-        targetModal.cuPerms = perms;
-        targetModal.cuQueueStatus = queueSt;
-        targetModal.localMcpStatus = mcpSt;
-        targetModal.localMcpEnabledDraft = mcpSt.enabled;
-        targetModal.localMcpPortDraft = mcpSt.port;
-        if (gwSt) {
-          targetModal.gwStatus = gwSt;
-          targetModal.gwEnabledDraft = gwSt.enabled;
-          targetModal.gwPortDraft = gwSt.port;
-          targetModal.gwAllowLanDraft = gwSt.allowLan;
-        }
-        rerenderPreservingScroll();
-      }
-    } catch {}
-  }
 }
 
 async function openExternalAgentsModal(editAgent?: ExternalAgentRecord): Promise<void> {
@@ -18745,25 +19499,29 @@ function renderGroupMessagesHtml(
               const quotedRefMsg = msg.replyToId
                 ? activeGroup.messages.find((m) => m.id === msg.replyToId)
                 : undefined;
-              const quotedRefHtml = quotedRefMsg?.content.trim()
-                ? (() => {
-                    const qSender =
-                      quotedRefMsg.role === "user"
-                        ? t("我")
-                        : resolveGroupMessageSenderName(state, quotedRefMsg);
-                    const qSnippet = quotedRefMsg.content.replace(/\s+/g, " ").trim().slice(0, 120);
-                    return `<div class="group-msg-quote-ref"><span class="group-msg-quote-sender">${escapeHtml(qSender)}：</span>${escapeHtml(qSnippet)}</div>`;
-                  })()
-                : "";
-              const userMediaHtml = renderMessageMediaHtml(msg.media ?? []);
+              const quotedRefHtml =
+                quotedRefMsg && (quotedRefMsg.content.trim() || (quotedRefMsg.media?.length ?? 0) > 0)
+                  ? (() => {
+                      const qSender =
+                        quotedRefMsg.role === "user"
+                          ? t("我")
+                          : resolveGroupMessageSenderName(state, quotedRefMsg);
+                      const qSnippet = quotedRefMsg.content.trim()
+                        ? quotedRefMsg.content.replace(/\s+/g, " ").trim().slice(0, 120)
+                        : `[${t("媒体")}: ${(quotedRefMsg.media ?? []).map((m) => m.name || m.kind).slice(0, 2).join(", ")}]`;
+                      return `<div class="group-msg-quote-ref"><span class="group-msg-quote-sender">${escapeHtml(qSender)}：</span>${escapeHtml(qSnippet)}</div>`;
+                    })()
+                  : "";
+              const userMediaHtml = renderMessageMediaHtml(msg.media ?? [], { groupId: activeGroup.id });
               const userTextHtml = msg.content.trim()
                 ? `<div class="group-msg-text md-rendered">${renderMessageTextWithMentions(msg.content, memberAliases)}</div>`
                 : !userMediaHtml
                   ? `<div class="group-msg-text md-rendered"></div>`
                   : "";
-              const quoteUserBtnHtml = msg.content.trim()
-                ? `<button class="group-pin-icon-btn" data-quote-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("引用回复")}" aria-label="${tHtml("引用回复")}" type="button">${ICON_QUOTE}</button>`
-                : "";
+              const quoteUserBtnHtml =
+                msg.content.trim() || (msg.media?.length ?? 0) > 0
+                  ? `<button class="group-pin-icon-btn" data-quote-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("引用回复")}" aria-label="${tHtml("引用回复")}" type="button">${ICON_QUOTE}</button>`
+                  : "";
               return `
                 ${timeDividerHtml}
                 <div class="group-msg user" data-msg-id="${escapeHtml(msg.id)}">
@@ -18831,7 +19589,11 @@ function renderGroupMessagesHtml(
               : "";
 
             const mediaItems = msg.media ?? [];
-            const mediaHtml = renderMessageMediaHtml(mediaItems, senderKey ? { providerId: senderKey.providerId, accountUuid: senderKey.uuid } : undefined);
+            const mediaHtml = renderMessageMediaHtml(mediaItems, {
+              providerId: senderKey?.providerId ?? null,
+              accountUuid: senderKey?.uuid ?? null,
+              groupId: activeGroup.id,
+            });
 
             const hasNoteActions = (msg.noteActions?.length ?? 0) > 0;
             const displayGroupContent = hasNoteActions
@@ -18861,7 +19623,8 @@ function renderGroupMessagesHtml(
                 !meta?.isExternal &&
                 !isRunning(msg) && msg.status !== "waiting_approval" &&
                 (isDot ? msg.task?.dotReceipt && unconfirmed
-                  : !isMobilePlatform(state.platform) && senderKey.providerId !== "cue")
+                  : senderKey.providerId === "muse" || senderKey.providerId === "xiaodou"
+                    || (!isMobilePlatform(state.platform) && senderKey.providerId !== "cue"))
             );
             const isSyncing = syncingMsgIds.has(msg.id);
             const syncBtnHtml = canSyncReply
@@ -18870,12 +19633,13 @@ function renderGroupMessagesHtml(
             const pinBtnHtml = msg.content.trim()
               ? `<button class="group-pin-icon-btn" data-pin-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("沉淀到共享上下文")}" aria-label="${tHtml("沉淀到共享上下文")}" type="button">${ICON_PIN}</button>`
               : "";
-            const quoteBtnHtml = msg.content.trim()
-              ? `<button class="group-pin-icon-btn" data-quote-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("引用回复")}" aria-label="${tHtml("引用回复")}" type="button">${ICON_QUOTE}</button>`
-              : "";
+            const quoteBtnHtml =
+              msg.content.trim() || mediaItems.length > 0
+                ? `<button class="group-pin-icon-btn" data-quote-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("引用回复")}" aria-label="${tHtml("引用回复")}" type="button">${ICON_QUOTE}</button>`
+                : "";
             const copyBtnHtml = msg.content.trim()
               ? `${quoteBtnHtml}<button class="group-pin-icon-btn" data-copy-group-msg-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("复制消息")}" aria-label="${tHtml("复制消息")}" type="button">${ICON_COPY}</button><button class="group-pin-icon-btn" data-save-note-group-id="${escapeHtml(msg.id)}" data-tooltip="${tHtml("存到笔记本")}" aria-label="${tHtml("存到笔记本")}" type="button">${ICON_NOTEBOOK_SM}</button>`
-              : "";
+              : quoteBtnHtml;
             const pinHoverAction =
               syncBtnHtml || pinBtnHtml || copyBtnHtml
                 ? `<div class="group-save-ctx-wrap ${isSyncing ? "is-active" : ""}">${copyBtnHtml}${syncBtnHtml}${pinBtnHtml}</div>`
@@ -19023,7 +19787,9 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const draftVal = groupDrafts[activeGroup.id] ?? "";
   const activeQuoteId = groupReplyToMsgId[activeGroup.id] ?? null;
   const activeQuoteMsg = activeQuoteId
-    ? activeGroup.messages.find((m) => m.id === activeQuoteId && Boolean(m.content.trim()))
+    ? activeGroup.messages.find(
+        (m) => m.id === activeQuoteId && (Boolean(m.content.trim()) || (m.media?.length ?? 0) > 0)
+      )
     : undefined;
   if (activeQuoteId && !activeQuoteMsg) {
     groupReplyToMsgId[activeGroup.id] = null;
@@ -19125,6 +19891,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const knowledgeCount =
     (activeGroup.sharedContext?.trim() ? 1 : 0) +
     (activeGroup.sharedSkills ?? []).filter((s) => s.enabled).length;
+  const sharedFilesCount = collectGroupSharedFiles(activeGroup, state).length;
   const canPinRound = Boolean(getLatestRoundCompletedReplies(state, activeGroup));
 
   const groupQ = groupSearchQuery.trim().toLowerCase();
@@ -19190,6 +19957,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       </div>
       <div class="group-header-actions wx-group-hdr-ops">
         <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
+        <button id="group-files-btn" class="wx-hdr-btn ${sharedFilesCount > 0 ? "active" : ""}" type="button" title="${tHtml("查看并转发本群已缓存的图片、视频与文件")}">${tHtml("群文件{0}", sharedFilesCount > 0 ? ` (${sharedFilesCount})` : "")}</button>
         <button id="group-knowledge-btn" class="wx-hdr-btn ${knowledgeCount > 0 ? "active" : ""}" type="button" title="${tHtml("共享上下文与技能")}">${tHtml("知识库{0}", knowledgeCount > 0 ? ` (${knowledgeCount})` : "")}</button>
       </div>
     </div>
@@ -19303,6 +20071,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 : `
                   <button id="group-new-topic-btn" class="btn" type="button">${tHtml("新话题")}</button>
                   ${canPinRound ? `<button id="group-pin-round-btn" class="btn knowledge-btn" type="button">${ICON_PIN}<span>${tHtml("沉淀结论")}</span></button>` : ""}
+                  <button id="group-files-btn" class="btn knowledge-btn" type="button">${tHtml("群文件{0}", sharedFilesCount > 0 ? `<span class="count-badge">${sharedFilesCount}</span>` : "")}</button>
                   <button id="group-knowledge-btn" class="btn knowledge-btn" type="button">${tHtml("知识库{0}", knowledgeCount > 0 ? `<span class="count-badge">${knowledgeCount}</span>` : "")}</button>
                   <button id="group-edit-members-btn" class="btn" type="button">${tHtml("编辑成员")}</button>
                   <button id="group-export-md-btn" class="btn" type="button" ${activeGroup.messages.length === 0 ? "disabled" : ""}>${tHtml("导出")}</button>
@@ -19493,7 +20262,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               ${
                 activeQuoteMsg
                   ? `<div class="group-quote-bar">
-                      <span class="group-quote-bar-text">${tHtml("引用")} <strong>${escapeHtml(activeQuoteMsg.role === "user" ? t("我") : resolveGroupMessageSenderName(state, activeQuoteMsg))}</strong>：${escapeHtml(activeQuoteMsg.content.replace(/\s+/g, " ").trim().slice(0, 120))}</span>
+                      <span class="group-quote-bar-text">${tHtml("引用")} <strong>${escapeHtml(activeQuoteMsg.role === "user" ? t("我") : resolveGroupMessageSenderName(state, activeQuoteMsg))}</strong>：${escapeHtml(activeQuoteMsg.content.trim() ? activeQuoteMsg.content.replace(/\s+/g, " ").trim().slice(0, 120) : `[${t("媒体")}: ${(activeQuoteMsg.media ?? []).map((m) => m.name || m.kind).slice(0, 2).join(", ")}]`)}</span>
                       <button id="group-quote-clear-btn" class="group-quote-clear" type="button" title="${tHtml("取消引用")}" aria-label="${tHtml("取消引用")}">×</button>
                     </div>`
                   : ""
@@ -19622,8 +20391,11 @@ function render(): void {
     "mcp-srv-url",
     "mcp-srv-token",
     "gw-port-input",
+    "gw-min-interval-input",
+    "gw-error-cooldown-input",
     "gw-pool-name-input",
     "gw-pool-alias-input",
+    "muse-net-url-input",
     "sync-relay-url",
     "sync-lan-share-pass",
     "sync-lan-pull-addr",
@@ -19658,7 +20430,12 @@ function render(): void {
   const isGroupsView = viewMode === "groups";
   const anyGroupNeedsAuth = snapshot.groupChats.some(groupHasNeedsAuth);
   const unreadTotal = totalUnreadCount();
-  const hasAppUpdate = Boolean(updateState.result?.hasUpdate);
+  const hasAppUpdate = Boolean(
+    updateState.result?.hasUpdate ||
+      updateState.result?.hotUpdateAvailable ||
+      updateState.result?.graceUpdateRequired ||
+      updateState.result?.forceUpdateRequired
+  );
   const showMobileGroupStage =
     isMobile &&
     isGroupsView &&
@@ -20211,6 +20988,20 @@ function bindGroupMessageRegionEvents(
     });
   });
 
+  scopeRoot.querySelectorAll<HTMLButtonElement>("[data-media-attach-group]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const gid = btn.dataset.mediaAttachGroup;
+      if (!gid) return;
+      attachMediaToGroupComposer(gid, {
+        cacheFile: btn.dataset.mediaAttachCache || undefined,
+        absPath: btn.dataset.mediaAttachAbs || undefined,
+        name: btn.dataset.mediaAttachName || t("附件"),
+        mimeType: btn.dataset.mediaAttachMime || "application/octet-stream",
+        sizeBytes: Number(btn.dataset.mediaAttachSize || "0") || 0,
+      });
+    });
+  });
+
   scopeRoot.querySelectorAll<HTMLButtonElement>("[data-media-save-url]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (btn.disabled) return;
@@ -20614,7 +21405,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       providerId: targetPid,
       draft: "",
       proxyDraft: "",
-      proxyViaRelayDraft: false,
+      proxyRelayModeDraft: "system",
+      proxyRelayUrlDraft: "",
       proxyPoolIdDraft: "",
       proxyPoolNodeIdDraft: "",
       timezoneDraft: "",
@@ -20679,17 +21471,102 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
+  const MOBILE_TAB_ORDER: readonly MobileTab[] = ["messages", "contacts", "me"];
+  const switchMobileTab = (next: MobileTab) => {
+    if (mobileTab === next) return;
+    mobileTab = next;
+    mobileQuickMenuOpen = false;
+    mobileGroupToolsOpen = false;
+    mobileGroupListOpen = true;
+    render();
+  };
+
   document.querySelectorAll<HTMLElement>("[data-mobile-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const next = btn.dataset.mobileTab as MobileTab | undefined;
-      if (!next || mobileTab === next) return;
-      mobileTab = next;
-      mobileQuickMenuOpen = false;
-      mobileGroupToolsOpen = false;
-      mobileGroupListOpen = true;
-      render();
+      if (!next) return;
+      switchMobileTab(next);
     });
   });
+
+  const mobileSwipeBody = document.querySelector<HTMLElement>(".mobile-im-body");
+  if (mobileSwipeBody) {
+    let swipeStartX = 0;
+    let swipeStartY = 0;
+    let swipeStartAt = 0;
+    let swipeTracking = false;
+
+    const isInsideHorizScrollOrControl = (target: EventTarget | null, boundary: HTMLElement): boolean => {
+      let cur: Element | null =
+        target instanceof Element
+          ? target
+          : target instanceof Node
+            ? target.parentElement
+            : null;
+      while (cur && cur !== boundary) {
+        const tag = cur.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          cur.matches(".mob-drag-handle, button.reorder-btn")
+        ) {
+          return true;
+        }
+        if (cur.scrollWidth > cur.clientWidth + 4) {
+          const ox = window.getComputedStyle(cur).overflowX;
+          if (ox === "auto" || ox === "scroll") {
+            return true;
+          }
+        }
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+
+    mobileSwipeBody.addEventListener(
+      "touchstart",
+      (ev) => {
+        if (modal.kind !== "none" || ev.touches.length !== 1) {
+          swipeTracking = false;
+          return;
+        }
+        if (isInsideHorizScrollOrControl(ev.target, mobileSwipeBody)) {
+          swipeTracking = false;
+          return;
+        }
+        const t0 = ev.touches[0];
+        swipeStartX = t0.clientX;
+        swipeStartY = t0.clientY;
+        swipeStartAt = Date.now();
+        swipeTracking = true;
+      },
+      { passive: true }
+    );
+
+    mobileSwipeBody.addEventListener(
+      "touchend",
+      (ev) => {
+        if (!swipeTracking) return;
+        swipeTracking = false;
+        if (modal.kind !== "none" || ev.changedTouches.length !== 1) return;
+        const t1 = ev.changedTouches[0];
+        const dx = t1.clientX - swipeStartX;
+        const dy = t1.clientY - swipeStartY;
+        const dt = Date.now() - swipeStartAt;
+        if (dt <= 600 && Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+          const curIdx = MOBILE_TAB_ORDER.indexOf(mobileTab);
+          if (curIdx < 0) return;
+          const nextIdx = dx < 0 ? curIdx + 1 : curIdx - 1;
+          const nextTab = MOBILE_TAB_ORDER[nextIdx];
+          if (nextTab) {
+            switchMobileTab(nextTab);
+          }
+        }
+      },
+      { passive: true }
+    );
+  }
 
   document.querySelectorAll<HTMLElement>("[data-toggle-qq-group]").forEach((head) => {
     head.addEventListener("click", (ev) => {
@@ -21811,22 +22688,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     rerenderPreservingScroll();
   });
 
-  document.querySelector("#community-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "none") return;
-    void openCommunityModal(false);
+  document.querySelector("#github-btn")?.addEventListener("click", () => {
+    void invoke("open_external_url", { url: PROJECT_GITHUB_URL }).catch(() => {});
   });
 
-  document.querySelector("#sponsor-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "none") return;
-    void setModal({ kind: "sponsor" });
-  });
-
-  document.querySelector("#settings-community-btn")?.addEventListener("click", () => {
-    void openCommunityModal(false);
-  });
-
-  document.querySelector("#settings-sponsor-btn")?.addEventListener("click", () => {
-    void setModal({ kind: "sponsor" });
+  document.querySelector("#settings-github-btn")?.addEventListener("click", () => {
+    void invoke("open_external_url", { url: PROJECT_GITHUB_URL }).catch(() => {});
   });
 
   document.querySelector("#settings-update-btn")?.addEventListener("click", async () => {
@@ -21839,14 +22706,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
-  document.querySelector("#update-community-btn")?.addEventListener("click", () => {
-    void openCommunityModal(false);
-  });
-
-  document.querySelector("#community-refresh-btn")?.addEventListener("click", () => {
-    if (modal.kind === "community" && !modal.loading) {
-      void openCommunityModal(true);
-    }
+  document.querySelector("#update-github-btn")?.addEventListener("click", () => {
+    void invoke("open_external_url", { url: PROJECT_GITHUB_URL }).catch(() => {});
   });
 
   document.querySelector("#topbar-thanks-btn")?.addEventListener("click", () => {
@@ -21860,13 +22721,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
-  document.querySelector("#thanks-open-sponsor-btn")?.addEventListener("click", () => {
-    void setModal({ kind: "sponsor" });
-  });
-
   document.querySelector("#topbar-computer-control-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    void openBrainModal("computer");
+    void openSettingsModal("computer");
   });
 
   document.querySelector("#topbar-refresh-btn")?.addEventListener("click", async () => {
@@ -21921,6 +22778,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   bindSponsorClickTargets(document);
+  bindInlineProxySponsorRoots();
 
   const bannerRoot = document.querySelector<HTMLElement>("[data-sponsor-banner-root]");
   if (bannerRoot) {
@@ -22042,12 +22900,27 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         rerenderPreservingScroll();
         return;
       }
+      const needTs = isTurnstileRequiredForSlot("welfare_email");
+      const tsToken = turnstileState.welfare_email.token.trim();
+      if (needTs && !tsToken) {
+        cur.error =
+          turnstileState.welfare_email.status === "expired"
+            ? t("人机验证已过期，请重新验证")
+            : turnstileState.welfare_email.status === "error"
+              ? t("人机验证加载失败，请稍后重试")
+              : t("请先完成人机验证");
+        rerenderPreservingScroll();
+        return;
+      }
       cur.emailSending = true;
       cur.error = undefined;
       cur.emailHint = undefined;
       rerenderPreservingScroll();
       try {
-        const msg = await invoke<string>("send_account_email_code", { email });
+        const msg = await invoke<string>("send_account_email_code", {
+          email,
+          turnstileToken: tsToken || null,
+        });
         if (modal === cur) {
           cur.emailHint = msg || t("验证码已发送，请查收邮件");
         }
@@ -22056,6 +22929,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           cur.error = String(err);
         }
       } finally {
+        if (needTs) resetTurnstileSlot("welfare_email");
         if (modal === cur) {
           cur.emailSending = false;
           rerenderPreservingScroll();
@@ -22271,32 +23145,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   }
 
-  document.querySelectorAll<HTMLButtonElement>("[data-copy-wechat]").forEach((btn) => {
-    btn.addEventListener("click", (ev) => {
-      const target = ev.currentTarget as HTMLButtonElement;
-      const wechatId = target.dataset.copyWechat ?? "";
-      void copyTextWithFlash(wechatId, target, t("已复制群号"));
-    });
-  });
-
-  document.querySelector("#community-copy-telegram-btn")?.addEventListener("click", (ev) => {
-    const btn = ev.currentTarget as HTMLButtonElement;
-    const telegramUrl = btn.dataset.copyTelegram ?? "";
-    void copyTextWithFlash(telegramUrl, btn, t("已复制链接"));
-  });
-
-  document.querySelector("#community-open-telegram-btn")?.addEventListener("click", async (ev) => {
-    const url = (ev.currentTarget as HTMLButtonElement).dataset.telegramUrl;
-    if (!url) return;
-    await invoke("open_external_url", { url }).catch(() => {});
-  });
-
-  document.querySelector("#community-open-github-btn")?.addEventListener("click", async (ev) => {
-    const url = (ev.currentTarget as HTMLButtonElement).dataset.githubUrl;
-    if (!url) return;
-    await invoke("open_external_url", { url }).catch(() => {});
-  });
-
   document.querySelectorAll<HTMLElement>("[data-wx-drag]").forEach((el) => {
     el.addEventListener("mousedown", (ev) => {
       if (isMobilePlatform(state.platform) || ev.button !== 0 || modal.kind !== "none") return;
@@ -22401,11 +23249,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
   document.querySelector("#rail-brain-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    void openBrainModal("model");
+    void openBrainModal();
   });
   document.querySelector("#open-brain-mobile-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    void openBrainModal("model");
+    void openBrainModal();
   });
   document
     .querySelector("#open-external-agents-from-group-btn")
@@ -22487,6 +23335,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       restoreScrollPosition();
       await callCommand("select_group_chat", { groupId: gid });
     });
+  });
+
+  document.querySelector("#group-files-btn")?.addEventListener("click", async () => {
+    const activeGroup = state.activeGroupId
+      ? state.groupChats.find((g) => g.id === state.activeGroupId)
+      : undefined;
+    if (activeGroup) {
+      await setModal({ kind: "group-files", groupId: activeGroup.id, filter: "all" });
+    }
   });
 
   document.querySelector("#group-knowledge-btn")?.addEventListener("click", async () => {
@@ -22684,6 +23541,20 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       } catch (err) {
         showInlineNotice(String(err));
       }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-media-attach-group]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const gid = btn.dataset.mediaAttachGroup;
+      if (!gid) return;
+      attachMediaToGroupComposer(gid, {
+        cacheFile: btn.dataset.mediaAttachCache || undefined,
+        absPath: btn.dataset.mediaAttachAbs || undefined,
+        name: btn.dataset.mediaAttachName || t("附件"),
+        mimeType: btn.dataset.mediaAttachMime || "application/octet-stream",
+        sizeBytes: Number(btn.dataset.mediaAttachSize || "0") || 0,
+      });
     });
   });
 
@@ -23993,12 +24864,22 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     cycleThemeMode();
   });
 
-  const openSettingsModal = async (initialTab: SettingsTab = "general") => {
+  async function openSettingsModal(initialTab: SettingsTab = "general"): Promise<void> {
     if (modal.kind !== "none") return;
     const bridgeCfg = state.settings.browserBridge;
-    const openingModal: ModalMode = {
+    const cu = state.settings.computerUse;
+    const lm = state.settings.localMcp;
+    const gw = state.settings.localGateway;
+    const isMobile = isMobilePlatform(state.platform);
+    const resolvedTab: SettingsTab =
+      isMobile && (initialTab === "computer" || initialTab === "mcp" || initialTab === "gateway" || initialTab === "integrations")
+        ? "general"
+        : !hasProExtensions() && initialTab === "gateway"
+          ? "general"
+          : initialTab;
+    const openingModal: Extract<ModalMode, { kind: "settings" }> = {
       kind: "settings",
-      tab: initialTab,
+      tab: resolvedTab,
       minimizeToTray: state.settings.minimizeToTray,
       preventSleep: Boolean(state.settings.preventSleep),
       telemetryEnabled: state.settings.telemetryEnabled ?? true,
@@ -24059,21 +24940,62 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         }
       })(),
       broadcastPrompt: (() => {
+        const def = getDefaultBroadcastPrompt();
         try {
           const saved = localStorage.getItem(BROADCAST_PROMPT_STORAGE_KEY);
-          return saved !== null ? saved : BROADCAST_DEFAULT_PROMPT;
+          if (saved === null || (saved === "你好" && def !== "你好")) return def;
+          return saved;
         } catch {
-          return BROADCAST_DEFAULT_PROMPT;
+          return def;
         }
       })(),
       broadcastSending: false,
       broadcastProgress: null,
+      cuEnabledDraft: Boolean(cu?.enabled),
+      cuApprovalModeDraft: cu?.approvalMode ?? "auto_gui_ask_shell",
+      cuMaxStepsDraft: cu?.maxSteps ?? 0,
+      cuBlocklistDraft: (cu?.appBlocklist ?? [
+        "Keychain Access",
+        "1Password",
+        "Bitwarden",
+        "Passwords",
+        "System Settings",
+      ]).join("\n"),
+      cuAllowRemoteControlDraft: Boolean(cu?.allowRemoteControl),
+      cuSerializeShellFileDraft: Boolean(cu?.serializeShellAndFile),
+      cuQueueStatus: null,
+      cuPerms: null,
+      localMcpEnabledDraft: Boolean(lm?.enabled),
+      localMcpPortDraft: lm?.port ?? 19732,
+      localMcpStatus: null,
+      mcpNameDraft: "",
+      mcpTransportDraft: "stdio",
+      mcpCommandDraft: "",
+      mcpArgsDraft: "",
+      mcpUrlDraft: "",
+      mcpTokenDraft: "",
+      mcpTestResults: {},
+      gwEnabledDraft: Boolean(gw?.enabled),
+      gwPortDraft: gw?.port ?? 19735,
+      gwAllowLanDraft: Boolean(gw?.allowLan),
+      gwMediaEnabledDraft: Boolean(gw?.mediaEnabled),
+      gwMinIntervalDraft: gw?.minAccountIntervalSecs ?? 0,
+      gwErrorCooldownDraft: gw?.errorCooldownSecs ?? 60,
+      gwShowKey: false,
+      gwStatus: null,
+      gwEditingPoolId: null,
+      gwPoolNameDraft: "",
+      gwPoolAliasDraft: "",
+      gwPoolStrategyDraft: "round_robin",
+      gwPoolKeysDraft: [],
+      gwPoolTestingId: null,
+      gwPoolTestResults: {},
     };
     await setModal(openingModal);
     requestAnimationFrame(() => {
-      document.querySelector<HTMLElement>(`.settings-tabs [data-settings-tab="${initialTab}"]`)?.scrollIntoView({ block: "nearest", inline: "center" });
+      document.querySelector<HTMLElement>(`.settings-tabs [data-settings-tab="${resolvedTab}"]`)?.scrollIntoView({ block: "nearest", inline: "center" });
     });
-    if (!isMobilePlatform(state.platform)) {
+    if (!isMobile) {
       invoke<BrowserBridgeStatus>("get_browser_bridge_status")
         .then((st) => {
           if (modal === openingModal && modal.kind === "settings") {
@@ -24091,8 +25013,67 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         })
         .catch(() => {});
       startImStatusPolling(openingModal);
+      const initMcpEnabled = openingModal.localMcpEnabledDraft;
+      const initMcpPort = openingModal.localMcpPortDraft;
+      const initGwEnabled = openingModal.gwEnabledDraft;
+      const initGwPort = openingModal.gwPortDraft;
+      const initGwAllowLan = openingModal.gwAllowLanDraft;
+      const initGwMediaEnabled = openingModal.gwMediaEnabledDraft;
+      const initGwMinInterval = openingModal.gwMinIntervalDraft;
+      const initGwErrorCooldown = openingModal.gwErrorCooldownDraft;
+      Promise.all([
+        invoke<DesktopPermissionStatus>("check_desktop_control_permissions").catch(() => null),
+        invoke<DesktopQueueStatus>("get_desktop_queue_status").catch(() => null),
+        invoke<LocalMcpStatus>("get_local_mcp_status").catch(() => null),
+        hasProExtensions()
+          ? invoke<LocalGatewayStatus>("plugin:pro|get_local_gateway_status").catch(() => null)
+          : Promise.resolve<LocalGatewayStatus | null>(null),
+      ])
+        .then(([perms, queueSt, mcpSt, gwSt]) => {
+          if (modal !== openingModal || modal.kind !== "settings") return;
+          if (perms) openingModal.cuPerms = perms;
+          if (queueSt) openingModal.cuQueueStatus = queueSt;
+          if (mcpSt) {
+            openingModal.localMcpStatus = mcpSt;
+            if (openingModal.localMcpEnabledDraft === initMcpEnabled) {
+              openingModal.localMcpEnabledDraft = mcpSt.enabled;
+            }
+            if (openingModal.localMcpPortDraft === initMcpPort) {
+              openingModal.localMcpPortDraft = mcpSt.port;
+            }
+          }
+          if (gwSt) {
+            openingModal.gwStatus = gwSt;
+            if (openingModal.gwEnabledDraft === initGwEnabled) {
+              openingModal.gwEnabledDraft = gwSt.enabled;
+            }
+            if (openingModal.gwPortDraft === initGwPort) {
+              openingModal.gwPortDraft = gwSt.port;
+            }
+            if (openingModal.gwAllowLanDraft === initGwAllowLan) {
+              openingModal.gwAllowLanDraft = gwSt.allowLan;
+            }
+            if (openingModal.gwMediaEnabledDraft === initGwMediaEnabled) {
+              openingModal.gwMediaEnabledDraft = Boolean(gwSt.mediaEnabled);
+            }
+            if (openingModal.gwMinIntervalDraft === initGwMinInterval) {
+              openingModal.gwMinIntervalDraft = gwSt.minAccountIntervalSecs ?? 0;
+            }
+            if (openingModal.gwErrorCooldownDraft === initGwErrorCooldown) {
+              openingModal.gwErrorCooldownDraft = gwSt.errorCooldownSecs ?? 60;
+            }
+          }
+          if (
+            modal.tab === "computer" ||
+            modal.tab === "mcp" ||
+            modal.tab === "gateway"
+          ) {
+            rerenderPreservingScroll();
+          }
+        })
+        .catch(() => {});
     }
-  };
+  }
 
   document.querySelector("#settings-btn")?.addEventListener("click", () => {
     void openSettingsModal();
@@ -24247,6 +25228,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           ? cur.serverUrl.trim() || null
           : snapshot?.officialServerUrl?.trim() || null;
 
+      const needTs = isReg && isTurnstileRequiredForSlot("account_register");
+      const tsToken = turnstileState.account_register.token.trim();
+      if (needTs && !tsToken) {
+        cur.error =
+          turnstileState.account_register.status === "expired"
+            ? t("人机验证已过期，请重新验证")
+            : turnstileState.account_register.status === "error"
+              ? t("人机验证加载失败，请稍后重试")
+              : t("请先完成人机验证");
+        render();
+        return;
+      }
+
       const opSeq = ++accountAuthOpSeq;
       cur.busy = true;
       cur.error = undefined;
@@ -24258,8 +25252,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           username,
           password,
           inviteCode: isReg && cur.inviteCode.trim() ? cur.inviteCode.trim() : null,
+          turnstileToken: isReg && tsToken ? tsToken : null,
           isRegister: isReg,
         });
+        if (needTs) resetTurnstileSlot("account_register");
         if (opSeq !== accountAuthOpSeq) return;
         syncViewModeFromSnapshot(snapshot);
         await syncProLicenseStatus(true);
@@ -24274,6 +25270,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           await refreshAccountDevicesInModal(cur);
         }
       } catch (err) {
+        if (needTs) resetTurnstileSlot("account_register");
         if (modal === cur) {
           cur.busy = false;
           cur.error = String(err);
@@ -24289,6 +25286,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         modal.authTab = tab;
         modal.error = undefined;
         modal.hint = undefined;
+        if (tab === "register") {
+          resetTurnstileSlot("account_register");
+          const hasOfficial = Boolean(snapshot?.officialServerUrl?.trim());
+          const targetUrl =
+            !hasOfficial || modal.showAdvancedServer
+              ? modal.serverUrl.trim() || null
+              : snapshot?.officialServerUrl?.trim() || null;
+          void ensureTurnstileConfig("account_register", targetUrl, false);
+        }
         render();
       });
     });
@@ -24296,6 +25302,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     document.querySelector("#account-toggle-server-btn")?.addEventListener("click", () => {
       if (modal.kind !== "account" || modal.busy) return;
       modal.showAdvancedServer = !modal.showAdvancedServer;
+      if (modal.authTab === "register") {
+        resetTurnstileSlot("account_register");
+        const hasOfficial = Boolean(snapshot?.officialServerUrl?.trim());
+        const targetUrl =
+          !hasOfficial || modal.showAdvancedServer
+            ? modal.serverUrl.trim() || null
+            : snapshot?.officialServerUrl?.trim() || null;
+        void ensureTurnstileConfig("account_register", targetUrl, true);
+      }
       render();
     });
 
@@ -24327,6 +25342,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal.kind === "account") {
         modal.serverUrl = (ev.currentTarget as HTMLInputElement).value;
         modal.error = undefined;
+      }
+    });
+    document.querySelector<HTMLInputElement>("#account-server-url-input")?.addEventListener("change", () => {
+      if (modal.kind === "account" && modal.authTab === "register") {
+        resetTurnstileSlot("account_register");
+        void ensureTurnstileConfig("account_register", modal.serverUrl.trim() || null, true);
       }
     });
     document.querySelector<HTMLInputElement>("#account-pro-code-input")?.addEventListener("input", (ev) => {
@@ -24823,6 +25844,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.error = undefined;
     modal.webdavHint = undefined;
   });
+  document.querySelector<HTMLInputElement>("#sync-webdav-url")?.addEventListener("change", () => {
+    if (modal.kind !== "sync") return;
+    if (modal.cloudMode === "self_hosted" && modal.selfHostedAuthMode === "register") {
+      resetTurnstileSlot("self_hosted_register");
+      void ensureTurnstileConfig("self_hosted_register", modal.webdavUrlDraft.trim() || null, true);
+    }
+  });
 
   document.querySelector<HTMLInputElement>("#sync-webdav-user")?.addEventListener("input", (ev) => {
     if (modal.kind !== "sync") return;
@@ -24883,6 +25911,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal.selfHostedAuthMode === mode) return;
       modal.selfHostedAuthMode = mode;
       modal.error = undefined;
+      if (mode === "register") {
+        void ensureTurnstileConfig("self_hosted_register", modal.webdavUrlDraft.trim() || null, false);
+      }
       render();
     });
   });
@@ -24917,6 +25948,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#sync-sh-submit-btn")?.addEventListener("click", async () => {
     const cur = modal;
     if (cur.kind !== "sync" || cur.selfHostedAuthBusy) return;
+    const isReg = cur.selfHostedAuthMode === "register";
+    const needTs = isReg && isTurnstileRequiredForSlot("self_hosted_register");
+    const tsToken = turnstileState.self_hosted_register.token.trim();
+    if (needTs && !tsToken) {
+      cur.error =
+        turnstileState.self_hosted_register.status === "expired"
+          ? t("人机验证已过期，请重新验证")
+          : turnstileState.self_hosted_register.status === "error"
+            ? t("人机验证加载失败，请稍后重试")
+            : t("请先完成人机验证");
+      render();
+      return;
+    }
     cur.selfHostedAuthBusy = true;
     cur.error = undefined;
     cur.webdavHint = undefined;
@@ -24927,11 +25971,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         username: cur.webdavUserDraft.trim(),
         password: cur.selfHostedPassDraft,
         inviteCode:
-          cur.selfHostedAuthMode === "register" && cur.selfHostedInviteDraft.trim()
+          isReg && cur.selfHostedInviteDraft.trim()
             ? cur.selfHostedInviteDraft.trim()
             : null,
+        turnstileToken: isReg && tsToken ? tsToken : null,
         syncPassphrase: cur.webdavSyncPassDraft,
-        isRegister: cur.selfHostedAuthMode === "register",
+        isRegister: isReg,
         syncRealtimeEnabled: cur.selfHostedRealtimeEnabled,
       });
       syncViewModeFromSnapshot(snapshot);
@@ -24939,14 +25984,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         syncCloudModalDrafts(cur, snapshot);
         cur.selfHostedPassDraft = "";
         cur.selfHostedInviteDraft = "";
-        cur.webdavHint =
-          cur.selfHostedAuthMode === "register"
-            ? t("自建同步账号注册并连接成功")
-            : t("自建同步账号登录成功");
+        cur.webdavHint = isReg
+          ? t("自建同步账号注册并连接成功")
+          : t("自建同步账号登录成功");
       }
     } catch (err) {
       if (modal === cur) cur.error = String(err);
     } finally {
+      if (needTs) resetTurnstileSlot("self_hosted_register");
       if (modal === cur) {
         cur.selfHostedAuthBusy = false;
         render();
@@ -25130,6 +26175,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal === cur) {
         cur.webdavPushBusy = false;
         render();
+        if (cur.error) {
+          document.querySelector("#modal-error-box")?.scrollIntoView({ block: "nearest" });
+        }
       }
     }
   });
@@ -25160,6 +26208,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal === cur) {
         cur.webdavPullBusy = false;
         render();
+        if (cur.error) {
+          document.querySelector("#modal-error-box")?.scrollIntoView({ block: "nearest" });
+        } else if (cur.importSummary) {
+          document.querySelector(".sync-summary-box")?.scrollIntoView({ block: "nearest" });
+        }
       }
     }
   });
@@ -26105,22 +27158,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
-    document.querySelector("#pool-ip-sponsor-btn")?.addEventListener("click", () => {
-      if (modal.kind !== "proxy-pool") return;
-      modal.ipSponsorsOpen = !modal.ipSponsorsOpen;
-      if (modal.ipSponsorsOpen) {
-        trackFeature("sponsor.proxy_pool_open");
-        trackSponsorImpressions(getActiveProxyPoolSponsors(), "proxy_pool");
-      }
-      rerenderPreservingScroll();
-    });
-
-    document.querySelector("#pool-ip-sponsor-close-btn")?.addEventListener("click", () => {
-      if (modal.kind !== "proxy-pool") return;
-      modal.ipSponsorsOpen = false;
-      rerenderPreservingScroll();
-    });
-
     document.querySelector<HTMLSelectElement>("#pool-test-target-select")?.addEventListener("change", (ev) => {
       if (modal.kind !== "proxy-pool") return;
       modal.testTargetProviderId = (ev.currentTarget as HTMLSelectElement).value || "generic";
@@ -26417,7 +27454,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   const openAddModal = async () => {
-    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "" });
+    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyRelayModeDraft: "system", proxyRelayUrlDraft: "", proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "" });
   };
   document.querySelector("#add-account-btn")?.addEventListener("click", openAddModal);
   document.querySelector("#stage-add-btn")?.addEventListener("click", openAddModal);
@@ -26612,7 +27649,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const ext = activeDirectTarget.externalAgent;
       if (!ext) return;
       if (ext.id === getLocalBrainChannelId(state)) {
-        await openBrainModal("model");
+        await openBrainModal();
         return;
       }
       await openExternalAgentsModal(ext);
@@ -27491,6 +28528,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     await runDownloadAndInstall();
   });
 
+  document.querySelector("#update-hot-apply-btn")?.addEventListener("click", async () => {
+    await runApplyFrontendHotUpdate();
+  });
+
   document.querySelector("#update-open-page-btn")?.addEventListener("click", async () => {
     const pageUrl = updateState.result?.releasePageUrl;
     if (!pageUrl) return;
@@ -27594,7 +28635,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           account: acc,
           draft: acc.autoAlias ? "" : acc.alias,
           proxyDraft: acc.proxyUrl ?? "",
-          proxyViaRelayDraft: Boolean(acc.proxyViaRelay),
+          proxyRelayModeDraft: acc.proxyViaRelay ? "relay" : acc.proxySkipSystemProxy ? "none" : "system",
+          proxyRelayUrlDraft: acc.proxyRelayUrl ?? "",
           proxyPoolIdDraft: acc.proxyPoolId ?? "",
           proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "",
           timezoneDraft: acc.timezone ?? "",
@@ -28070,12 +29112,20 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     render();
   });
 
-  document.querySelector<HTMLInputElement>("#modal-proxy-via-relay-toggle")?.addEventListener("change", (ev) => {
+  document.querySelector<HTMLSelectElement>("#modal-proxy-relay-mode-select")?.addEventListener("change", (ev) => {
     if (modal.kind !== "add" && modal.kind !== "rename") return;
-    modal.proxyViaRelayDraft = (ev.currentTarget as HTMLInputElement).checked;
+    const val = (ev.currentTarget as HTMLSelectElement).value;
+    modal.proxyRelayModeDraft = val === "none" || val === "relay" ? val : "system";
     modal.proxyTestResult = null;
     modal.error = undefined;
     render();
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-proxy-relay-input")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "add" && modal.kind !== "rename") return;
+    modal.proxyRelayUrlDraft = (ev.currentTarget as HTMLInputElement).value;
+    modal.proxyTestResult = null;
+    modal.error = undefined;
   });
 
   document.querySelector("#proxy-rotate-session-btn")?.addEventListener("click", async () => {
@@ -28127,13 +29177,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     currentModal.error = undefined;
     render();
     try {
+      const relayMode =
+        isMobilePlatform(state.platform) && currentModal.proxyRelayModeDraft === "relay"
+          ? "system"
+          : (currentModal.proxyRelayModeDraft ?? "system");
       const res = await invoke<ProxyTestResult>("test_account_proxy", {
         providerId: pid,
         proxyUrl: currentModal.proxyDraft.trim(),
         accountUuid: currentModal.kind === "rename" ? currentModal.account.uuid : null,
         proxyPoolId: currentModal.proxyPoolIdDraft.trim() || null,
         proxyPoolNodeId: currentModal.proxyPoolNodeIdDraft.trim() || null,
-        proxyViaRelay: Boolean(currentModal.proxyViaRelayDraft),
+        proxyViaRelay: relayMode === "relay",
+        proxyRelayUrl: relayMode === "relay" ? (currentModal.proxyRelayUrlDraft ?? "").trim() || null : null,
+        proxySkipSystemProxy: relayMode === "none",
       });
       if (modal === currentModal) {
         currentModal.proxyTestResult = res;
@@ -28306,15 +29362,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (modal.kind !== "settings") return;
     const val = (ev.currentTarget as HTMLTextAreaElement).value;
     modal.broadcastPrompt = val;
+    const resetBtn = document.querySelector<HTMLButtonElement>("#modal-broadcast-reset-btn");
+    if (resetBtn) {
+      resetBtn.disabled = Boolean(modal.broadcastSending) || val === getDefaultBroadcastPrompt();
+    }
     try {
       localStorage.setItem(BROADCAST_PROMPT_STORAGE_KEY, val);
     } catch {}
   });
   document.querySelector<HTMLButtonElement>("#modal-broadcast-reset-btn")?.addEventListener("click", () => {
     if (modal.kind !== "settings" || modal.broadcastSending) return;
-    modal.broadcastPrompt = BROADCAST_DEFAULT_PROMPT;
+    modal.broadcastPrompt = getDefaultBroadcastPrompt();
     try {
-      localStorage.setItem(BROADCAST_PROMPT_STORAGE_KEY, BROADCAST_DEFAULT_PROMPT);
+      localStorage.removeItem(BROADCAST_PROMPT_STORAGE_KEY);
     } catch {}
     render();
   });
@@ -28340,7 +29400,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         ? available.flatMap((item) => item.accounts)
         : available.find((item) => item.providerId === channel)?.accounts ?? [];
     if (targets.length === 0) return;
-    const content = currentModal.broadcastPrompt.trim() || BROADCAST_DEFAULT_PROMPT;
+    const content = currentModal.broadcastPrompt.trim() || getDefaultBroadcastPrompt();
     const progress = { total: targets.length, done: 0, succeeded: 0, failed: 0, errors: [] as string[] };
     currentModal.broadcastSending = true;
     currentModal.broadcastProgress = progress;
@@ -29060,6 +30120,37 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     return true;
   };
 
+  document.querySelectorAll<HTMLButtonElement>("[data-group-files-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "group-files") return;
+      const next = btn.dataset.groupFilesFilter as "all" | "video" | "image" | "file" | undefined;
+      if (!next) return;
+      modal.filter = next;
+      render();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-group-file-attach-idx]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (modal.kind !== "group-files") return;
+      const gid = modal.groupId;
+      const targetGroup = state.groupChats.find((g) => g.id === gid);
+      if (!targetGroup) return;
+      const allFiles = collectGroupSharedFiles(targetGroup, state);
+      const filtered = allFiles.filter((it) => {
+        if (modal.kind !== "group-files" || modal.filter === "all") return true;
+        if (modal.filter === "video") return it.kind === "video";
+        if (modal.filter === "image") return it.kind === "image";
+        return it.kind !== "video" && it.kind !== "image";
+      });
+      const idx = Number(btn.dataset.groupFileAttachIdx ?? "-1");
+      const picked = filtered[idx];
+      if (!picked) return;
+      await setModal({ kind: "none" });
+      attachMediaToGroupComposer(gid, picked);
+    });
+  });
+
   document.querySelectorAll<HTMLButtonElement>("[data-knowledge-tab]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (modal.kind !== "group-knowledge" || modal.saving) return;
@@ -29512,18 +30603,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  document.querySelectorAll<HTMLButtonElement>("[data-brain-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (modal.kind !== "brain" || modal.saving) return;
-      const next = btn.dataset.brainTab as "model" | "computer" | "mcp" | "gateway" | undefined;
-      if (next && modal.tab !== next) {
-        modal.tab = next;
-        modal.error = undefined;
-        rerenderPreservingScroll();
-      }
-    });
-  });
-
   document.querySelectorAll<HTMLButtonElement>("[data-brain-preset-id]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (modal.kind !== "brain" || modal.saving) return;
@@ -29685,7 +30764,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (cur.kind !== "brain" || cur.saving) return;
     const hasModelInput = Boolean(cur.baseUrlDraft.trim() || cur.modelDraft.trim());
     if (hasModelInput && (!cur.baseUrlDraft.trim() || !cur.modelDraft.trim())) {
-      cur.tab = "model";
       cur.error = t("请填写完整的 Base URL 和模型名称");
       rerenderPreservingScroll();
       return;
@@ -29710,44 +30788,24 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           workdir: null,
           providerPreset: cur.providerPresetDraft || null,
           supportsVision: cur.supportsVisionDraft,
-          enableComputerUse: isDesktop ? cur.cuEnabledDraft : false,
+          enableComputerUse: isDesktop ? Boolean(snapshot?.settings.computerUse?.enabled) : false,
         });
         if (!saved) return;
       }
-      if (isDesktop) {
-        const blocklist = cur.cuBlocklistDraft
-          .split(/\r?\n/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        snapshot = await invoke<ManagerSnapshot>("update_computer_use_settings", {
-          settings: {
-            enabled: cur.cuEnabledDraft,
-            approvalMode: cur.cuApprovalModeDraft,
-            maxSteps: cur.cuMaxStepsDraft,
-            appBlocklist: blocklist,
-            appAllowlist: snapshot?.settings.computerUse?.appAllowlist ?? [],
-            allowRemoteControl: cur.cuAllowRemoteControlDraft,
-            serializeShellAndFile: cur.cuSerializeShellFileDraft,
-            localBrainAgentId: hasModelInput ? targetBrainId : (cur.localBrainIdDraft || null),
-            localBrainAgentKeys: cur.localBrainKeysDraft,
-          },
-        });
-      } else {
-        const prevCu = snapshot?.settings.computerUse;
-        snapshot = await invoke<ManagerSnapshot>("update_computer_use_settings", {
-          settings: {
-            enabled: prevCu?.enabled ?? false,
-            approvalMode: prevCu?.approvalMode ?? "auto_gui_ask_shell",
-            maxSteps: prevCu?.maxSteps ?? 0,
-            appBlocklist: prevCu?.appBlocklist ?? [],
-            appAllowlist: prevCu?.appAllowlist ?? [],
-            allowRemoteControl: prevCu?.allowRemoteControl ?? false,
-            serializeShellAndFile: prevCu?.serializeShellAndFile ?? false,
-            localBrainAgentId: hasModelInput ? targetBrainId : (cur.localBrainIdDraft || null),
-            localBrainAgentKeys: cur.localBrainKeysDraft,
-          },
-        });
-      }
+      const prevCu = snapshot?.settings.computerUse;
+      snapshot = await invoke<ManagerSnapshot>("update_computer_use_settings", {
+        settings: {
+          enabled: prevCu?.enabled ?? false,
+          approvalMode: prevCu?.approvalMode ?? "auto_gui_ask_shell",
+          maxSteps: prevCu?.maxSteps ?? 0,
+          appBlocklist: prevCu?.appBlocklist ?? [],
+          appAllowlist: prevCu?.appAllowlist ?? [],
+          allowRemoteControl: prevCu?.allowRemoteControl ?? false,
+          serializeShellAndFile: prevCu?.serializeShellAndFile ?? false,
+          localBrainAgentId: hasModelInput ? targetBrainId : (cur.localBrainIdDraft || null),
+          localBrainAgentKeys: cur.localBrainKeysDraft,
+        },
+      });
       if (modal === cur) {
         await setModal({ kind: "none" });
         showInlineNotice(t("内置大脑配置已保存"));
@@ -29826,23 +30884,23 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector<HTMLInputElement>("#cu-enabled-checkbox")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.cuEnabledDraft = (ev.currentTarget as HTMLInputElement).checked;
   });
 
   document.querySelector<HTMLInputElement>("#cu-remote-control-checkbox")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.cuAllowRemoteControlDraft = (ev.currentTarget as HTMLInputElement).checked;
   });
 
   document.querySelector<HTMLInputElement>("#cu-serialize-shell-file-checkbox")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.cuSerializeShellFileDraft = (ev.currentTarget as HTMLInputElement).checked;
   });
 
   document.querySelector("#cu-refresh-queue-btn")?.addEventListener("click", async () => {
     const cur = modal;
-    if (cur.kind !== "brain") return;
+    if (cur.kind !== "settings") return;
     try {
       const q = await invoke<DesktopQueueStatus>("get_desktop_queue_status");
       if (modal === cur) {
@@ -29853,12 +30911,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector<HTMLSelectElement>("#cu-approval-select")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.cuApprovalModeDraft = (ev.currentTarget as HTMLSelectElement).value as ComputerUseApprovalMode;
   });
 
   document.querySelector<HTMLInputElement>("#cu-max-steps-input")?.addEventListener("input", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     const raw = (ev.currentTarget as HTMLInputElement).value.trim();
     if (!raw) {
       modal.cuMaxStepsDraft = 0;
@@ -29869,13 +30927,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector<HTMLTextAreaElement>("#cu-blocklist-input")?.addEventListener("input", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.cuBlocklistDraft = (ev.currentTarget as HTMLTextAreaElement).value;
   });
 
   document.querySelector("#cu-refresh-perms-btn")?.addEventListener("click", async () => {
     const cur = modal;
-    if (cur.kind !== "brain") return;
+    if (cur.kind !== "settings") return;
     try {
       const perms = await invoke<DesktopPermissionStatus>("check_desktop_control_permissions");
       if (modal === cur) {
@@ -29903,17 +30961,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector<HTMLInputElement>("#mcp-local-enabled")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.localMcpEnabledDraft = (ev.currentTarget as HTMLInputElement).checked;
   });
   document.querySelector<HTMLInputElement>("#mcp-local-port")?.addEventListener("input", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     const val = Number((ev.currentTarget as HTMLInputElement).value);
     if (Number.isFinite(val)) modal.localMcpPortDraft = Math.round(val);
   });
   const saveLocalMcp = async (regenerateToken: boolean) => {
     const cur = modal;
-    if (cur.kind !== "brain" || cur.saving) return;
+    if (cur.kind !== "settings" || cur.saving) return;
     cur.saving = true;
     cur.error = undefined;
     rerenderPreservingScroll();
@@ -29943,7 +31001,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void saveLocalMcp(true);
   });
   document.querySelector("#mcp-local-copy-cfg-btn")?.addEventListener("click", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     const st = modal.localMcpStatus;
     const endpoint = st?.endpoint || `http://127.0.0.1:${modal.localMcpPortDraft || 19732}/mcp`;
     const token = st?.token || "";
@@ -29966,7 +31024,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelectorAll<HTMLButtonElement>("[data-mcp-preset]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      if (modal.kind !== "brain" || modal.saving) return;
+      if (modal.kind !== "settings" || modal.saving) return;
       const kind = btn.dataset.mcpPreset;
       if (kind === "playwright") {
         modal.mcpNameDraft = "Playwright";
@@ -29990,7 +31048,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector<HTMLSelectElement>("#mcp-srv-transport")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.mcpTransportDraft = (ev.currentTarget as HTMLSelectElement).value as McpTransportKind;
     rerenderPreservingScroll();
   });
@@ -29998,7 +31056,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     .querySelectorAll<HTMLInputElement>("#mcp-srv-name, #mcp-srv-cmd, #mcp-srv-args, #mcp-srv-url, #mcp-srv-token")
     .forEach((inp) => {
       inp.addEventListener("input", () => {
-        if (modal.kind !== "brain") return;
+        if (modal.kind !== "settings") return;
         if (inp.id === "mcp-srv-name") modal.mcpNameDraft = inp.value;
         else if (inp.id === "mcp-srv-cmd") modal.mcpCommandDraft = inp.value;
         else if (inp.id === "mcp-srv-args") modal.mcpArgsDraft = inp.value;
@@ -30009,7 +31067,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#mcp-srv-add-btn")?.addEventListener("click", async () => {
     const cur = modal;
-    if (cur.kind !== "brain" || cur.saving) return;
+    if (cur.kind !== "settings" || cur.saving) return;
     cur.saving = true;
     cur.error = undefined;
     rerenderPreservingScroll();
@@ -30043,7 +31101,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLInputElement>("[data-mcp-toggle-id]").forEach((cb) => {
     cb.addEventListener("change", async () => {
       const cur = modal;
-      if (cur.kind !== "brain" || cur.saving) return;
+      if (cur.kind !== "settings" || cur.saving) return;
       const id = cb.dataset.mcpToggleId;
       const srv = state.settings.mcpServers?.find((s) => s.id === id);
       if (!srv) return;
@@ -30064,7 +31122,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLButtonElement>("[data-mcp-test-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const cur = modal;
-      if (cur.kind !== "brain") return;
+      if (cur.kind !== "settings") return;
       const id = btn.dataset.mcpTestId;
       const srv = state.settings.mcpServers?.find((s) => s.id === id);
       if (!srv || cur.mcpTestingId) return;
@@ -30090,7 +31148,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLButtonElement>("[data-mcp-del-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const cur = modal;
-      if (cur.kind !== "brain" || cur.saving) return;
+      if (cur.kind !== "settings" || cur.saving) return;
       const id = btn.dataset.mcpDelId;
       if (!id) return;
       try {
@@ -30111,7 +31169,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     successNotice?: string
   ): Promise<boolean> => {
     const cur = modal;
-    if (cur.kind !== "brain" || cur.saving) return false;
+    if (cur.kind !== "settings" || cur.saving) return false;
     cur.saving = true;
     cur.error = undefined;
     rerenderPreservingScroll();
@@ -30121,6 +31179,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         enabled: cur.gwEnabledDraft,
         port: Math.max(1024, Math.min(65535, cur.gwPortDraft || 19735)),
         allowLan: cur.gwAllowLanDraft,
+        mediaEnabled: cur.gwMediaEnabledDraft,
+        minAccountIntervalSecs: Math.max(0, Math.min(600, Math.round(cur.gwMinIntervalDraft || 0))),
+        errorCooldownSecs: Math.max(5, Math.min(3600, Math.round(cur.gwErrorCooldownDraft || 60))),
         apiKey: cur.gwStatus?.apiKey || existingGw?.apiKey || "",
         pools: poolsOverride ?? existingGw?.pools ?? [],
       };
@@ -30134,6 +31195,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         cur.gwEnabledDraft = st.enabled;
         cur.gwPortDraft = st.port;
         cur.gwAllowLanDraft = st.allowLan;
+        cur.gwMediaEnabledDraft = Boolean(st.mediaEnabled);
+        cur.gwMinIntervalDraft = st.minAccountIntervalSecs ?? 0;
+        cur.gwErrorCooldownDraft = st.errorCooldownSecs ?? 60;
         showInlineNotice(successNotice || (regenerateKey ? t("网关密钥已重置") : t("网关配置已保存")));
       }
       return true;
@@ -30147,15 +31211,31 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   };
 
   document.querySelector<HTMLInputElement>("#gw-enabled-checkbox")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.gwEnabledDraft = (ev.currentTarget as HTMLInputElement).checked;
   });
   document.querySelector<HTMLInputElement>("#gw-allow-lan-checkbox")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.gwAllowLanDraft = (ev.currentTarget as HTMLInputElement).checked;
   });
+  document.querySelector<HTMLInputElement>("#gw-media-enabled-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "settings") return;
+    modal.gwMediaEnabledDraft = (ev.currentTarget as HTMLInputElement).checked;
+  });
+  document.querySelector<HTMLInputElement>("#gw-min-interval-input")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "settings") return;
+    const val = Number((ev.currentTarget as HTMLInputElement).value);
+    if (Number.isFinite(val)) modal.gwMinIntervalDraft = Math.max(0, Math.min(600, Math.round(val)));
+  });
+  document.querySelector<HTMLInputElement>("#gw-error-cooldown-input")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "settings") return;
+    const raw = (ev.currentTarget as HTMLInputElement).value.trim();
+    if (!raw) return;
+    const val = Number(raw);
+    if (Number.isFinite(val)) modal.gwErrorCooldownDraft = Math.max(5, Math.min(3600, Math.round(val)));
+  });
   document.querySelector<HTMLInputElement>("#gw-port-input")?.addEventListener("input", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     const val = Number((ev.currentTarget as HTMLInputElement).value);
     if (Number.isFinite(val)) modal.gwPortDraft = Math.round(val);
   });
@@ -30166,18 +31246,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void persistLocalGateway(undefined, true);
   });
   document.querySelector("#gw-toggle-key-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.gwShowKey = !modal.gwShowKey;
     rerenderPreservingScroll();
   });
   document.querySelector("#gw-copy-url-btn")?.addEventListener("click", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     const url = modal.gwStatus?.baseUrl || `http://127.0.0.1:${modal.gwPortDraft || 19735}/v1`;
     void copyTextWithFlash(url, ev.currentTarget as HTMLButtonElement);
     showInlineNotice(t("已复制网关 Base URL"));
   });
   document.querySelector("#gw-copy-key-btn")?.addEventListener("click", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     const key = modal.gwStatus?.apiKey || state.settings.localGateway?.apiKey || "";
     if (!key) {
       showInlineNotice(t("请先点击「保存网关配置」生成密钥"));
@@ -30187,7 +31267,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     showInlineNotice(t("已复制网关 API Key"));
   });
   document.querySelector("#gw-copy-curl-btn")?.addEventListener("click", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     const base = modal.gwStatus?.baseUrl || `http://127.0.0.1:${modal.gwPortDraft || 19735}/v1`;
     const key = modal.gwStatus?.apiKey || state.settings.localGateway?.apiKey || "YOUR_API_KEY";
     const poolAlias = state.settings.localGateway?.pools.find((p) => p.enabled)?.modelAlias || "muse-pool";
@@ -30197,20 +31277,20 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector<HTMLInputElement>("#gw-pool-name-input")?.addEventListener("input", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.gwPoolNameDraft = (ev.currentTarget as HTMLInputElement).value;
   });
   document.querySelector<HTMLInputElement>("#gw-pool-alias-input")?.addEventListener("input", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.gwPoolAliasDraft = (ev.currentTarget as HTMLInputElement).value;
   });
   document.querySelector<HTMLSelectElement>("#gw-pool-strategy-select")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "brain") return;
+    if (modal.kind !== "settings") return;
     modal.gwPoolStrategyDraft = (ev.currentTarget as HTMLSelectElement).value as GatewayRoutingStrategy;
   });
   document.querySelectorAll<HTMLInputElement>("[data-gw-account-key]").forEach((cb) => {
     cb.addEventListener("change", () => {
-      if (modal.kind !== "brain" || modal.saving) return;
+      if (modal.kind !== "settings" || modal.saving) return;
       const k = cb.dataset.gwAccountKey?.trim();
       if (!k) return;
       if (cb.checked) {
@@ -30224,19 +31304,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
   document.querySelector("#gw-pool-select-all-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "brain" || modal.saving) return;
+    if (modal.kind !== "settings" || modal.saving) return;
     modal.gwPoolKeysDraft = state.accounts
       .filter((a) => BRAIN_PROTOCOL_PROVIDERS.has(a.providerId) && a.authState !== "logged_out")
       .map((a) => makeBrainKeyForAccount(a.providerId, a.uuid));
     rerenderPreservingScroll();
   });
   document.querySelector("#gw-pool-clear-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "brain" || modal.saving || modal.gwPoolKeysDraft.length === 0) return;
+    if (modal.kind !== "settings" || modal.saving || modal.gwPoolKeysDraft.length === 0) return;
     modal.gwPoolKeysDraft = [];
     rerenderPreservingScroll();
   });
   document.querySelector("#gw-pool-cancel-edit-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "brain" || modal.saving) return;
+    if (modal.kind !== "settings" || modal.saving) return;
     modal.gwEditingPoolId = null;
     modal.gwPoolNameDraft = "";
     modal.gwPoolAliasDraft = "";
@@ -30247,7 +31327,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
   document.querySelector("#gw-pool-submit-btn")?.addEventListener("click", async () => {
     const cur = modal;
-    if (cur.kind !== "brain" || cur.saving) return;
+    if (cur.kind !== "settings" || cur.saving) return;
     const alias = cur.gwPoolAliasDraft.trim();
     const name = cur.gwPoolNameDraft.trim() || alias;
     if (!alias) {
@@ -30293,7 +31373,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelectorAll<HTMLInputElement>("[data-gw-pool-toggle-id]").forEach((cb) => {
     cb.addEventListener("change", async () => {
-      if (modal.kind !== "brain" || modal.saving) return;
+      if (modal.kind !== "settings" || modal.saving) return;
       const id = cb.dataset.gwPoolToggleId;
       const oldPools = snapshot?.settings.localGateway?.pools ?? [];
       const nextPools = oldPools.map((p) => (p.id === id ? { ...p, enabled: cb.checked } : p));
@@ -30302,7 +31382,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
   document.querySelectorAll<HTMLButtonElement>("[data-gw-pool-edit-id]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      if (modal.kind !== "brain" || modal.saving) return;
+      if (modal.kind !== "settings" || modal.saving) return;
       const id = btn.dataset.gwPoolEditId;
       const pool = snapshot?.settings.localGateway?.pools.find((p) => p.id === id);
       if (!pool) return;
@@ -30317,7 +31397,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
   document.querySelectorAll<HTMLButtonElement>("[data-gw-pool-del-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (modal.kind !== "brain" || modal.saving) return;
+      if (modal.kind !== "settings" || modal.saving) return;
       const id = btn.dataset.gwPoolDelId;
       const nextPools = (snapshot?.settings.localGateway?.pools ?? []).filter((p) => p.id !== id);
       if (modal.gwEditingPoolId === id) {
@@ -30329,7 +31409,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLButtonElement>("[data-gw-pool-test-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const cur = modal;
-      if (cur.kind !== "brain" || cur.gwPoolTestingId) return;
+      if (cur.kind !== "settings" || cur.gwPoolTestingId) return;
       const id = btn.dataset.gwPoolTestId;
       if (!id) return;
       cur.gwPoolTestingId = id;
@@ -30608,7 +31688,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         currentModal.batchResult = null;
         currentModal.saving = true;
         render();
-        const proxyViaRelay = supportsProxy && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : undefined;
+        const relayMode =
+          isMobilePlatform(state.platform) && currentModal.proxyRelayModeDraft === "relay"
+            ? "system"
+            : (currentModal.proxyRelayModeDraft ?? "system");
+        const proxyViaRelay = supportsProxy && !proxyPoolId ? relayMode === "relay" : undefined;
+        const proxySkipSystemProxy = supportsProxy && !proxyPoolId ? relayMode === "none" : undefined;
+        const proxyRelayUrl =
+          proxyViaRelay ? (currentModal.proxyRelayUrlDraft ?? "").trim() || undefined : undefined;
         let done = false;
         try {
           const res = await invoke<BatchImportAccountsUiResult & { snapshot: ManagerSnapshot }>(
@@ -30621,6 +31708,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
               proxyPoolId: proxyPoolId || undefined,
               proxyPoolNodeId: proxyPoolNodeId || undefined,
               proxyViaRelay,
+              proxyRelayUrl,
+              proxySkipSystemProxy,
             }
           );
           snapshot = res.snapshot;
@@ -30655,7 +31744,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       let saved = false;
       try {
         const rawCookies = (currentModal.cookieDraft ?? "").trim();
-        const proxyViaRelay = supportsProxy && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : undefined;
+        const relayMode =
+          isMobilePlatform(state.platform) && currentModal.proxyRelayModeDraft === "relay"
+            ? "system"
+            : (currentModal.proxyRelayModeDraft ?? "system");
+        const proxyViaRelay = supportsProxy && !proxyPoolId ? relayMode === "relay" : undefined;
+        const proxySkipSystemProxy = supportsProxy && !proxyPoolId ? relayMode === "none" : undefined;
+        const proxyRelayUrl =
+          supportsProxy && !proxyPoolId
+            ? proxyViaRelay
+              ? (currentModal.proxyRelayUrlDraft ?? "").trim()
+              : ""
+            : undefined;
         saved = currentModal.kind === "add"
           ? await callCommand("add_account", {
             providerId: currentModal.providerId,
@@ -30666,6 +31766,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             proxyPoolId: proxyPoolId || undefined,
             proxyPoolNodeId: proxyPoolNodeId || undefined,
             proxyViaRelay,
+            proxyRelayUrl: proxyRelayUrl || undefined,
+            proxySkipSystemProxy,
           })
           : await callCommand("rename_account", {
             providerId: currentModal.account.providerId,
@@ -30676,6 +31778,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             proxyPoolId: supportsProxy ? proxyPoolId ?? "" : undefined,
             proxyPoolNodeId: supportsProxy ? proxyPoolNodeId ?? "" : undefined,
             proxyViaRelay,
+            proxyRelayUrl,
+            proxySkipSystemProxy,
           });
         if (
           saved &&
@@ -30782,6 +31886,165 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           } catch (bridgeErr) {
             currentModal.error = String(bridgeErr);
             saved = false;
+          }
+        }
+        if (saved && !isMobilePlatform(state.platform)) {
+          const prevCu = snapshot?.settings.computerUse;
+          const nextBlocklist = currentModal.cuBlocklistDraft
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const prevBlocklist = prevCu?.appBlocklist ?? [
+            "Keychain Access",
+            "1Password",
+            "Bitwarden",
+            "Passwords",
+            "System Settings",
+          ];
+          const cuChanged =
+            Boolean(currentModal.cuEnabledDraft) !== Boolean(prevCu?.enabled) ||
+            currentModal.cuApprovalModeDraft !== (prevCu?.approvalMode ?? "auto_gui_ask_shell") ||
+            currentModal.cuMaxStepsDraft !== (prevCu?.maxSteps ?? 0) ||
+            Boolean(currentModal.cuAllowRemoteControlDraft) !== Boolean(prevCu?.allowRemoteControl) ||
+            Boolean(currentModal.cuSerializeShellFileDraft) !== Boolean(prevCu?.serializeShellAndFile) ||
+            nextBlocklist.join("\n") !== prevBlocklist.join("\n");
+          if (cuChanged) {
+            try {
+              snapshot = await invoke<ManagerSnapshot>("update_computer_use_settings", {
+                settings: {
+                  enabled: currentModal.cuEnabledDraft,
+                  approvalMode: currentModal.cuApprovalModeDraft,
+                  maxSteps: currentModal.cuMaxStepsDraft,
+                  appBlocklist: nextBlocklist,
+                  appAllowlist: prevCu?.appAllowlist ?? [],
+                  allowRemoteControl: currentModal.cuAllowRemoteControlDraft,
+                  serializeShellAndFile: currentModal.cuSerializeShellFileDraft,
+                  localBrainAgentId: prevCu?.localBrainAgentId ?? null,
+                  localBrainAgentKeys: prevCu?.localBrainAgentKeys ?? [],
+                },
+              });
+              const builtinBrain = (snapshot?.externalAgents ?? []).find(
+                (a) => a.id === BUILTIN_BRAIN_AGENT_ID
+              );
+              if (
+                builtinBrain &&
+                Boolean(builtinBrain.enableComputerUse) !== Boolean(currentModal.cuEnabledDraft)
+              ) {
+                await callCommand("upsert_external_agent", {
+                  id: builtinBrain.id,
+                  kind: builtinBrain.kind,
+                  name: builtinBrain.name,
+                  baseUrl: builtinBrain.baseUrl,
+                  apiKey: builtinBrain.apiKey,
+                  model: builtinBrain.model,
+                  command: builtinBrain.command,
+                  args: builtinBrain.args,
+                  workdir: builtinBrain.workdir ?? null,
+                  providerPreset: builtinBrain.providerPreset ?? null,
+                  supportsVision: Boolean(builtinBrain.supportsVision),
+                  enableComputerUse: Boolean(currentModal.cuEnabledDraft),
+                });
+              }
+            } catch (cuErr) {
+              currentModal.error = String(cuErr);
+              saved = false;
+            }
+          }
+        }
+        if (saved && !isMobilePlatform(state.platform)) {
+          const prevMcp = snapshot?.settings.localMcp;
+          const nextMcpPort = Math.max(1024, Math.min(65535, currentModal.localMcpPortDraft || 19732));
+          const mcpChanged =
+            Boolean(currentModal.localMcpEnabledDraft) !== Boolean(prevMcp?.enabled) ||
+            nextMcpPort !== (prevMcp?.port ?? 19732);
+          if (mcpChanged) {
+            try {
+              const mcpSt = await invoke<LocalMcpStatus>("update_local_mcp_server", {
+                enabled: currentModal.localMcpEnabledDraft,
+                port: nextMcpPort,
+                regenerateToken: false,
+              });
+              currentModal.localMcpStatus = mcpSt;
+              currentModal.localMcpEnabledDraft = mcpSt.enabled;
+              currentModal.localMcpPortDraft = mcpSt.port;
+              snapshot = await invoke<ManagerSnapshot>("get_manager_state");
+            } catch (mcpErr) {
+              currentModal.error = String(mcpErr);
+              saved = false;
+            }
+          }
+        }
+        if (saved && !isMobilePlatform(state.platform) && hasProExtensions()) {
+          const existingGw = snapshot?.settings.localGateway;
+          const nextPools: LocalGatewayPool[] = [...(existingGw?.pools ?? [])];
+          const hasPendingPoolDraft = currentModal.gwPoolKeysDraft.length > 0;
+          if (hasPendingPoolDraft) {
+            const explicitAlias = currentModal.gwPoolAliasDraft.trim();
+            let draftAlias = explicitAlias || currentModal.gwPoolNameDraft.trim() || "muse-pool";
+            if (!explicitAlias && !currentModal.gwEditingPoolId) {
+              const usedAliases = new Set(nextPools.map((p) => p.modelAlias.toLowerCase()));
+              if (usedAliases.has(draftAlias.toLowerCase())) {
+                let seq = 2;
+                while (usedAliases.has(`${draftAlias}-${seq}`.toLowerCase())) seq += 1;
+                draftAlias = `${draftAlias}-${seq}`;
+              }
+            }
+            const draftName = currentModal.gwPoolNameDraft.trim() || draftAlias;
+            const editIdx = currentModal.gwEditingPoolId
+              ? nextPools.findIndex((p) => p.id === currentModal.gwEditingPoolId)
+              : -1;
+            const nextPool: LocalGatewayPool = {
+              id: currentModal.gwEditingPoolId || `pool-${Date.now().toString(36)}`,
+              name: draftName,
+              modelAlias: draftAlias,
+              enabled: editIdx >= 0 ? nextPools[editIdx].enabled : true,
+              strategy: currentModal.gwPoolStrategyDraft,
+              accountKeys: [...currentModal.gwPoolKeysDraft],
+            };
+            if (editIdx >= 0) {
+              nextPools[editIdx] = nextPool;
+            } else {
+              nextPools.push(nextPool);
+            }
+          }
+          const nextGwCfg: LocalGatewayConfig = {
+            enabled: currentModal.gwEnabledDraft,
+            port: Math.max(1024, Math.min(65535, currentModal.gwPortDraft || 19735)),
+            allowLan: currentModal.gwAllowLanDraft,
+            mediaEnabled: currentModal.gwMediaEnabledDraft,
+            minAccountIntervalSecs: Math.max(0, Math.min(600, Math.round(currentModal.gwMinIntervalDraft || 0))),
+            errorCooldownSecs: Math.max(5, Math.min(3600, Math.round(currentModal.gwErrorCooldownDraft || 60))),
+            apiKey: currentModal.gwStatus?.apiKey || existingGw?.apiKey || "",
+            pools: nextPools,
+          };
+          const gwChanged =
+            hasPendingPoolDraft ||
+            nextGwCfg.enabled !== Boolean(existingGw?.enabled) ||
+            nextGwCfg.port !== (existingGw?.port ?? 19735) ||
+            nextGwCfg.allowLan !== Boolean(existingGw?.allowLan) ||
+            nextGwCfg.mediaEnabled !== Boolean(existingGw?.mediaEnabled) ||
+            nextGwCfg.minAccountIntervalSecs !== (existingGw?.minAccountIntervalSecs ?? 0) ||
+            nextGwCfg.errorCooldownSecs !== (existingGw?.errorCooldownSecs ?? 60) ||
+            (currentModal.tab === "gateway" && nextGwCfg.enabled && !nextGwCfg.apiKey);
+          if (gwChanged) {
+            try {
+              const st = await invoke<LocalGatewayStatus>("plugin:pro|update_local_gateway_config", {
+                config: nextGwCfg,
+                regenerateKey: false,
+              });
+              currentModal.gwStatus = st;
+              if (hasPendingPoolDraft) {
+                currentModal.gwEditingPoolId = null;
+                currentModal.gwPoolNameDraft = "";
+                currentModal.gwPoolAliasDraft = "";
+                currentModal.gwPoolStrategyDraft = "round_robin";
+                currentModal.gwPoolKeysDraft = [];
+              }
+              snapshot = await invoke<ManagerSnapshot>("get_manager_state");
+            } catch (gwErr) {
+              currentModal.error = String(gwErr);
+              saved = false;
+            }
           }
         }
       } finally {
@@ -31033,6 +32296,34 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#open-dashboard-btn")?.addEventListener("click", () => {
     void openDashboardModal();
+  });
+  document.querySelector("#open-muse-network-btn")?.addEventListener("click", () => {
+    const museAccs = state.accounts.filter((a) => a.providerId === "muse");
+    const onlineMuse = museAccs.filter((a) => a.authState === "authenticated");
+    const pool = onlineMuse.length > 0 ? onlineMuse : museAccs;
+    const validIds = new Set(pool.map((a) => a.uuid));
+    const hostUuid =
+      museNetDraftState.hostUuid && validIds.has(museNetDraftState.hostUuid)
+        ? museNetDraftState.hostUuid
+        : pool[0]?.uuid ?? "";
+    const targetUuid =
+      museNetDraftState.targetUuid && validIds.has(museNetDraftState.targetUuid)
+        ? museNetDraftState.targetUuid
+        : pool[1]?.uuid ?? pool[0]?.uuid ?? "";
+    const savedPeers = museNetDraftState.peerUuids.filter((u) => validIds.has(u) && u !== hostUuid);
+    const peerUuids =
+      savedPeers.length > 0
+        ? savedPeers
+        : pool.filter((a) => a.uuid !== hostUuid).map((a) => a.uuid);
+    const peerCursor = Math.min(museNetDraftState.peerCursor, peerUuids.length);
+    void setModal({
+      kind: "muse-network",
+      inviteUrl: museNetDraftState.inviteUrl,
+      targetUuid,
+      hostUuid,
+      peerUuids,
+      peerCursor,
+    });
   });
   document.querySelector("#open-custom-provider-btn")?.addEventListener("click", () => {
     void openCustomProviderModal();
@@ -31572,6 +32863,143 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  const openMuseNetAccount = async (uuid: string, url?: string, recordHostUuid?: string) => {
+    const cur = modal;
+    if (!uuid) return;
+    if (cur.kind === "muse-network") {
+      cur.busy = true;
+      cur.error = undefined;
+      render();
+    }
+    try {
+      const cleanUrl = (url || "").trim();
+      const nextSnap = await invoke<ManagerSnapshot>("open_muse_network_url", {
+        uuid,
+        url: cleanUrl || null,
+      });
+      if (cleanUrl && cleanUrl !== "https://muse.ai/network") {
+        const hostAcc = recordHostUuid
+          ? state.accounts.find((a) => a.providerId === "muse" && a.uuid === recordHostUuid)
+          : undefined;
+        const targetAcc = state.accounts.find((a) => a.providerId === "muse" && a.uuid === uuid);
+        appendMuseNetworkLink({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          hostUuid: recordHostUuid || "",
+          hostLabel: hostAcc ? localizeAccountAlias(hostAcc.alias) : "",
+          targetUuid: uuid,
+          targetLabel: targetAcc ? localizeAccountAlias(targetAcc.alias) : uuid.slice(0, 8),
+          url: cleanUrl,
+          createdAtMs: Date.now(),
+        });
+      }
+      if (cur.kind === "muse-network") {
+        museNetDraftState.inviteUrl = cur.inviteUrl;
+        museNetDraftState.hostUuid = cur.hostUuid;
+        museNetDraftState.targetUuid = cur.targetUuid;
+        museNetDraftState.peerUuids = [...cur.peerUuids];
+        museNetDraftState.peerCursor = cur.peerCursor;
+      }
+      snapshot = nextSnap;
+      desktopTab = "chats";
+      viewMode = "provider";
+      clearUnreadForTarget(unreadKeyForAccount("muse", uuid));
+      await setModal({ kind: "none" });
+    } catch (err) {
+      if (modal === cur && cur.kind === "muse-network") {
+        cur.busy = false;
+        cur.error = String(err);
+        render();
+      }
+    }
+  };
+  document.querySelector<HTMLInputElement>("#muse-net-url-input")?.addEventListener("input", (ev) => {
+    if (modal.kind !== "muse-network") return;
+    const val = (ev.currentTarget as HTMLInputElement).value;
+    modal.inviteUrl = val;
+    modal.peerCursor = 0;
+    museNetDraftState.inviteUrl = val;
+    museNetDraftState.peerCursor = 0;
+    const nextPeerBtn = document.querySelector<HTMLButtonElement>("#muse-net-next-peer-btn");
+    if (nextPeerBtn) {
+      const hostId = modal.hostUuid;
+      const validPeers = modal.peerUuids.filter((u) => u !== hostId);
+      nextPeerBtn.disabled = Boolean(modal.busy) || validPeers.length === 0 || !val.trim();
+      nextPeerBtn.textContent = t("逐号打开确认 ({0}/{1})", "0", String(validPeers.length));
+    }
+  });
+  document.querySelector("#muse-net-paste-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "muse-network") return;
+    try {
+      const txt = (await navigator.clipboard.readText()).trim();
+      if (txt) {
+        modal.inviteUrl = txt;
+        modal.peerCursor = 0;
+        modal.error = undefined;
+        render();
+      }
+    } catch {
+      modal.error = t("无法读取剪贴板，请手动粘贴链接");
+      render();
+    }
+  });
+  document.querySelector<HTMLSelectElement>("#muse-net-target-select")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "muse-network") return;
+    modal.targetUuid = (ev.currentTarget as HTMLSelectElement).value;
+  });
+  document.querySelector("#muse-net-open-target-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "muse-network") return;
+    void openMuseNetAccount(modal.targetUuid, modal.inviteUrl);
+  });
+  document.querySelector<HTMLSelectElement>("#muse-net-host-select")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "muse-network") return;
+    modal.hostUuid = (ev.currentTarget as HTMLSelectElement).value;
+    modal.peerCursor = 0;
+    render();
+  });
+  document.querySelector("#muse-net-open-host-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "muse-network") return;
+    void openMuseNetAccount(modal.hostUuid, "https://muse.ai/network");
+  });
+  document.querySelectorAll<HTMLInputElement>("[data-muse-net-peer-uuid]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      if (modal.kind !== "muse-network") return;
+      const uid = cb.dataset.museNetPeerUuid || "";
+      if (!uid) return;
+      if (cb.checked) {
+        if (!modal.peerUuids.includes(uid)) modal.peerUuids.push(uid);
+      } else {
+        modal.peerUuids = modal.peerUuids.filter((u) => u !== uid);
+      }
+      modal.peerCursor = Math.min(modal.peerCursor, modal.peerUuids.length);
+      render();
+    });
+  });
+  document.querySelector("#muse-net-next-peer-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "muse-network") return;
+    const hostUuid = modal.hostUuid;
+    const validPeers = modal.peerUuids.filter((u) => u !== hostUuid);
+    if (validPeers.length === 0) return;
+    const idx = modal.peerCursor < validPeers.length ? modal.peerCursor : 0;
+    const nextUuid = validPeers[idx];
+    modal.peerCursor = idx + 1;
+    void openMuseNetAccount(nextUuid, modal.inviteUrl, modal.hostUuid);
+  });
+  document.querySelectorAll<HTMLElement>("[data-muse-net-direct-uuid]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const uid = btn.dataset.museNetDirectUuid || "";
+      if (!uid) return;
+      void openMuseNetAccount(uid, "https://muse.ai/network");
+    });
+  });
+  document.querySelectorAll<HTMLElement>("[data-muse-net-del-link]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.museNetDelLink || "";
+      if (!id) return;
+      deleteMuseNetworkLink(id);
+      render();
+    });
+  });
+
   document.querySelectorAll<HTMLElement>("[data-jump-hit-group]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const gid = btn.dataset.jumpHitGroup;
@@ -31721,10 +33149,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         await openSettingsModal("appearance");
       } else if (act === "cycle-theme") {
         cycleThemeMode();
-      } else if (act === "open-community") {
-        await openCommunityModal(false);
-      } else if (act === "open-sponsor") {
-        await setModal({ kind: "sponsor" });
+      } else if (act === "open-github") {
+        await invoke("open_external_url", { url: PROJECT_GITHUB_URL }).catch(() => {});
       } else if (act && snapshot && !isMobilePlatform(snapshot.platform)) {
         const extCtx = buildDesktopExtensionContext(snapshot);
         for (const ext of getDesktopExtensions()) {
@@ -31807,8 +33233,6 @@ function brainModalVisualSignature(s: ManagerSnapshot): string {
       e.model,
       e.hostDeviceId ?? "",
     ]),
-    mcpServers: (s.settings.mcpServers ?? []).map((m) => [m.id, m.name, m.enabled, m.transport]),
-    remoteControlSyncAllowed: Boolean(s.remoteControlSyncAllowed),
   });
 }
 
@@ -31853,6 +33277,7 @@ const INPUT_FORM_MODAL_KINDS: ReadonlySet<ModalMode["kind"]> = new Set([
   "group-knowledge",
   "note-editor",
   "welfare",
+  "muse-network",
 ]);
 
 function patchSyncModalStatusInPlace(nextSnap: ManagerSnapshot): boolean {
@@ -31924,6 +33349,13 @@ function shouldDeferStateChangedWhileModalOpen(
 ): boolean {
   if (suppressStateChangedRenderDuringSetModal) return true;
   if (modal.kind === "none") return false;
+  if (
+    modal.kind === "sponsors" &&
+    prevSnapshot &&
+    Boolean(prevSnapshot.cloudAccount?.loggedIn) === Boolean(nextSnapshot.cloudAccount?.loggedIn)
+  ) {
+    return true;
+  }
   if (
     modal.kind === "group" &&
     !modal.saving &&
@@ -32920,19 +34352,17 @@ async function bootstrap(): Promise<void> {
   }
   render();
   (window as unknown as { __maamAppMounted?: boolean }).__maamAppMounted = true;
-  if (!isMobilePlatform(snapshot.platform)) {
+  requestAnimationFrame(() => {
     requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        const shell =
-          document.querySelector<HTMLElement>(".desktop-shell") ??
-          document.getElementById("app");
-        const rect = shell?.getBoundingClientRect();
-        if (rect && rect.width > 100 && rect.height > 100) {
-          void invoke<void>("mark_manager_ui_painted").catch(() => {});
-        }
-      });
+      const shell =
+        document.querySelector<HTMLElement>(".desktop-shell, .mobile-shell") ??
+        document.getElementById("app");
+      const rect = shell?.getBoundingClientRect();
+      if (rect && rect.width > 100 && rect.height > 100) {
+        void invoke<void>("mark_manager_ui_painted").catch(() => {});
+      }
     });
-  }
+  });
   syncDesktopLeftPaneWidthToBackend(true);
   scheduleDesktopLayoutSyncAfterZoom();
   void (async () => {
@@ -33146,6 +34576,8 @@ async function bootstrap(): Promise<void> {
   window.addEventListener("online", () => {
     void maybeAutoCheckForUpdates();
     triggerSilentSelfHostedPull();
+    lastWelfareFocusRefreshAt = Date.now();
+    void refreshWelfareData(false, true);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
@@ -33158,6 +34590,10 @@ async function bootstrap(): Promise<void> {
       }
       void maybeAutoCheckForUpdates();
       triggerSilentSelfHostedPull();
+      if (Date.now() - lastWelfareFocusRefreshAt > 60 * 1000) {
+        lastWelfareFocusRefreshAt = Date.now();
+        void refreshWelfareData(false, true);
+      }
     }
   });
   } catch (err) {

@@ -130,6 +130,8 @@
     "allow-reset-site-adapter-overrides",
     "allow-check-for-updates",
     "allow-download-and-install-update",
+    "allow-apply-frontend-hot-update",
+    "allow-rollback-frontend-hot-update",
     "allow-get-community-qr",
     "allow-get-special-thanks",
     "allow-get-sponsors",
@@ -139,6 +141,7 @@
     "allow-join-lottery",
     "allow-send-account-email-code",
     "allow-bind-account-email",
+    "allow-get-server-turnstile-config",
     "allow-record-telemetry-feature",
     "allow-window-control",
     "allow-open-external-url",
@@ -185,6 +188,7 @@
     "allow-delete-mcp-server",
     "allow-test-mcp-server",
     "allow-pick-local-attachment-files",
-    "allow-stop-group-relay"
+    "allow-stop-group-relay",
+    "allow-open-muse-network-url"
   ]
 }

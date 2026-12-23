@@ -290,6 +290,9 @@ export interface LocalGatewayConfig {
   port: number;
   allowLan: boolean;
   apiKey: string;
+  mediaEnabled?: boolean;
+  minAccountIntervalSecs?: number;
+  errorCooldownSecs?: number;
   pools: LocalGatewayPool[];
 }
 
@@ -300,6 +303,10 @@ export interface LocalGatewayStatus {
   port: number;
   allowLan: boolean;
   apiKey: string;
+  mediaEnabled?: boolean;
+  minAccountIntervalSecs?: number;
+  errorCooldownSecs?: number;
+  coolingAccounts?: number;
   baseUrl: string;
   lanUrls: string[];
   activePools: number;
@@ -437,10 +444,13 @@ export interface AccountRecord {
   providerId: ProviderId;
   uuid: string;
   alias: string;
+  accountEmail?: string | null;
   createdAtMs: number;
   autoAlias: boolean;
   proxyUrl: string | null;
   proxyViaRelay?: boolean;
+  proxyRelayUrl?: string | null;
+  proxySkipSystemProxy?: boolean;
   proxyPoolId?: string | null;
   proxyPoolNodeId?: string | null;
   proxySessionNonce?: string | null;
@@ -890,6 +900,18 @@ export interface UpdateCheckResult {
   filename: string | null;
   size: number | null;
   releasePageUrl: string;
+  minSupportedVersion?: string | null;
+  minVersionEnforceAtMs?: number | null;
+  minVersionNotice?: string | null;
+  forceUpdateRequired?: boolean;
+  graceUpdateRequired?: boolean;
+  hotUpdateAvailable?: boolean;
+  hotUpdateVersion?: string | null;
+  hotUpdateNotes?: string | null;
+  hotUpdateChangedFiles?: number;
+  hotUpdateTotalFiles?: number;
+  hotUpdateChangedBytes?: number;
+  activeHotVersion?: string | null;
 }
 
 export interface UpdateProgressEvent {
@@ -972,6 +994,7 @@ export interface SponsorsPayload {
 
 export interface LotteryPrize {
   name: string;
+  nameEn?: string;
   kind: string;
   value: string;
   count: number;
@@ -981,7 +1004,9 @@ export interface LotteryPrize {
 export interface LotteryRound {
   id: string;
   title: string;
+  titleEn?: string;
   description: string;
+  descriptionEn?: string;
   prizes: LotteryPrize[];
   status: string;
   visibility?: "off" | "admin_only" | "public" | string;
@@ -1021,7 +1046,9 @@ export interface LotteryWinItem {
   id: string;
   roundId: string;
   roundTitle: string;
+  roundTitleEn?: string;
   prizeName: string;
+  prizeNameEn?: string;
   prizeKind: string;
   prizeValue: string;
   rewardCode: string;
@@ -1037,6 +1064,7 @@ export interface LotteryWinItem {
 export interface LotteryPublicWinner {
   usernameMasked: string;
   prizeName: string;
+  prizeNameEn?: string;
   prizeKind: string;
 }
 
@@ -1189,4 +1217,13 @@ export interface DiagnosticSubmitResult {
   logLines: number;
   byteSize: number;
   message: string;
+}
+
+export interface TurnstilePublicConfig {
+  enabled: boolean;
+  siteKey: string;
+  requireEmailCode: boolean;
+  requireRegister: boolean;
+  serverOrigin: string;
+  widgetBaseUrl: string;
 }
