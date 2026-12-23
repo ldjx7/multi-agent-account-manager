@@ -3109,15 +3109,55 @@ fn is_muse_subagent_event(ev: &Value, payload: &Value) -> bool {
   false
 }
 
+/// True only for activity/event codes that actually say an approval is
+/// being requested. Broad substrings such as `egress`, `confirm` or
+/// `permission` also appear in ordinary network/tool activity
+/// (`network_egress`, `confirm_delivery`, `permission_denied`, ...);
+/// treating those as an unmatched approval card made group members
+/// fall into the red "interactive confirmation not exposed" fallback
+/// even when no approval was pending (issue #95). A concrete
+/// `approval_id` or a real pending approval from `egress.approvals`
+/// remains the strong signal at the call sites; this classifier only
+/// decides whether a bare code is approval-like at all.
 fn is_muse_approval_activity(code: &str) -> bool {
-  let low = code.to_ascii_lowercase();
-  low.contains("approv")
-    || low.contains("permission")
-    || low.contains("consent")
-    || low.contains("confirm")
-    || low.contains("egress")
-    || low.contains("requires_action")
-    || low.contains("action_required")
+  // Normalize to underscore-delimited lowercase segments so that
+  // `approval.requested`, `approval-requested` and
+  // `approval_requested` are the same phrase, while segment
+  // boundaries keep `approval_resolved` from matching `approval`.
+  let mut normalized = String::with_capacity(code.len() + 2);
+  normalized.push('_');
+  let mut last_was_separator = true;
+  for ch in code.chars() {
+    if ch.is_ascii_alphanumeric() {
+      normalized.push(ch.to_ascii_lowercase());
+      last_was_separator = false;
+    } else if !last_was_separator {
+      normalized.push('_');
+      last_was_separator = true;
+    }
+  }
+  if !normalized.ends_with('_') {
+    normalized.push('_');
+  }
+  if normalized == "_approval_" {
+    return true;
+  }
+  [
+    "_approval_required_",
+    "_awaiting_approval_",
+    "_pending_approval_",
+    "_approval_requested_",
+    "_permission_required_",
+    "_consent_required_",
+    "_confirmation_required_",
+    "_user_confirmation_",
+    "_interactive_confirmation_",
+    "_authorization_required_",
+    "_requires_action_",
+    "_action_required_",
+  ]
+  .iter()
+  .any(|phrase| normalized.contains(phrase))
 }
 
 fn normalize_muse_daemon_rel_path(raw: &str) -> Option<String> {
@@ -6453,7 +6493,7 @@ async fn process_muse_event_line(
           .and_then(|v| v.as_str())
           .unwrap_or("")
           .to_ascii_lowercase();
-        if stop_low.contains("approv") || stop_low.contains("requires_action") {
+        if is_muse_approval_activity(&stop_low) {
           state.saw_unmatched_approval_signal = true;
         }
       }
@@ -6654,13 +6694,7 @@ async fn process_muse_event_line(
         && is_muse_terminal_approval_status(&payload_status);
       if !is_terminal_approval_ev
         && !payload_is_terminal
-        && (ev_low.contains("permission")
-          || ev_low.contains("approval")
-          || ev_low.contains("confirm")
-          || ev_low.contains("consent")
-          || ev_low.contains("authorize")
-          || ev_low.contains("egress")
-          || ev_low.contains("requires_action")
+        && (is_muse_approval_activity(&ev_low)
           || payload_hint.is_some()
           || embedded_ap.is_some())
       {
@@ -10738,6 +10772,46 @@ pub(crate) async fn read_muse_space_html(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn approval_activity_classifier_rejects_broad_activity_codes() {
+    // Ordinary network/tool activity must not look like an unmatched
+    // approval card (issue #95).
+    for code in [
+      "egress",
+      "network_egress",
+      "egress_allowed",
+      "confirm_delivery",
+      "confirmation_sent",
+      "permission_denied",
+      "approval_resolved",
+      "approved",
+      "consent_recorded",
+      "tool.egress",
+      "message.confirmation",
+      "",
+    ] {
+      assert!(!is_muse_approval_activity(code), "code={code}");
+    }
+    // Codes that really request an approval still match, across
+    // separator styles.
+    for code in [
+      "approval",
+      "approval_required",
+      "awaiting_approval",
+      "pending_approval",
+      "permission_required",
+      "consent_required",
+      "confirmation_required",
+      "requires_action",
+      "action_required",
+      "approval.requested",
+      "interactive_confirmation_required",
+      "muse.approval-required",
+    ] {
+      assert!(is_muse_approval_activity(code), "code={code}");
+    }
+  }
 
   #[test]
   fn pb_codec_roundtrip_and_noise_pattern_valid() {
