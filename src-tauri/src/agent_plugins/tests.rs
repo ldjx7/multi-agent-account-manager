@@ -256,6 +256,7 @@ fn load_bundled_gemini_plugin_package() {
 
   let script = String::from_utf8(extracted.raw_files.get("protocol.js").unwrap().clone()).unwrap();
   let hooks = sandbox::validate_codec_script(&script).unwrap();
+  assert!(hooks.send_message);
   assert!(hooks.build_check_auth_request);
   assert!(hooks.parse_check_auth_response);
   assert!(hooks.build_send_request);
@@ -275,8 +276,155 @@ fn load_bundled_gemini_plugin_package() {
     &ProviderId::from_plugin_id("community.gemini").unwrap()
   )
   .is_some());
-  assert!(is_protocol_capable(
+  assert!(crate::agent_backend::is_plugin_protocol_capable(
     &ProviderId::from_plugin_id("community.gemini").unwrap()
   ));
   let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[tokio::test]
+async fn gemini_multistep_send_message_refreshes_and_retries() {
+  let script_path =
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/community.gemini/protocol.js");
+  let script = fs::read_to_string(script_path).unwrap();
+
+  let ctx = serde_json::json!({
+    "prompt": "hello gemini",
+    "threadId": "",
+    "model": "default",
+    "settings": { "language": "zh-CN", "showThoughts": true },
+    "kv": {}
+  });
+
+  let step1_val = sandbox::invoke_hook_json(
+    script.clone(),
+    "sendMessage",
+    vec![serde_json::json!({ "ctx": ctx, "state": null, "response": null })],
+  )
+  .await
+  .unwrap()
+  .unwrap();
+  let step1: sandbox::CodecStepAction = serde_json::from_value(step1_val).unwrap();
+  let state1 = match step1 {
+    sandbox::CodecStepAction::Request { request, state, .. } => {
+      assert!(request.url.contains("gemini.google.com/app"));
+      state
+    }
+    other => panic!("expected Request step, got {:?}", other),
+  };
+
+  let auth_html = r#"<html><script>window.WIZ_global_data = {"SNlM0e":"tok_abc","cfb2h":"bl_v1","FdrFJe":"fsid_99"};</script></html>"#;
+  let step2_val = sandbox::invoke_hook_json(
+    script.clone(),
+    "sendMessage",
+    vec![serde_json::json!({
+      "ctx": ctx,
+      "state": state1,
+      "response": { "status": 200, "finalUrl": "https://gemini.google.com/app", "headers": {}, "text": auth_html }
+    })],
+  )
+  .await
+  .unwrap()
+  .unwrap();
+  let step2: sandbox::CodecStepAction = serde_json::from_value(step2_val).unwrap();
+  let state2 = match step2 {
+    sandbox::CodecStepAction::Stream {
+      request,
+      state,
+      kv_set,
+    } => {
+      assert!(request.url.contains("StreamGenerate"));
+      assert!(request.url.contains("bl=bl_v1"));
+      assert_eq!(kv_set.get("snlm0e").map(String::as_str), Some("tok_abc"));
+      state
+    }
+    other => panic!("expected Stream step, got {:?}", other),
+  };
+
+  let step3_retry_val = sandbox::invoke_hook_json(
+    script.clone(),
+    "sendMessage",
+    vec![serde_json::json!({
+      "ctx": ctx,
+      "state": state2,
+      "response": { "status": 400, "text": "bad token", "isStream": true }
+    })],
+  )
+  .await
+  .unwrap()
+  .unwrap();
+  let step3_retry: sandbox::CodecStepAction = serde_json::from_value(step3_retry_val).unwrap();
+  let state3 = match step3_retry {
+    sandbox::CodecStepAction::Request { state, .. } => {
+      assert_eq!(state["retried"], serde_json::json!(true));
+      state
+    }
+    other => panic!("expected retry Request step, got {:?}", other),
+  };
+
+  let step4_val = sandbox::invoke_hook_json(
+    script.clone(),
+    "sendMessage",
+    vec![serde_json::json!({
+      "ctx": ctx,
+      "state": state3,
+      "response": { "status": 200, "finalUrl": "https://gemini.google.com/app", "headers": {}, "text": auth_html }
+    })],
+  )
+  .await
+  .unwrap()
+  .unwrap();
+  let state4 = match serde_json::from_value::<sandbox::CodecStepAction>(step4_val).unwrap() {
+    sandbox::CodecStepAction::Stream { state, .. } => state,
+    other => panic!("expected retry Stream step, got {:?}", other),
+  };
+
+  let step5_val = sandbox::invoke_hook_json(
+    script.clone(),
+    "sendMessage",
+    vec![serde_json::json!({
+      "ctx": ctx,
+      "state": state4,
+      "response": {
+        "status": 200,
+        "text": "final answer",
+        "thinking": "step thought",
+        "threadId": "c_123456",
+        "mediaUrls": ["https://lh3.googleusercontent.com/x.png"],
+        "isStream": true
+      }
+    })],
+  )
+  .await
+  .unwrap()
+  .unwrap();
+  match serde_json::from_value::<sandbox::CodecStepAction>(step5_val).unwrap() {
+    sandbox::CodecStepAction::Done { result, .. } => {
+      assert_eq!(result.text.as_deref(), Some("final answer"));
+      assert_eq!(result.thinking.as_deref(), Some("step thought"));
+      assert_eq!(result.thread_id.as_deref(), Some("c_123456"));
+      assert_eq!(
+        result.media_urls,
+        vec!["https://lh3.googleusercontent.com/x.png".to_string()]
+      );
+    }
+    other => panic!("expected Done step, got {:?}", other),
+  }
+
+  let step_fail_val = sandbox::invoke_hook_json(
+    script,
+    "sendMessage",
+    vec![serde_json::json!({
+      "ctx": ctx,
+      "state": state4,
+      "response": { "status": 400, "text": "still bad", "isStream": true }
+    })],
+  )
+  .await
+  .unwrap()
+  .unwrap();
+  match serde_json::from_value::<sandbox::CodecStepAction>(step_fail_val).unwrap() {
+    sandbox::CodecStepAction::Error { code, .. } => assert_eq!(code, "HTTP_ERROR"),
+    other => panic!("expected Error after exhausted retry, got {:?}", other),
+  }
 }

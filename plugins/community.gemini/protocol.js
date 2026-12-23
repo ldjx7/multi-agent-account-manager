@@ -126,15 +126,35 @@ function resolveThreadTuple(ctx) {
   return ["c_" + hex, "", ""];
 }
 
-function buildSendRequest(ctx) {
-  const kv = (ctx && ctx.kv) || {};
+function hasFreshSnlm0e(kv) {
+  const snlm0e = String((kv && kv.snlm0e) || "").trim();
+  const updatedAt = Number((kv && kv.snlm0eUpdatedAt) || 0);
+  if (!snlm0e || !updatedAt) return false;
+  return codec.nowMs() - updatedAt <= SNLM0E_TTL_MS;
+}
+
+function mergeKv(baseKv, patchKv) {
+  const out = {};
+  if (baseKv && typeof baseKv === "object") {
+    const keys = Object.keys(baseKv);
+    for (let i = 0; i < keys.length; i++) {
+      out[keys[i]] = baseKv[keys[i]];
+    }
+  }
+  if (patchKv && typeof patchKv === "object") {
+    const keys = Object.keys(patchKv);
+    for (let i = 0; i < keys.length; i++) {
+      out[keys[i]] = patchKv[keys[i]];
+    }
+  }
+  return out;
+}
+
+function buildGeminiStreamRequest(ctx, kvOverride) {
+  const kv = mergeKv((ctx && ctx.kv) || {}, kvOverride);
   const settings = (ctx && ctx.settings) || {};
   const snlm0e = String(kv.snlm0e || "").trim();
-  const updatedAt = Number(kv.snlm0eUpdatedAt || 0);
   const now = codec.nowMs();
-  if (!snlm0e || !updatedAt || now - updatedAt > SNLM0E_TTL_MS) {
-    return { refreshAuth: true };
-  }
 
   let reqid = parseInt(kv.reqid || "0", 10);
   if (!reqid || isNaN(reqid)) {
@@ -152,7 +172,7 @@ function buildSendRequest(ctx) {
   queryParts.push("rt=c");
 
   const tuple = resolveThreadTuple(ctx);
-  const innerPayload = JSON.stringify([[String(ctx.prompt || "")], null, tuple]);
+  const innerPayload = JSON.stringify([[String((ctx && ctx.prompt) || "")], null, tuple]);
   const fReq = JSON.stringify([null, innerPayload]);
   const body =
     "f.req=" + encodeURIComponent(fReq) + "&at=" + encodeURIComponent(snlm0e) + "&";
@@ -166,7 +186,7 @@ function buildSendRequest(ctx) {
     "Accept-Language": lang + ",en;q=0.9"
   };
 
-  const model = String(settings.model || ctx.model || "default").trim();
+  const model = String(settings.model || (ctx && ctx.model) || "default").trim();
   if (model && model !== "default" && MODEL_HEADERS[model]) {
     headers["x-goog-ext-525001261-jspb"] = MODEL_HEADERS[model];
   }
@@ -181,6 +201,105 @@ function buildSendRequest(ctx) {
     kvSet: {
       reqid: String(reqid)
     }
+  };
+}
+
+function buildSendRequest(ctx) {
+  const kv = (ctx && ctx.kv) || {};
+  if (!hasFreshSnlm0e(kv)) {
+    return { refreshAuth: true };
+  }
+  return buildGeminiStreamRequest(ctx, null);
+}
+
+function sendMessage(input) {
+  const ctx = (input && input.ctx) || {};
+  const state = input && input.state && typeof input.state === "object" ? input.state : {};
+  const response = input ? input.response : null;
+
+  if (!state.phase) {
+    if (!hasFreshSnlm0e(ctx.kv)) {
+      return {
+        type: "request",
+        request: buildCheckAuthRequest(ctx),
+        state: { phase: "refresh_auth", retried: false }
+      };
+    }
+    return {
+      type: "stream",
+      request: buildGeminiStreamRequest(ctx, null),
+      state: { phase: "stream", retried: false }
+    };
+  }
+
+  if (state.phase === "refresh_auth") {
+    const authRes = parseCheckAuthResponse(response || {});
+    if (!authRes || !authRes.authenticated) {
+      return {
+        type: "error",
+        code: "NEEDS_AUTH",
+        needsAuth: true,
+        message: (authRes && authRes.needsAuth) || "Gemini 登录态已失效，请重新登录"
+      };
+    }
+    const kvPatch = authRes.kvSet || {};
+    return {
+      type: "stream",
+      request: buildGeminiStreamRequest(ctx, kvPatch),
+      kvSet: kvPatch,
+      state: { phase: "stream", retried: Boolean(state.retried) }
+    };
+  }
+
+  if (state.phase === "stream") {
+    const resp = response || {};
+    if (resp.needsAuth && !resp.text) {
+      return {
+        type: "error",
+        code: "NEEDS_AUTH",
+        needsAuth: true,
+        message: String(resp.needsAuth)
+      };
+    }
+    if ((resp.status === 400 || resp.retryAfterRefresh) && !state.retried) {
+      return {
+        type: "request",
+        request: buildCheckAuthRequest(ctx),
+        state: { phase: "refresh_auth", retried: true }
+      };
+    }
+    if (resp.status >= 400) {
+      return {
+        type: "error",
+        code: "HTTP_ERROR",
+        message: "Gemini 接口返回 HTTP " + resp.status + ": " + String(resp.text || "").slice(0, 180)
+      };
+    }
+    if (resp.error && !resp.text) {
+      return {
+        type: "error",
+        code: "PLUGIN_ERROR",
+        message: String(resp.error)
+      };
+    }
+    const result = {
+      text: String(resp.text || "")
+    };
+    if (resp.thinking) result.thinking = String(resp.thinking);
+    if (resp.threadId) result.threadId = String(resp.threadId);
+    if (Array.isArray(resp.mediaUrls) && resp.mediaUrls.length > 0) {
+      result.mediaUrls = resp.mediaUrls;
+    }
+    return {
+      type: "done",
+      result: result
+    };
+  }
+
+  return {
+    type: "error",
+    code: "INVALID_STATE",
+    message: "未知的 Gemini 协议状态: " + String(state.phase)
   };
 }
 
@@ -436,6 +555,7 @@ function parseResponse(resp, ctx) {
 }
 
 module.exports = {
+  sendMessage: sendMessage,
   buildCheckAuthRequest: buildCheckAuthRequest,
   parseCheckAuthResponse: parseCheckAuthResponse,
   buildSendRequest: buildSendRequest,

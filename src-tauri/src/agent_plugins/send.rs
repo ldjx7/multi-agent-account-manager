@@ -725,6 +725,266 @@ pub(crate) fn finalize_protocol_reply(
   })
 }
 
+const MAX_PROTOCOL_STEPS: usize = 8;
+
+fn response_headers_to_map(headers: &reqwest::header::HeaderMap) -> HashMap<String, String> {
+  let mut out = HashMap::new();
+  for (k, v) in headers {
+    if let Ok(s) = v.to_str() {
+      out.insert(k.as_str().to_ascii_lowercase(), s.to_string());
+    }
+  }
+  out
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_multistep_send_message(
+  app_data_dir: &Path,
+  account_uuid: &str,
+  cookie_header: &str,
+  script: &str,
+  prep: &mut PreparedSendContext,
+  effective_prompt: &str,
+  thread_id: Option<&str>,
+  attachments_summary: &str,
+  uploaded_file_ids: &[String],
+  uploaded_file_urls: &[String],
+  progress_tx: &Option<UnboundedSender<String>>,
+) -> ProtocolOutcome<ProtocolReply> {
+  let thread_str = thread_id.unwrap_or("");
+  let mut state = Value::Null;
+  let mut last_response = Value::Null;
+
+  for _step in 0..MAX_PROTOCOL_STEPS {
+    let sandbox_ctx = build_sandbox_ctx_json(
+      &prep.runtime.record.manifest,
+      effective_prompt,
+      thread_str,
+      &prep.model_name,
+      attachments_summary,
+      &prep.api_key,
+      uploaded_file_ids,
+      uploaded_file_urls,
+      &prep.granted_cookies,
+      &prep.kv_map,
+    );
+    let step_input = serde_json::json!({
+      "ctx": sandbox_ctx,
+      "state": state,
+      "response": last_response,
+    });
+    let action_val = match sandbox::invoke_hook_json(
+      script.to_string(),
+      "sendMessage",
+      vec![step_input],
+    )
+    .await
+    {
+      Ok(Some(v)) => v,
+      Ok(None) => {
+        return ProtocolOutcome::FallbackWebView("sendMessage 未返回有效的步骤指令".to_string())
+      }
+      Err(err) => return ProtocolOutcome::FallbackWebView(err),
+    };
+
+    let action: sandbox::CodecStepAction = match serde_json::from_value(action_val) {
+      Ok(a) => a,
+      Err(e) => {
+        return ProtocolOutcome::FallbackWebView(format!("sendMessage 返回步骤格式无效: {e}"))
+      }
+    };
+
+    match action {
+      sandbox::CodecStepAction::Request {
+        request,
+        state: next_state,
+        kv_set,
+      } => {
+        if apply_sandbox_kv_updates(&mut prep.kv_map, &request.kv_set) {
+          prep.kv_dirty = true;
+        }
+        if apply_sandbox_kv_updates(&mut prep.kv_map, &kv_set) {
+          prep.kv_dirty = true;
+        }
+        let built = match resolve_script_request_plan(
+          &prep.runtime.record.manifest,
+          prep.is_local_bridge,
+          request,
+          prep.send_req_opt.as_ref(),
+        ) {
+          Ok(b) => b,
+          Err(err) => return ProtocolOutcome::FallbackWebView(err),
+        };
+        let resp = match send_with_verified_redirects(
+          &prep.client,
+          &prep.runtime.record.manifest,
+          built.method,
+          built.target_url,
+          &built.headers,
+          built.body.as_ref(),
+          cookie_header,
+          prep.is_local_bridge,
+        )
+        .await
+        {
+          Ok(r) => r,
+          Err(err) => return ProtocolOutcome::FallbackWebView(err),
+        };
+        let status_code = resp.status().as_u16();
+        if built.auth_status_codes.contains(&status_code) {
+          return ProtocolOutcome::NeedsAuth(format!(
+            "{} 登录态失效 (HTTP {status_code})，请重新登录",
+            prep.runtime.record.manifest.short_name
+          ));
+        }
+        let final_url = resp.url().to_string();
+        let resp_headers = resp.headers().clone();
+        let raw = resp.text().await.unwrap_or_default();
+        state = next_state;
+        last_response = build_sandbox_response_json(status_code, &final_url, &resp_headers, &raw);
+      }
+      sandbox::CodecStepAction::Stream {
+        request,
+        state: next_state,
+        kv_set,
+      } => {
+        if apply_sandbox_kv_updates(&mut prep.kv_map, &request.kv_set) {
+          prep.kv_dirty = true;
+        }
+        if apply_sandbox_kv_updates(&mut prep.kv_map, &kv_set) {
+          prep.kv_dirty = true;
+        }
+        let built = match resolve_script_request_plan(
+          &prep.runtime.record.manifest,
+          prep.is_local_bridge,
+          request,
+          prep.send_req_opt.as_ref(),
+        ) {
+          Ok(b) => b,
+          Err(err) => return ProtocolOutcome::FallbackWebView(err),
+        };
+        let mut resp = match send_with_verified_redirects(
+          &prep.client,
+          &prep.runtime.record.manifest,
+          built.method,
+          built.target_url,
+          &built.headers,
+          built.body.as_ref(),
+          cookie_header,
+          prep.is_local_bridge,
+        )
+        .await
+        {
+          Ok(r) => r,
+          Err(err) => return ProtocolOutcome::FallbackWebView(err),
+        };
+        let status_code = resp.status().as_u16();
+        if built.auth_status_codes.contains(&status_code) {
+          return ProtocolOutcome::NeedsAuth(format!(
+            "{} 登录态失效 (HTTP {status_code})，请重新登录",
+            prep.runtime.record.manifest.short_name
+          ));
+        }
+        let final_url = resp.url().to_string();
+        let headers_map = response_headers_to_map(resp.headers());
+        if !resp.status().is_success() {
+          let err_body = resp.text().await.unwrap_or_default();
+          state = next_state;
+          last_response = serde_json::json!({
+            "status": status_code,
+            "finalUrl": final_url,
+            "headers": headers_map,
+            "text": err_body,
+            "isStream": true,
+          });
+        } else {
+          let stream_ctx = build_sandbox_ctx_json(
+            &prep.runtime.record.manifest,
+            effective_prompt,
+            thread_str,
+            &prep.model_name,
+            attachments_summary,
+            &prep.api_key,
+            uploaded_file_ids,
+            uploaded_file_urls,
+            &prep.granted_cookies,
+            &prep.kv_map,
+          );
+          let out = match execute_stream_response(
+            prep,
+            &mut resp,
+            &built.done_marker,
+            &stream_ctx,
+            thread_id,
+            false,
+            progress_tx,
+          )
+          .await
+          {
+            Ok(o) => o,
+            Err(outcome) => return outcome,
+          };
+          state = next_state;
+          last_response = serde_json::json!({
+            "status": status_code,
+            "finalUrl": final_url,
+            "headers": headers_map,
+            "text": out.accumulated,
+            "thinking": out.thinking_buf,
+            "threadId": out.out_thread_id,
+            "mediaUrls": out.explicit_media_urls,
+            "needsAuth": out.needs_auth,
+            "retryAfterRefresh": out.needs_retry_refresh,
+            "error": out.error,
+            "isStream": true,
+          });
+        }
+      }
+      sandbox::CodecStepAction::Done { result, kv_set } => {
+        if apply_sandbox_kv_updates(&mut prep.kv_map, &kv_set) {
+          prep.kv_dirty = true;
+        }
+        if apply_sandbox_kv_updates(&mut prep.kv_map, &result.kv_set) {
+          prep.kv_dirty = true;
+        }
+        if let Some(msg) = result.needs_auth {
+          return ProtocolOutcome::NeedsAuth(msg);
+        }
+        if let Some(err_txt) = result.error {
+          return ProtocolOutcome::FallbackWebView(err_txt);
+        }
+        let mut media_urls = Vec::new();
+        if let Some(m_url) = result.media_url {
+          media_urls.push(m_url);
+        }
+        media_urls.extend(result.media_urls);
+        return finalize_protocol_reply(
+          app_data_dir,
+          prep,
+          account_uuid,
+          result.thinking.as_deref().unwrap_or(""),
+          result.text.as_deref().unwrap_or(""),
+          &media_urls,
+          result.thread_id,
+        );
+      }
+      sandbox::CodecStepAction::Error {
+        code,
+        message,
+        needs_auth,
+        ..
+      } => {
+        if needs_auth || code.eq_ignore_ascii_case("NEEDS_AUTH") {
+          return ProtocolOutcome::NeedsAuth(message);
+        }
+        return ProtocolOutcome::FallbackWebView(message);
+      }
+    }
+  }
+
+  ProtocolOutcome::FallbackWebView(format!("插件协议步数超过上限 ({MAX_PROTOCOL_STEPS})"))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn send_plugin_protocol_reply(
   app_data_dir: &Path,
@@ -766,6 +1026,25 @@ pub async fn send_plugin_protocol_reply(
   } else {
     prompt.to_string()
   };
+
+  if let Some(script) = prep.runtime.protocol_script.clone() {
+    if sandbox::script_has_hook(&script, "sendMessage").unwrap_or(false) {
+      return run_multistep_send_message(
+        app_data_dir,
+        account_uuid,
+        cookie_header,
+        &script,
+        &mut prep,
+        &effective_prompt,
+        thread_id,
+        &attachments_summary,
+        &uploaded_file_ids,
+        &uploaded_file_urls,
+        &progress_tx,
+      )
+      .await;
+    }
+  }
 
   let mut auth_refreshed = false;
 

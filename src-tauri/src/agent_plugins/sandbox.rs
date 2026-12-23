@@ -116,20 +116,20 @@ pub enum CodecStepAction {
     request: CodecHttpRequestPlan,
     #[serde(default)]
     state: JsonValue,
-    #[serde(default)]
+    #[serde(default, rename = "kvSet")]
     kv_set: HashMap<String, String>,
   },
   Stream {
     request: CodecHttpRequestPlan,
     #[serde(default)]
     state: JsonValue,
-    #[serde(default)]
+    #[serde(default, rename = "kvSet")]
     kv_set: HashMap<String, String>,
   },
   Done {
     #[serde(default)]
     result: CodecResponseResult,
-    #[serde(default)]
+    #[serde(default, rename = "kvSet")]
     kv_set: HashMap<String, String>,
   },
   Error {
@@ -138,7 +138,7 @@ pub enum CodecStepAction {
     message: String,
     #[serde(default)]
     retryable: bool,
-    #[serde(default)]
+    #[serde(default, rename = "needsAuth")]
     needs_auth: bool,
   },
 }
