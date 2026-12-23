@@ -58,6 +58,18 @@ import {
   unmountPluginFpView,
 } from "./plugin_fp_view";
 import {
+  renderPluginAccountSettingsSection,
+  renderPluginFingerprintSection,
+} from "./plugins/account_settings";
+import {
+  fetchPluginMarketIndex,
+  getAgentPluginsSnapshot,
+  getPluginFingerprintEnvStatus,
+} from "./plugins/api";
+import { bindPluginsModalEvents } from "./plugins/modal_events";
+import { renderPluginsModal } from "./plugins/modal_view";
+import type { PluginsModalState } from "./plugins/types";
+import {
   attachLiquidLens,
   animateModalMorphClose,
   animateModalMorphOpen,
@@ -79,7 +91,6 @@ import {
 import type {
   AccountKey,
   AccountRecord,
-  AgentPluginsSnapshot,
   AiReplyNotificationPayload,
   AppearanceConfig,
   AppearanceDensity,
@@ -100,8 +111,6 @@ import type {
   ExternalAgentKind,
   ExternalAgentRecord,
   ExportSyncBundleResponse,
-  GrantedPluginPermissions,
-  LocalPluginPreview,
   PluginFingerprintEnvStatus,
   PluginFingerprintLaunchResult,
   GroupAutomationConfig,
@@ -158,7 +167,6 @@ import type {
   SiteAdaptersSnapshot,
   SpecialThanksInfo,
   PluginAccountSettingsSnapshot,
-  PluginSettingField,
   SponsorItem,
   SponsorsPayload,
   SubscriptionNode,
@@ -742,47 +750,7 @@ type ModalMode =
     }
   | { kind: "update" }
   | { kind: "thanks"; loading: boolean; data: SpecialThanksInfo | null; error?: string }
-  | {
-      kind: "plugins";
-      tab: "installed" | "market" | "import";
-      loading: boolean;
-      busy: boolean;
-      snapshot: AgentPluginsSnapshot | null;
-      market: PluginMarketIndexSnapshot | null;
-      selectedSourceUrl: string;
-      searchQuery: string;
-      importPathDraft: string;
-      devDirDraft: string;
-      sourceNameDraft: string;
-      sourceUrlDraft: string;
-      pendingConfirm?: {
-        action: "market" | "import" | "dev";
-        pluginId?: string;
-        sourceUrl?: string;
-        filePath?: string;
-        dirPath?: string;
-        name: string;
-        version: string;
-        alreadyInstalledVersion?: string | null;
-        trustLevel: "official" | "verified" | "unverified";
-        mode: string;
-        allowedHosts: string[];
-        cookieHosts: string[];
-        readableCookieNames: string[];
-        allowLocalBridge: boolean;
-        prefersFingerprintBrowser?: boolean;
-        hasProtocolScript?: boolean;
-        settingsFieldCount?: number;
-        addedAllowedHosts: string[];
-        addedCookieHosts: string[];
-        addedReadableCookies: string[];
-        addedLocalBridge: boolean;
-        grantedCookies: string[];
-        grantedLocalBridge: boolean;
-      } | null;
-      error?: string;
-      notice?: string;
-    }
+  | PluginsModalState
   | {
       kind: "sponsors";
       category: string;
@@ -1850,7 +1818,7 @@ function ensurePluginFpEnvLoaded(force = false): void {
   if (pluginFpEnvLoading) return;
   if (pluginFpEnv && !force) return;
   pluginFpEnvLoading = true;
-  void invoke<PluginFingerprintEnvStatus>("get_plugin_fingerprint_env_status")
+  void getPluginFingerprintEnvStatus()
     .then((res) => {
       pluginFpEnv = res;
       pluginFpEnvLoading = false;
@@ -4566,13 +4534,10 @@ async function openPluginsModal(initialTab: "installed" | "market" | "import" = 
     pendingConfirm: null,
   });
   try {
-    const plgSnap = await invoke<AgentPluginsSnapshot>("get_agent_plugins_snapshot");
+    const plgSnap = await getAgentPluginsSnapshot();
     let mkt: PluginMarketIndexSnapshot | null = null;
     try {
-      mkt = await invoke<PluginMarketIndexSnapshot>("fetch_plugin_market_index", {
-        sourceUrl: null,
-        force: forceMarket,
-      });
+      mkt = await fetchPluginMarketIndex(null, forceMarket);
     } catch {
       mkt = null;
     }
@@ -9945,330 +9910,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     return renderUpdateModal();
   }
   if (modal.kind === "plugins") {
-    const pModal = modal;
-    const snap = pModal.snapshot;
-    const allowUnverified = snap?.allowUnverifiedPlugins ?? true;
-    const activeTab = !allowUnverified && pModal.tab === "import" ? "installed" : pModal.tab;
-    const installedList = snap?.installed ?? [];
-    const installedMap = new Map(installedList.map((p) => [p.id, p]));
-    const sourcesList = snap?.sources ?? [];
-    const marketList = pModal.market?.plugins ?? [];
-    const revokedMap = new Map((pModal.market?.revokedIds ?? []).map((r) => [r.id.toLowerCase(), r]));
-    const q = pModal.searchQuery.trim().toLowerCase();
-    const busyOrLoading = pModal.loading || pModal.busy;
-
-    const trustBadge = (trust: "official" | "verified" | "unverified") => {
-      if (trust === "official") return `<span class="plugin-trust-badge official">${tHtml("官方签名")}</span>`;
-      if (trust === "verified") return `<span class="plugin-trust-badge verified">${tHtml("官方精选")}</span>`;
-      return `<span class="plugin-trust-badge unverified">${tHtml("未验证")}</span>`;
-    };
-    const modeLabel = (mode: string) =>
-      mode === "protocol" ? t("原生协议") : mode === "local_bridge" ? t("本地桥") : t("网页隔离");
-
-    let bodyHtml = "";
-    if (pModal.loading) {
-      bodyHtml = `<div class="community-qr-placeholder"><div class="community-spinner"></div><span>${tHtml("正在加载插件列表…")}</span></div>`;
-    } else if (pModal.pendingConfirm) {
-      const pc = pModal.pendingConfirm;
-      const hasPermissionExpansion =
-        pc.addedAllowedHosts.length > 0 ||
-        pc.addedCookieHosts.length > 0 ||
-        pc.addedReadableCookies.length > 0 ||
-        pc.addedLocalBridge;
-      bodyHtml = `
-        <div class="plugin-perm-box">
-          <div style="font-weight:600;font-size:14px">${tHtml("权限审查确认：{0}", escapeHtml(pc.name))} <span class="plugin-card-ver">v${escapeHtml(pc.version)}</span> ${trustBadge(pc.trustLevel)}</div>
-          ${
-            pc.alreadyInstalledVersion
-              ? `<div class="modal-hint">${tHtml("当前已安装 v{0}，将覆盖更新至 v{1}。", escapeHtml(pc.alreadyInstalledVersion), escapeHtml(pc.version))}</div>`
-              : ""
-          }
-          ${
-            hasPermissionExpansion
-              ? `<div class="update-error-box" style="margin:2px 0">
-                  <strong>${tHtml("检测到新增权限申请，请仔细核对后再确认：")}</strong>
-                  ${pc.addedAllowedHosts.length > 0 ? `<div>${tHtml("新增访问域名：")}${pc.addedAllowedHosts.map((h) => `<code>${escapeHtml(h)}</code>`).join(", ")}</div>` : ""}
-                  ${pc.addedCookieHosts.length > 0 ? `<div>${tHtml("新增 Cookie 域名：")}${pc.addedCookieHosts.map((h) => `<code>${escapeHtml(h)}</code>`).join(", ")}</div>` : ""}
-                  ${pc.addedReadableCookies.length > 0 ? `<div>${tHtml("新增敏感 Cookie 读取：")}${pc.addedReadableCookies.map((c) => `<code>${escapeHtml(c)}</code>`).join(", ")}</div>` : ""}
-                  ${pc.addedLocalBridge ? `<div>${tHtml("新增权限：请求本机回环协议桥 (127.0.0.1 / localhost)")}</div>` : ""}
-                </div>`
-              : ""
-          }
-          <div>${tHtml("模式：{0}。安装前请核对以下域名与数据权限：", escapeHtml(modeLabel(pc.mode)))}</div>
-          <div><strong>${tHtml("允许访问域名 (allowedHosts)：")}</strong></div>
-          <div class="plugin-perm-hosts">
-            ${pc.allowedHosts.map((h) => `<span class="plugin-perm-host-chip">${escapeHtml(h)}</span>`).join("")}
-          </div>
-          ${
-            pc.cookieHosts.length > 0
-              ? `<div><strong>${tHtml("自动附带隔离 Cookie 域名 (cookieHosts)：")}</strong></div>
-                 <div class="plugin-perm-hosts">${pc.cookieHosts.map((h) => `<span class="plugin-perm-host-chip">${escapeHtml(h)}</span>`).join("")}</div>`
-              : `<div class="modal-hint">${tHtml("该插件不自动携带账号 Cookie，且无法读取全量 Cookie。")}</div>`
-          }
-          ${
-            pc.readableCookieNames.length > 0
-              ? `<div><strong>${tHtml("请求读取特定 Cookie（仅在需要 CSRF Header 时勾选）：")}</strong></div>
-                 <div style="display:flex;flex-wrap:wrap;gap:10px">
-                   ${pc.readableCookieNames
-                     .map(
-                       (ck) => `
-                     <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
-                       <input type="checkbox" data-plugin-grant-cookie="${escapeHtml(ck)}" ${pc.grantedCookies.includes(ck) ? "checked" : ""} ${pModal.busy ? "disabled" : ""} />
-                       <code>${escapeHtml(ck)}</code>
-                     </label>`
-                     )
-                     .join("")}
-                 </div>`
-              : ""
-          }
-          ${
-            pc.allowLocalBridge
-              ? `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer">
-                   <input type="checkbox" id="plugin-grant-bridge-chk" ${pc.grantedLocalBridge ? "checked" : ""} ${pModal.busy ? "disabled" : ""} />
-                   <span>${tHtml("允许该插件请求本机回环协议桥（127.0.0.1 / localhost）")}</span>
-                 </label>`
-              : ""
-          }
-          ${
-            pc.prefersFingerprintBrowser
-              ? `<div class="modal-hint">${
-                  snap?.fingerprintBrowserAvailable
-                    ? tHtml("该插件声明支持指纹浏览器隔离：安装后可在插件账号中一键以指纹容器打开并同步 Cookie。")
-                    : tHtml("该插件声明推荐使用指纹浏览器隔离：当前未就绪时将自动使用标准隔离模式或手动导入 Cookie。")
-                }</div>`
-              : ""
-          }
-          ${
-            pc.hasProtocolScript
-              ? `<div class="modal-hint">${tHtml("该插件包含 protocol.js 协议编解码沙箱脚本：仅执行纯数据编解码，无网络直连、无文件访问、无法读取未授权 Cookie。")}</div>`
-              : ""
-          }
-          ${
-            (pc.settingsFieldCount ?? 0) > 0
-              ? `<div class="modal-hint">${tHtml("该插件声明了 {0} 个账号级自定义配置项，将在账号创建/设置弹窗中由宿主自动渲染。", String(pc.settingsFieldCount))}</div>`
-              : ""
-          }
-          ${
-            pc.trustLevel === "unverified"
-              ? `<div class="modal-hint" style="color:#b45309">${tHtml("未验证来源插件未经过官方签名审查，请仅安装来自可信作者的插件包。")}</div>`
-              : ""
-          }
-          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px">
-            <button id="plugin-confirm-cancel-btn" class="btn" type="button" ${pModal.busy ? "disabled" : ""}>${tHtml("返回")}</button>
-            <button id="plugin-confirm-install-btn" class="btn primary" type="button" ${pModal.busy ? "disabled" : ""}>${pModal.busy ? t("安装中...") : t("确认授权并安装")}</button>
-          </div>
-        </div>
-      `;
-    } else if (activeTab === "installed") {
-      const filtered = q
-        ? installedList.filter(
-            (p) =>
-              p.manifest.name.toLowerCase().includes(q) ||
-              p.id.toLowerCase().includes(q) ||
-              p.manifest.description.toLowerCase().includes(q)
-          )
-        : installedList;
-      bodyHtml =
-        filtered.length === 0
-          ? `<div class="modal-hint">${tHtml("暂未安装任何 Agent 插件，可切到「插件市场」浏览或从本地导入。")}</div>`
-          : `<div class="plugins-scroll-list">
-              ${filtered
-                .map((p) => {
-                  const hostsText = (p.manifest.permissions.allowedHosts ?? []).join(", ");
-                  return `
-                    <div class="plugin-card ${p.revoked ? "is-revoked" : ""}">
-                      <div class="plugin-card-top">
-                        <div>
-                          <div class="plugin-card-title-row">
-                            <span class="plugin-card-name">${escapeHtml(p.manifest.name)}</span>
-                            <span class="plugin-card-ver">v${escapeHtml(p.version)}</span>
-                            ${trustBadge(p.trustLevel)}
-                            <span class="plugin-card-ver">${escapeHtml(modeLabel(p.manifest.mode))}</span>
-                            ${p.hasProtocolScript ? `<span class="plugin-trust-badge verified">${tHtml("协议沙箱")}</span>` : ""}
-                            ${(p.manifest.settingsSchema?.length ?? 0) > 0 ? `<span class="plugin-card-ver">${tHtml("配置项 ×{0}", String(p.manifest.settingsSchema?.length ?? 0))}</span>` : ""}
-                            ${(p.manifest.capabilities ?? []).some((c) => c.toLowerCase() === "fingerprint_browser") ? `<span class="plugin-trust-badge verified">${tHtml("指纹浏览器")}</span>` : ""}
-                            ${p.revoked ? `<span class="plugin-trust-badge revoked">${tHtml("已吊销下架")}</span>` : ""}
-                            ${!p.platformSupported ? `<span class="plugin-trust-badge unverified">${tHtml("当前平台不支持")}</span>` : ""}
-                          </div>
-                          <div class="plugin-card-desc">${escapeHtml(p.manifest.description || p.manifest.entryUrl)}</div>
-                        </div>
-                        <div class="plugin-card-actions">
-                          ${
-                            p.enabled && !p.revoked && p.platformSupported
-                              ? `<button class="mini-btn primary" data-plugin-add-account="${escapeHtml(p.providerId)}" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("新增账号")}</button>`
-                              : ""
-                          }
-                          ${
-                            p.sourceKind === "dev_dir"
-                              ? `<button class="mini-btn" data-plugin-reload="${escapeHtml(p.id)}" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("热重载")}</button>`
-                              : ""
-                          }
-                          ${
-                            !p.revoked
-                              ? `<button class="mini-btn ${p.enabled ? "" : "primary"}" data-plugin-toggle="${escapeHtml(p.id)}" data-plugin-next="${p.enabled ? "0" : "1"}" type="button" ${busyOrLoading ? "disabled" : ""}>${p.enabled ? t("停用") : t("启用")}</button>`
-                              : ""
-                          }
-                          <button class="mini-btn danger" data-plugin-uninstall="${escapeHtml(p.id)}" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("卸载")}</button>
-                        </div>
-                      </div>
-                      <div class="plugin-card-meta">
-                        <span>ID: <code>${escapeHtml(p.id)}</code></span>
-                        <span>${tHtml("域名：")}${escapeHtml(hostsText || "-")}</span>
-                      </div>
-                      ${
-                        p.revoked
-                          ? `<div class="update-error-box" style="margin:0">${tHtml("已被远程熔断停用：{0}，请立即卸载。", escapeHtml(p.revokeReason || "安全风险"))}</div>`
-                          : ""
-                      }
-                    </div>
-                  `;
-                })
-                .join("")}
-            </div>`;
-    } else if (activeTab === "market") {
-      const sourceSelectHtml = allowUnverified
-        ? `
-          <select id="plugin-market-source-select" class="modal-input" style="max-width:220px" ${busyOrLoading ? "disabled" : ""}>
-            <option value="" ${!pModal.selectedSourceUrl ? "selected" : ""}>${tHtml("官方签名市场")}</option>
-            ${sourcesList
-              .filter((s) => s.enabled)
-              .map(
-                (s) =>
-                  `<option value="${escapeHtml(s.url)}" ${pModal.selectedSourceUrl === s.url ? "selected" : ""}>${escapeHtml(s.name)} (${t("第三方")})</option>`
-              )
-              .join("")}
-          </select>
-        `
-        : "";
-      const filteredMarket = q
-        ? marketList.filter(
-            (m) =>
-              m.name.toLowerCase().includes(q) ||
-              m.id.toLowerCase().includes(q) ||
-              m.description.toLowerCase().includes(q)
-          )
-        : marketList;
-      bodyHtml = `
-        <div class="sync-inline-row">
-          ${sourceSelectHtml}
-          <input id="plugin-market-search" class="modal-input" placeholder="${tHtml("搜索插件名称或 ID...")}" value="${escapeHtml(pModal.searchQuery)}" />
-          <button id="plugin-market-refresh-btn" class="btn" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("刷新")}</button>
-        </div>
-        ${
-          !pModal.selectedSourceUrl && snap && !snap.officialMarketConfigured
-            ? `<div class="modal-hint">${tHtml("当前构建未配置官方市场服务地址，可在「导入与开发」中导入本地插件包或订阅源。")}</div>`
-            : filteredMarket.length === 0
-              ? `<div class="modal-hint">${tHtml("当前源暂无可安装插件，欢迎向官方插件仓库提交 PR 上架。")}</div>`
-              : `<div class="plugins-scroll-list">
-                  ${filteredMarket
-                    .map((item) => {
-                      const inst = installedMap.get(item.id);
-                      const isRevoked = revokedMap.has(item.id.toLowerCase());
-                      const btnLabel = isRevoked
-                        ? t("已下架")
-                        : !item.platformSupported
-                          ? t("不支持当前平台")
-                          : inst
-                            ? inst.version === item.version
-                              ? t("重新安装")
-                              : t("升级至 v{0}", item.version)
-                            : t("安装");
-                      return `
-                        <div class="plugin-card ${isRevoked ? "is-revoked" : ""}">
-                          <div class="plugin-card-top">
-                            <div>
-                              <div class="plugin-card-title-row">
-                                <span class="plugin-card-name">${escapeHtml(item.name)}</span>
-                                <span class="plugin-card-ver">v${escapeHtml(item.version)}</span>
-                                ${trustBadge(item.trustLevel)}
-                                <span class="plugin-card-ver">${escapeHtml(modeLabel(item.mode))}</span>
-                                ${(item.capabilities ?? []).some((c) => c.toLowerCase() === "fingerprint_browser") ? `<span class="plugin-trust-badge verified">${tHtml("指纹浏览器")}</span>` : ""}
-                              </div>
-                              <div class="plugin-card-desc">${escapeHtml(item.description || item.entryUrl)}</div>
-                            </div>
-                            <div class="plugin-card-actions">
-                              <button class="btn primary" data-plugin-market-install="${escapeHtml(item.id)}" type="button" ${busyOrLoading || !item.platformSupported || isRevoked ? "disabled" : ""}>${escapeHtml(btnLabel)}</button>
-                            </div>
-                          </div>
-                          <div class="plugin-card-meta">
-                            <span>${tHtml("作者：")}${escapeHtml(item.author.name || "-")}</span>
-                            <span>${tHtml("白名单：")}${escapeHtml((item.permissions.allowedHosts ?? []).join(", "))}</span>
-                          </div>
-                        </div>
-                      `;
-                    })
-                    .join("")}
-                </div>`
-        }
-      `;
-    } else {
-      bodyHtml = `
-        <div class="skill-editor-box">
-          <div style="font-weight:600;font-size:13px">${tHtml("1. 导入本地插件包（.dhpkg / .json）")}</div>
-          <div class="sync-inline-row">
-            <input id="plugin-import-path" class="modal-input" placeholder="${tHtml("选择或输入本地 .dhpkg / .json 文件路径...")}" value="${escapeHtml(pModal.importPathDraft)}" ${busyOrLoading ? "disabled" : ""} />
-            ${!isMobilePlatform(state.platform) ? `<button id="plugin-pick-file-btn" class="btn" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("浏览文件")}</button>` : ""}
-            <button id="plugin-import-btn" class="btn primary" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("导入")}</button>
-          </div>
-          ${
-            !isMobilePlatform(state.platform)
-              ? `
-                <div style="font-weight:600;font-size:13px;margin-top:6px">${tHtml("2. 挂载本地开发目录（热重载调试）")}</div>
-                <div class="sync-inline-row">
-                  <input id="plugin-dev-dir" class="modal-input" placeholder="${tHtml("选择或输入包含 manifest.json 的开发目录...")}" value="${escapeHtml(pModal.devDirDraft)}" ${busyOrLoading ? "disabled" : ""} />
-                  <button id="plugin-pick-dir-btn" class="btn" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("浏览目录")}</button>
-                  <button id="plugin-dev-mount-btn" class="btn" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("挂载目录")}</button>
-                </div>
-              `
-              : ""
-          }
-          <div style="font-weight:600;font-size:13px;margin-top:6px">${tHtml("3. 订阅第三方插件源（HTTPS index.json，标为未验证）")}</div>
-          <div class="sync-inline-row">
-            <input id="plugin-source-name" class="modal-input" style="max-width:160px" placeholder="${tHtml("源名称")}" value="${escapeHtml(pModal.sourceNameDraft)}" ${busyOrLoading ? "disabled" : ""} />
-            <input id="plugin-source-url" class="modal-input" placeholder="${tHtml("https://.../index.json")}" value="${escapeHtml(pModal.sourceUrlDraft)}" ${busyOrLoading ? "disabled" : ""} />
-            <button id="plugin-source-add-btn" class="btn" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("添加源")}</button>
-          </div>
-          ${
-            sourcesList.length > 0
-              ? `<div class="ext-agent-list" style="margin-top:6px">
-                  ${sourcesList
-                    .map(
-                      (s) => `
-                    <div class="ext-agent-item">
-                      <div class="ext-agent-main">
-                        <div class="ext-agent-title"><span>${escapeHtml(s.name)}</span></div>
-                        <div class="ext-agent-sub">${escapeHtml(s.url)}</div>
-                      </div>
-                      <button class="mini-btn danger" data-plugin-source-remove="${escapeHtml(s.id)}" type="button" ${busyOrLoading ? "disabled" : ""}>${tHtml("移除")}</button>
-                    </div>`
-                    )
-                    .join("")}
-                </div>`
-              : ""
-          }
-        </div>
-      `;
-    }
-
-    return `
-      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card plugins-modal-card">
-          <div class="modal-title">🧩 ${tHtml("Agent 插件系统")}</div>
-          <div class="modal-desc">${tHtml("通过安装官方精选或社区插件扩展新 AI 平台，内置代理池、账号隔离、群聊与 Pro 画布/网关自动兼容。")}</div>
-          <div class="plugins-tabs-bar">
-            <button class="lg-topbar-chip ${activeTab === "installed" ? "active" : ""}" data-plugins-tab="installed" type="button">${tHtml("已安装 ({0})", installedList.length)}</button>
-            <button class="lg-topbar-chip ${activeTab === "market" ? "active" : ""}" data-plugins-tab="market" type="button">${tHtml("插件市场")}</button>
-            ${allowUnverified ? `<button class="lg-topbar-chip ${activeTab === "import" ? "active" : ""}" data-plugins-tab="import" type="button">${tHtml("导入与开发")}</button>` : ""}
-          </div>
-          ${bodyHtml}
-          ${pModal.notice ? `<div class="modal-hint" style="color:#059669">${escapeHtml(pModal.notice)}</div>` : ""}
-          ${pModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(pModal.error))}</div>` : ""}
-          <div class="modal-footer">
-            <button id="modal-cancel-btn" class="btn primary" type="button" ${pModal.busy ? "disabled" : ""}>${tHtml("关闭")}</button>
-          </div>
-        </div>
-      </div>
-    `;
+    return renderPluginsModal(modal, state.platform, {
+      t,
+      tHtml,
+      tBackend,
+      escapeHtml,
+      modalOverlayClass,
+      isMobilePlatform,
+      render,
+    });
   }
   if (modal.kind === "thanks") {
     const info = modal.data;
@@ -12760,107 +12410,28 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             `}
           </div>
           `}
-          ${(() => {
-            const targetPid = modal.kind === "add" ? modal.providerId : currentAcc?.providerId;
-            const targetProv = state.providers.find((p) => p.id === targetPid);
-            const schema: PluginSettingField[] = targetProv?.pluginSettingsSchema ?? [];
-            if (!targetProv?.isPlugin || schema.length === 0) return "";
-            const vals = modal.pluginSettingsDraft ?? {};
-            const secretSet = new Set(modal.pluginSecretConfigured ?? []);
-            const clearSet = new Set(modal.pluginClearSecrets ?? []);
-            return `
-              <div class="cookie-import-section">
-                <div class="modal-desc" style="margin-bottom:6px">${tHtml("插件专属配置")}${modal.pluginSettingsLoading ? ` (${tHtml("加载中...")})` : ""}</div>
-                <div style="display:flex;flex-direction:column;gap:8px">
-                  ${schema
-                    .map((field) => {
-                      const rawVal = vals[field.key] ?? field.defaultValue ?? "";
-                      const fieldType = (field.type || "text").toLowerCase();
-                      const reqMark = field.required ? ` <span style="color:#dc2626">*</span>` : "";
-                      const descHtml = field.description
-                        ? `<div class="modal-hint" style="margin:2px 0 0">${escapeHtml(field.description)}</div>`
-                        : "";
-                      if (fieldType === "boolean") {
-                        const checked = ["true", "1", "yes"].includes(rawVal.trim().toLowerCase());
-                        return `
-                          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px">
-                            <input type="checkbox" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="boolean" ${checked ? "checked" : ""} ${saving ? "disabled" : ""} />
-                            <span>${escapeHtml(field.label)}${reqMark}</span>
-                          </label>
-                          ${descHtml}
-                        `;
-                      }
-                      if (fieldType === "select") {
-                        const opts = field.options ?? [];
-                        return `
-                          <div>
-                            <label class="modal-desc" style="font-size:12px;margin-bottom:3px">${escapeHtml(field.label)}${reqMark}</label>
-                            <select class="modal-input" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="select" ${saving ? "disabled" : ""}>
-                              ${!field.required ? `<option value="" ${rawVal === "" ? "selected" : ""}>${tHtml("默认")}</option>` : ""}
-                              ${opts
-                                .map(
-                                  (opt) =>
-                                    `<option value="${escapeHtml(opt.value)}" ${rawVal === opt.value ? "selected" : ""}>${escapeHtml(opt.label || opt.value)}</option>`
-                                )
-                                .join("")}
-                            </select>
-                            ${descHtml}
-                          </div>
-                        `;
-                      }
-                      if (fieldType === "secret") {
-                        const isConfigured = secretSet.has(field.key) && !clearSet.has(field.key);
-                        return `
-                          <div>
-                            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:3px">
-                              <label class="modal-desc" style="font-size:12px;margin:0">${escapeHtml(field.label)}${reqMark}${isConfigured ? ` <span class="plugin-trust-badge verified">${tHtml("已配置")}</span>` : ""}</label>
-                              ${
-                                isConfigured
-                                  ? `<label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;cursor:pointer"><input type="checkbox" data-plugin-setting-clear="${escapeHtml(field.key)}" ${clearSet.has(field.key) ? "checked" : ""} ${saving ? "disabled" : ""} /><span>${tHtml("清空已存密钥")}</span></label>`
-                                  : ""
-                              }
-                            </div>
-                            <input type="password" class="modal-input" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="secret" value="${escapeHtml(rawVal)}" placeholder="${escapeHtml(isConfigured ? t("已保存，留空保持不变") : field.placeholder || "")}" ${saving ? "disabled" : ""} />
-                            ${descHtml}
-                          </div>
-                        `;
-                      }
-                      return `
-                        <div>
-                          <label class="modal-desc" style="font-size:12px;margin-bottom:3px">${escapeHtml(field.label)}${reqMark}</label>
-                          <input type="${fieldType === "number" ? "number" : "text"}" class="modal-input" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="${escapeHtml(fieldType)}" value="${escapeHtml(rawVal)}" placeholder="${escapeHtml(field.placeholder || "")}" ${saving ? "disabled" : ""} />
-                          ${descHtml}
-                        </div>
-                      `;
-                    })
-                    .join("")}
-                </div>
-              </div>
-            `;
-          })()}
-          ${(() => {
-            if (creating || !currentAcc || isMobilePlatform(state.platform)) return "";
-            const accProvider = state.providers.find((p) => p.id === currentAcc.providerId);
-            if (
-              !accProvider?.isPlugin ||
-              accProvider.pluginAuthType === "api_key" ||
-              accProvider.pluginAuthType === "none"
-            ) {
-              return "";
-            }
-            return `
-              <div class="cookie-import-section">
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-                  <span class="modal-desc" style="margin:0">${tHtml("指纹浏览器隔离")}${accProvider.prefersFingerprintBrowser ? ` <span class="plugin-trust-badge verified">${tHtml("插件推荐")}</span>` : ""}</span>
-                  <div style="display:flex;gap:6px;flex-wrap:wrap">
-                    <button id="modal-plugin-fp-open-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("指纹浏览器打开")}</button>
-                    <button id="modal-plugin-fp-sync-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("同步指纹 Cookie")}</button>
-                  </div>
-                </div>
-                <div class="modal-hint">${tHtml("由指纹浏览器以独立容器打开该插件账号并沿用上方代理与时区；登录后点击「同步指纹 Cookie」回填。")}</div>
-              </div>
-            `;
-          })()}
+          ${renderPluginAccountSettingsSection(
+            {
+              targetProvider: state.providers.find(
+                (p) => p.id === (modal.kind === "add" ? modal.providerId : currentAcc?.providerId)
+              ),
+              saving,
+              loading: Boolean(modal.pluginSettingsLoading),
+              values: modal.pluginSettingsDraft ?? {},
+              secretConfigured: modal.pluginSecretConfigured ?? [],
+              clearSecrets: modal.pluginClearSecrets ?? [],
+            },
+            { t, tHtml, escapeHtml }
+          )}
+          ${
+            creating || !currentAcc || isMobilePlatform(state.platform)
+              ? ""
+              : renderPluginFingerprintSection(
+                  state.providers.find((p) => p.id === currentAcc.providerId),
+                  saving,
+                  { tHtml }
+                )
+          }
           ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
           <div class="modal-footer">
             ${!creating && currentAcc ? `<div class="modal-footer-left"><button id="modal-clear-data-btn" class="btn danger-outline" type="button" ${saving ? "disabled" : ""}>${modal.confirmClear ? t("确认清空？") : t("清空登录缓存")}</button><button class="btn danger-outline" data-provider-id="${escapeHtml(currentAcc.providerId)}" data-remove-uuid="${escapeHtml(currentAcc.uuid)}" type="button" ${saving ? "disabled" : ""}>${tHtml("移除账号")}</button></div>` : ""}
@@ -21766,512 +21337,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void openSpecialThanksModal(false);
   });
 
-  document.querySelector("#rail-plugins-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "none") return;
-    void openPluginsModal("installed");
-  });
-
-  document.querySelector("#topbar-plugins-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "none") return;
-    void openPluginsModal("installed");
-  });
-
-  document.querySelector("#open-plugins-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "none") return;
-    void openPluginsModal("installed");
-  });
-
-  document.querySelectorAll<HTMLButtonElement>("[data-plugins-tab]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (modal.kind !== "plugins" || modal.loading || modal.busy) return;
-      const tab = btn.dataset.pluginsTab as "installed" | "market" | "import" | undefined;
-      if (!tab) return;
-      modal.tab = tab;
-      modal.pendingConfirm = null;
-      modal.error = undefined;
-      render();
-    });
-  });
-
-  document.querySelector<HTMLInputElement>("#plugin-market-search")?.addEventListener("input", (ev) => {
-    if (modal.kind === "plugins") {
-      modal.searchQuery = (ev.currentTarget as HTMLInputElement).value;
-      render();
-    }
-  });
-  document.querySelector<HTMLInputElement>("#plugin-import-path")?.addEventListener("input", (ev) => {
-    if (modal.kind === "plugins") modal.importPathDraft = (ev.currentTarget as HTMLInputElement).value;
-  });
-  document.querySelector<HTMLInputElement>("#plugin-dev-dir")?.addEventListener("input", (ev) => {
-    if (modal.kind === "plugins") modal.devDirDraft = (ev.currentTarget as HTMLInputElement).value;
-  });
-  document.querySelector<HTMLInputElement>("#plugin-source-name")?.addEventListener("input", (ev) => {
-    if (modal.kind === "plugins") modal.sourceNameDraft = (ev.currentTarget as HTMLInputElement).value;
-  });
-  document.querySelector<HTMLInputElement>("#plugin-source-url")?.addEventListener("input", (ev) => {
-    if (modal.kind === "plugins") modal.sourceUrlDraft = (ev.currentTarget as HTMLInputElement).value;
-  });
-
-  const refreshPluginsMarket = async (force: boolean) => {
-    if (modal.kind !== "plugins" || modal.busy) return;
-    modal.loading = true;
-    modal.error = undefined;
-    render();
-    try {
-      const mkt = await invoke<PluginMarketIndexSnapshot>("fetch_plugin_market_index", {
-        sourceUrl: modal.selectedSourceUrl || null,
-        force,
-      });
-      const snap = await invoke<AgentPluginsSnapshot>("get_agent_plugins_snapshot");
-      if (modal.kind === "plugins") {
-        modal.market = mkt;
-        modal.snapshot = snap;
-      }
-    } catch (err) {
-      if (modal.kind === "plugins") modal.error = String(err);
-    } finally {
-      if (modal.kind === "plugins") {
-        modal.loading = false;
-        render();
-      }
-    }
-  };
-
-  document.querySelector<HTMLSelectElement>("#plugin-market-source-select")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "plugins") return;
-    modal.selectedSourceUrl = (ev.currentTarget as HTMLSelectElement).value;
-    void refreshPluginsMarket(true);
-  });
-  document.querySelector("#plugin-market-refresh-btn")?.addEventListener("click", () => {
-    void refreshPluginsMarket(true);
-  });
-
-  document.querySelectorAll<HTMLButtonElement>("[data-plugin-toggle]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (modal.kind !== "plugins" || modal.busy) return;
-      const pluginId = btn.dataset.pluginToggle;
-      const nextEnabled = btn.dataset.pluginNext === "1";
-      if (!pluginId) return;
-      modal.busy = true;
-      modal.error = undefined;
-      render();
-      try {
-        const nextSnap = await invoke<AgentPluginsSnapshot>("set_agent_plugin_enabled", {
-          pluginId,
-          enabled: nextEnabled,
-        });
-        if (modal.kind === "plugins") {
-          modal.snapshot = nextSnap;
-          modal.notice = nextEnabled ? t("插件已启用") : t("插件已停用");
-        }
-      } catch (err) {
-        if (modal.kind === "plugins") modal.error = String(err);
-      } finally {
-        if (modal.kind === "plugins") {
-          modal.busy = false;
-          render();
-        }
-      }
-    });
-  });
-
-  document.querySelectorAll<HTMLButtonElement>("[data-plugin-add-account]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (modal.kind !== "plugins" || modal.busy) return;
-      const targetPid = btn.dataset.pluginAddAccount;
-      if (!targetPid) return;
+  bindPluginsModalEvents({
+    getModal: () => (modal.kind === "plugins" ? modal : null),
+    isModalClosed: () => modal.kind === "none",
+    openPluginsModal,
+    onAddAccountForPlugin: async (targetPid) => {
       chatPlatformFilter = targetPid;
       desktopRailAiPage = 0;
       await openAddModalForProvider(targetPid);
-    });
-  });
-
-  document.querySelectorAll<HTMLButtonElement>("[data-plugin-reload]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (modal.kind !== "plugins" || modal.busy) return;
-      const pluginId = btn.dataset.pluginReload;
-      if (!pluginId) return;
-      modal.busy = true;
-      modal.error = undefined;
-      render();
-      try {
-        const nextSnap = await invoke<AgentPluginsSnapshot>("reload_dev_agent_plugin", { pluginId });
-        if (modal.kind === "plugins") {
-          modal.snapshot = nextSnap;
-          modal.notice = t("开发插件已热重载");
-        }
-      } catch (err) {
-        if (modal.kind === "plugins") modal.error = String(err);
-      } finally {
-        if (modal.kind === "plugins") {
-          modal.busy = false;
-          render();
-        }
-      }
-    });
-  });
-
-  document.querySelectorAll<HTMLButtonElement>("[data-plugin-uninstall]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (modal.kind !== "plugins" || modal.busy) return;
-      const pluginId = btn.dataset.pluginUninstall;
-      if (!pluginId) return;
-      modal.busy = true;
-      modal.error = undefined;
-      render();
-      try {
-        const nextSnap = await invoke<AgentPluginsSnapshot>("uninstall_agent_plugin", { pluginId });
-        if (modal.kind === "plugins") {
-          modal.snapshot = nextSnap;
-          modal.notice = t("插件已卸载");
-        }
-      } catch (err) {
-        if (modal.kind === "plugins") modal.error = String(err);
-      } finally {
-        if (modal.kind === "plugins") {
-          modal.busy = false;
-          render();
-        }
-      }
-    });
-  });
-
-  document.querySelectorAll<HTMLButtonElement>("[data-plugin-market-install]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (modal.kind !== "plugins" || modal.busy || !modal.market) return;
-      const pid = btn.dataset.pluginMarketInstall;
-      const item = modal.market.plugins.find((p) => p.id === pid);
-      if (!item) return;
-      const inst = modal.snapshot?.installed.find((p) => p.id === item.id);
-      const addedAllowedHosts = inst
-        ? (item.permissions.allowedHosts ?? []).filter(
-            (h) => !(inst.manifest.permissions.allowedHosts ?? []).includes(h)
-          )
-        : [];
-      const addedCookieHosts = inst
-        ? (item.permissions.cookieHosts ?? []).filter(
-            (h) => !(inst.manifest.permissions.cookieHosts ?? []).includes(h)
-          )
-        : [];
-      const addedReadableCookies = inst
-        ? (item.auth.readableCookieNames ?? []).filter(
-            (c) => !(inst.grantedReadableCookies ?? []).includes(c)
-          )
-        : [];
-      const addedLocalBridge = Boolean(
-        inst && item.permissions.allowLocalBridge && !inst.grantedLocalBridge
-      );
-      modal.pendingConfirm = {
-        action: "market",
-        pluginId: item.id,
-        sourceUrl: modal.selectedSourceUrl || undefined,
-        name: item.name,
-        version: item.version,
-        alreadyInstalledVersion: inst?.version ?? null,
-        trustLevel: item.trustLevel,
-        mode: item.mode,
-        allowedHosts: item.permissions.allowedHosts ?? [],
-        cookieHosts: item.permissions.cookieHosts ?? [],
-        readableCookieNames: item.auth.readableCookieNames ?? [],
-        allowLocalBridge: Boolean(item.permissions.allowLocalBridge),
-        prefersFingerprintBrowser: (item.capabilities ?? []).some(
-          (c) => c.toLowerCase() === "fingerprint_browser"
-        ),
-        addedAllowedHosts,
-        addedCookieHosts,
-        addedReadableCookies,
-        addedLocalBridge,
-        grantedCookies: inst
-          ? (item.auth.readableCookieNames ?? []).filter((c) =>
-              (inst.grantedReadableCookies ?? []).includes(c)
-            )
-          : [],
-        grantedLocalBridge: Boolean(inst?.grantedLocalBridge && item.permissions.allowLocalBridge),
-      };
-      modal.error = undefined;
-      render();
-    });
-  });
-
-  document.querySelectorAll<HTMLInputElement>("[data-plugin-grant-cookie]").forEach((chk) => {
-    chk.addEventListener("change", () => {
-      if (modal.kind !== "plugins" || !modal.pendingConfirm) return;
-      const ck = chk.dataset.pluginGrantCookie ?? "";
-      if (!ck) return;
-      const set = new Set(modal.pendingConfirm.grantedCookies);
-      if (chk.checked) set.add(ck);
-      else set.delete(ck);
-      modal.pendingConfirm.grantedCookies = Array.from(set);
-    });
-  });
-  document.querySelector<HTMLInputElement>("#plugin-grant-bridge-chk")?.addEventListener("change", (ev) => {
-    if (modal.kind === "plugins" && modal.pendingConfirm) {
-      modal.pendingConfirm.grantedLocalBridge = (ev.currentTarget as HTMLInputElement).checked;
-    }
-  });
-  document.querySelector("#plugin-confirm-cancel-btn")?.addEventListener("click", () => {
-    if (modal.kind === "plugins" && !modal.busy) {
-      modal.pendingConfirm = null;
-      render();
-    }
-  });
-  document.querySelector("#plugin-confirm-install-btn")?.addEventListener("click", async () => {
-    if (modal.kind !== "plugins" || modal.busy || !modal.pendingConfirm) return;
-    const pc = modal.pendingConfirm;
-    const granted: GrantedPluginPermissions = {
-      readableCookies: pc.grantedCookies,
-      allowLocalBridge: pc.grantedLocalBridge,
-    };
-    modal.busy = true;
-    modal.error = undefined;
-    render();
-    try {
-      let nextSnap: AgentPluginsSnapshot;
-      if (pc.action === "market") {
-        nextSnap = await invoke<AgentPluginsSnapshot>("install_agent_plugin_from_market", {
-          pluginId: pc.pluginId,
-          sourceUrl: pc.sourceUrl ?? null,
-          granted,
-        });
-      } else if (pc.action === "import") {
-        nextSnap = await invoke<AgentPluginsSnapshot>("import_agent_plugin_package", {
-          filePath: pc.filePath,
-          granted,
-        });
-      } else {
-        nextSnap = await invoke<AgentPluginsSnapshot>("mount_dev_agent_plugin", {
-          dirPath: pc.dirPath,
-          granted,
-        });
-      }
-      if (modal.kind === "plugins") {
-        modal.snapshot = nextSnap;
-        modal.pendingConfirm = null;
-        if (pc.action === "import") modal.importPathDraft = "";
-        if (pc.action === "dev") modal.devDirDraft = "";
-        modal.tab = "installed";
-        modal.notice = t("插件「{0}」安装成功", pc.name);
-      }
-    } catch (err) {
-      if (modal.kind === "plugins") modal.error = String(err);
-    } finally {
-      if (modal.kind === "plugins") {
-        modal.busy = false;
-        render();
-      }
-    }
-  });
-
-  document.querySelector("#plugin-pick-file-btn")?.addEventListener("click", async () => {
-    const currentModal = modal;
-    if (currentModal.kind !== "plugins" || currentModal.busy) return;
-    currentModal.busy = true;
-    currentModal.error = undefined;
-    render();
-    try {
-      const picked = await invoke<string | null>("pick_agent_plugin_package");
-      if (modal === currentModal && picked) {
-        currentModal.importPathDraft = picked;
-      }
-    } catch (err) {
-      if (modal === currentModal) currentModal.error = String(err);
-    } finally {
-      if (modal === currentModal) {
-        currentModal.busy = false;
-        render();
-      }
-    }
-  });
-
-  document.querySelector("#plugin-pick-dir-btn")?.addEventListener("click", async () => {
-    const currentModal = modal;
-    if (currentModal.kind !== "plugins" || currentModal.busy) return;
-    currentModal.busy = true;
-    currentModal.error = undefined;
-    render();
-    try {
-      const picked = await invoke<string | null>("pick_agent_plugin_directory", {
-        currentDirectory: currentModal.devDirDraft.trim() || null,
-      });
-      if (modal === currentModal && picked) {
-        currentModal.devDirDraft = picked;
-      }
-    } catch (err) {
-      if (modal === currentModal) currentModal.error = String(err);
-    } finally {
-      if (modal === currentModal) {
-        currentModal.busy = false;
-        render();
-      }
-    }
-  });
-
-  document.querySelector("#plugin-import-btn")?.addEventListener("click", async () => {
-    if (modal.kind !== "plugins" || modal.busy) return;
-    const fp = modal.importPathDraft.trim();
-    if (!fp) {
-      modal.error = t("请先输入插件包文件路径");
-      render();
-      return;
-    }
-    modal.busy = true;
-    modal.error = undefined;
-    render();
-    try {
-      const preview = await invoke<LocalPluginPreview>("preview_local_agent_plugin", {
-        filePath: fp,
-      });
-      if (modal.kind === "plugins") {
-        const inst = modal.snapshot?.installed.find((p) => p.id === preview.id);
-        modal.pendingConfirm = {
-          action: "import",
-          pluginId: preview.id,
-          filePath: fp,
-          name: preview.name,
-          version: preview.version,
-          alreadyInstalledVersion: preview.alreadyInstalledVersion ?? null,
-          trustLevel: "unverified",
-          mode: preview.mode,
-          allowedHosts: preview.allowedHosts ?? [],
-          cookieHosts: preview.cookieHosts ?? [],
-          readableCookieNames: preview.readableCookieNames ?? [],
-          allowLocalBridge: Boolean(preview.allowLocalBridge),
-          prefersFingerprintBrowser: Boolean(preview.prefersFingerprintBrowser),
-          hasProtocolScript: Boolean(preview.hasProtocolScript),
-          settingsFieldCount: preview.settingsFieldCount ?? 0,
-          addedAllowedHosts: preview.addedAllowedHosts ?? [],
-          addedCookieHosts: preview.addedCookieHosts ?? [],
-          addedReadableCookies: preview.addedReadableCookies ?? [],
-          addedLocalBridge: Boolean(preview.addedLocalBridge),
-          grantedCookies: inst
-            ? (preview.readableCookieNames ?? []).filter((c) =>
-                (inst.grantedReadableCookies ?? []).includes(c)
-              )
-            : [],
-          grantedLocalBridge: Boolean(inst?.grantedLocalBridge && preview.allowLocalBridge),
-        };
-      }
-    } catch (err) {
-      if (modal.kind === "plugins") modal.error = String(err);
-    } finally {
-      if (modal.kind === "plugins") {
-        modal.busy = false;
-        render();
-      }
-    }
-  });
-
-  document.querySelector("#plugin-dev-mount-btn")?.addEventListener("click", async () => {
-    if (modal.kind !== "plugins" || modal.busy) return;
-    const dp = modal.devDirDraft.trim();
-    if (!dp) {
-      modal.error = t("请先输入开发目录路径");
-      render();
-      return;
-    }
-    modal.busy = true;
-    modal.error = undefined;
-    render();
-    try {
-      const preview = await invoke<LocalPluginPreview>("preview_dev_agent_plugin", {
-        dirPath: dp,
-      });
-      if (modal.kind === "plugins") {
-        const inst = modal.snapshot?.installed.find((p) => p.id === preview.id);
-        modal.pendingConfirm = {
-          action: "dev",
-          pluginId: preview.id,
-          dirPath: dp,
-          name: preview.name,
-          version: preview.version,
-          alreadyInstalledVersion: preview.alreadyInstalledVersion ?? null,
-          trustLevel: "unverified",
-          mode: preview.mode,
-          allowedHosts: preview.allowedHosts ?? [],
-          cookieHosts: preview.cookieHosts ?? [],
-          readableCookieNames: preview.readableCookieNames ?? [],
-          allowLocalBridge: Boolean(preview.allowLocalBridge),
-          prefersFingerprintBrowser: Boolean(preview.prefersFingerprintBrowser),
-          hasProtocolScript: Boolean(preview.hasProtocolScript),
-          settingsFieldCount: preview.settingsFieldCount ?? 0,
-          addedAllowedHosts: preview.addedAllowedHosts ?? [],
-          addedCookieHosts: preview.addedCookieHosts ?? [],
-          addedReadableCookies: preview.addedReadableCookies ?? [],
-          addedLocalBridge: Boolean(preview.addedLocalBridge),
-          grantedCookies: inst
-            ? (preview.readableCookieNames ?? []).filter((c) =>
-                (inst.grantedReadableCookies ?? []).includes(c)
-              )
-            : [],
-          grantedLocalBridge: Boolean(inst?.grantedLocalBridge && preview.allowLocalBridge),
-        };
-      }
-    } catch (err) {
-      if (modal.kind === "plugins") modal.error = String(err);
-    } finally {
-      if (modal.kind === "plugins") {
-        modal.busy = false;
-        render();
-      }
-    }
-  });
-
-  document.querySelector("#plugin-source-add-btn")?.addEventListener("click", async () => {
-    if (modal.kind !== "plugins" || modal.busy) return;
-    const name = modal.sourceNameDraft.trim();
-    const url = modal.sourceUrlDraft.trim();
-    if (!name || !url) {
-      modal.error = t("请输入源名称和 HTTPS 地址");
-      render();
-      return;
-    }
-    modal.busy = true;
-    modal.error = undefined;
-    render();
-    try {
-      const nextSnap = await invoke<AgentPluginsSnapshot>("upsert_third_party_plugin_source", { name, url });
-      if (modal.kind === "plugins") {
-        modal.snapshot = nextSnap;
-        modal.sourceNameDraft = "";
-        modal.sourceUrlDraft = "";
-        modal.notice = t("已添加第三方插件源");
-      }
-    } catch (err) {
-      if (modal.kind === "plugins") modal.error = String(err);
-    } finally {
-      if (modal.kind === "plugins") {
-        modal.busy = false;
-        render();
-      }
-    }
-  });
-
-  document.querySelectorAll<HTMLButtonElement>("[data-plugin-source-remove]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (modal.kind !== "plugins" || modal.busy) return;
-      const sourceId = btn.dataset.pluginSourceRemove;
-      if (!sourceId) return;
-      modal.busy = true;
-      modal.error = undefined;
-      render();
-      try {
-        const nextSnap = await invoke<AgentPluginsSnapshot>("remove_third_party_plugin_source", { sourceId });
-        if (modal.kind === "plugins") {
-          modal.snapshot = nextSnap;
-          const curSourceUrl = modal.selectedSourceUrl;
-          if (curSourceUrl && !nextSnap.sources.some((s) => s.url === curSourceUrl)) {
-            modal.selectedSourceUrl = "";
-          }
-        }
-      } catch (err) {
-        if (modal.kind === "plugins") modal.error = String(err);
-      } finally {
-        if (modal.kind === "plugins") {
-          modal.busy = false;
-          render();
-        }
-      }
-    });
+    },
+    t,
+    render,
   });
 
   document.querySelector("#thanks-refresh-btn")?.addEventListener("click", () => {
