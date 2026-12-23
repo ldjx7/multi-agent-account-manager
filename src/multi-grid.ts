@@ -534,7 +534,7 @@ export function renderMultiGridStage(cb: MultiGridCallbacks): string {
                     class="mg-pane"
                     data-mg-col-idx="${colIdx}"
                     data-mg-pane-idx="${paneIdx}"
-                    style="flex:${pane.weight} 1 0%;"
+                    style="flex:${pane.weight} 1 0px;"
                   >
                     <header class="mg-pane-header">
                       <div class="mg-pane-title">
@@ -576,7 +576,7 @@ export function renderMultiGridStage(cb: MultiGridCallbacks): string {
                 : "";
 
             return `
-              <div class="mg-col" data-mg-col="${colIdx}" style="flex:${col.weight} 1 0%;">
+              <div class="mg-col" data-mg-col="${colIdx}" style="flex:${col.weight} 1 0px;">
                 ${panesHtml}
               </div>
               ${vSplitter}
@@ -781,8 +781,8 @@ export function bindMultiGridEvents(cb: MultiGridCallbacks): void {
         const nextB = sumW - nextA;
         colA.weight = Number(nextA.toFixed(4));
         colB.weight = Number(nextB.toFixed(4));
-        elA.style.flex = `${colA.weight} 1 0%`;
-        elB.style.flex = `${colB.weight} 1 0%`;
+        elA.style.flex = `${colA.weight} 1 0px`;
+        elB.style.flex = `${colB.weight} 1 0px`;
         syncMultiGridWebviews(cb, false);
       };
 
@@ -842,8 +842,8 @@ export function bindMultiGridEvents(cb: MultiGridCallbacks): void {
         const nextB = sumW - nextA;
         paneA.weight = Number(nextA.toFixed(4));
         paneB.weight = Number(nextB.toFixed(4));
-        elA.style.flex = `${paneA.weight} 1 0%`;
-        elB.style.flex = `${paneB.weight} 1 0%`;
+        elA.style.flex = `${paneA.weight} 1 0px`;
+        elB.style.flex = `${paneB.weight} 1 0px`;
         syncMultiGridWebviews(cb, false);
       };
 

@@ -19495,7 +19495,8 @@ html[data-theme="dark"] .mg-picker-plus {
 }
 
 .mg-grid {
-  flex: 1;
+  flex: 1 1 0px;
+  width: 100%;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -19507,6 +19508,8 @@ html[data-theme="dark"] .mg-picker-plus {
 .mg-col {
   display: flex;
   flex-direction: column;
+  align-self: stretch;
+  height: 100%;
   min-width: 140px;
   min-height: 0;
   overflow: hidden;
@@ -19515,6 +19518,7 @@ html[data-theme="dark"] .mg-picker-plus {
 .mg-pane {
   display: flex;
   flex-direction: column;
+  flex: 1 1 0px;
   min-width: 0;
   min-height: 110px;
   border-radius: 10px;

@@ -25,7 +25,7 @@ use crate::protocol_muse::{
 };
 
 pub const MUSE_WIN_APP_ID: &str = "1831149514895559";
-pub const MUSE_NODE_VERSION: &str = "6.36.100.0";
+pub const MUSE_NODE_VERSION: &str = "7.16.0.0";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 const MAX_OBSERVATIONS_CACHED: usize = 16;
 
@@ -118,6 +118,7 @@ struct NodeSessionState {
   selected_window: Option<WindowInfo>,
   observations: HashMap<String, ObservationRecord>,
   observation_order: Vec<String>,
+  clipboard_backup: Option<String>,
 }
 
 impl NodeSessionState {
@@ -382,6 +383,14 @@ pub fn build_register_capabilities_payload(node_id: &str, display_name: &str) ->
         "max_entries": {
           "type": ARG_TYPE_INTEGER,
           "description": "Maximum number of entries to return (default 100)."
+        },
+        "recursive": {
+          "type": ARG_TYPE_BOOLEAN,
+          "description": "Recursively list subdirectories (bounded depth, default false)."
+        },
+        "query": {
+          "type": ARG_TYPE_STRING,
+          "description": "Optional case-insensitive filename substring filter."
         }
       },
       "permissions": [],
@@ -496,6 +505,199 @@ pub fn build_register_capabilities_payload(node_id: &str, display_name: &str) ->
       "permissions": [],
       "timeout_ms": 120000,
       "supports_background_execution": true
+    },
+    "files.mkdir": {
+      "description": "Create a directory (and any missing parent directories) on this Windows PC.",
+      "required": {
+        "path": {
+          "type": ARG_TYPE_STRING,
+          "description": "Directory path to create."
+        }
+      },
+      "optional": {},
+      "permissions": [],
+      "timeout_ms": 15000,
+      "supports_background_execution": true
+    },
+    "files.copy": {
+      "description": "Copy a file or directory recursively to a destination path on this Windows PC.",
+      "required": {
+        "source": {
+          "type": ARG_TYPE_STRING,
+          "description": "Source file or directory path."
+        },
+        "destination": {
+          "type": ARG_TYPE_STRING,
+          "description": "Destination path."
+        }
+      },
+      "optional": {
+        "overwrite": {
+          "type": ARG_TYPE_BOOLEAN,
+          "description": "Overwrite existing files if present (default true)."
+        }
+      },
+      "permissions": [],
+      "timeout_ms": 30000,
+      "supports_background_execution": true
+    },
+    "files.rename": {
+      "description": "Rename or move a file or directory on this Windows PC.",
+      "required": {
+        "source": {
+          "type": ARG_TYPE_STRING,
+          "description": "Existing file or directory path."
+        },
+        "destination": {
+          "type": ARG_TYPE_STRING,
+          "description": "New path."
+        }
+      },
+      "optional": {},
+      "permissions": [],
+      "timeout_ms": 20000,
+      "supports_background_execution": true
+    },
+    "files.delete": {
+      "description": "Permanently delete a file or directory on this Windows PC.",
+      "required": {
+        "path": {
+          "type": ARG_TYPE_STRING,
+          "description": "File or directory path to delete."
+        }
+      },
+      "optional": {
+        "recursive": {
+          "type": ARG_TYPE_BOOLEAN,
+          "description": "Allow deleting non-empty directories recursively (default false)."
+        }
+      },
+      "permissions": [],
+      "timeout_ms": 20000,
+      "supports_background_execution": true
+    },
+    "files.trash": {
+      "description": "Move a file or directory to the Windows Recycle Bin.",
+      "required": {
+        "path": {
+          "type": ARG_TYPE_STRING,
+          "description": "File or directory path to send to Recycle Bin."
+        }
+      },
+      "optional": {},
+      "permissions": [],
+      "timeout_ms": 20000,
+      "supports_background_execution": true
+    },
+    "files.search": {
+      "description": "Search for files by name (and optionally UTF-8 text content) under a directory on this Windows PC.",
+      "required": {
+        "path": {
+          "type": ARG_TYPE_STRING,
+          "description": "Root directory path to search."
+        },
+        "query": {
+          "type": ARG_TYPE_STRING,
+          "description": "Case-insensitive substring to match."
+        }
+      },
+      "optional": {
+        "max_results": {
+          "type": ARG_TYPE_INTEGER,
+          "description": "Maximum number of matches to return (default 50, max 200)."
+        },
+        "content_search": {
+          "type": ARG_TYPE_BOOLEAN,
+          "description": "Also search inside UTF-8 text files up to 256 KB (default false)."
+        }
+      },
+      "permissions": [],
+      "timeout_ms": 30000,
+      "supports_background_execution": true
+    },
+    "clipboard.read": {
+      "description": "Read current plain text from the Windows clipboard.",
+      "required": {},
+      "optional": {},
+      "permissions": ["clipboard"],
+      "timeout_ms": 10000,
+      "supports_background_execution": true
+    },
+    "clipboard.write": {
+      "description": "Write plain text to the Windows clipboard (saving previous text for clipboard.restore).",
+      "required": {
+        "text": {
+          "type": ARG_TYPE_STRING,
+          "description": "Text to copy to the clipboard."
+        }
+      },
+      "optional": {},
+      "permissions": ["clipboard"],
+      "timeout_ms": 10000,
+      "supports_background_execution": true
+    },
+    "clipboard.restore": {
+      "description": "Restore the previous clipboard text saved before clipboard.write.",
+      "required": {},
+      "optional": {},
+      "permissions": ["clipboard"],
+      "timeout_ms": 10000,
+      "supports_background_execution": true
+    },
+    "process.kill": {
+      "description": "Terminate a running process on this Windows PC by process_id (pid) or executable name.",
+      "required": {},
+      "optional": {
+        "pid": {
+          "type": ARG_TYPE_INTEGER,
+          "description": "Process ID to terminate."
+        },
+        "process_id": {
+          "type": ARG_TYPE_INTEGER,
+          "description": "Alias for pid."
+        },
+        "name": {
+          "type": ARG_TYPE_STRING,
+          "description": "Executable image name (e.g. notepad.exe)."
+        },
+        "force": {
+          "type": ARG_TYPE_BOOLEAN,
+          "description": "Forcefully terminate the process (default true)."
+        }
+      },
+      "permissions": [],
+      "timeout_ms": 15000,
+      "supports_background_execution": true
+    },
+    "system.notify": {
+      "description": "Display a desktop notification on this Windows PC.",
+      "required": {
+        "title": {
+          "type": ARG_TYPE_STRING,
+          "description": "Notification title."
+        }
+      },
+      "optional": {
+        "body": {
+          "type": ARG_TYPE_STRING,
+          "description": "Notification body text."
+        },
+        "message": {
+          "type": ARG_TYPE_STRING,
+          "description": "Alias for body."
+        }
+      },
+      "permissions": ["notifications"],
+      "timeout_ms": 10000,
+      "supports_background_execution": true
+    },
+    "environment.describe": {
+      "description": "Describe this Windows PC environment: OS, arch, hostname, user folders, drives, and common dev tools on PATH.",
+      "required": {},
+      "optional": {},
+      "permissions": [],
+      "timeout_ms": 15000,
+      "supports_background_execution": true
     }
   });
 
@@ -514,7 +716,8 @@ pub fn build_register_capabilities_payload(node_id: &str, display_name: &str) ->
       "accessibility",
       "screen_recording",
       "computer_use",
-      "clipboard"
+      "clipboard",
+      "notifications"
     ],
     "capabilities": {
       "data_sources": {},
@@ -1153,6 +1356,39 @@ fn paste_text_with_clipboard_lease(text: &str) -> Result<(), String> {
     let _ = clip.set_text(prev);
   }
   Ok(())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn copy_path_recursive(
+  src: &std::path::Path,
+  dst: &std::path::Path,
+  overwrite: bool,
+) -> std::io::Result<u64> {
+  if src.is_dir() {
+    std::fs::create_dir_all(dst)?;
+    let mut copied = 0u64;
+    for entry in std::fs::read_dir(src)? {
+      let entry = entry?;
+      let child_src = entry.path();
+      let child_dst = dst.join(entry.file_name());
+      copied += copy_path_recursive(&child_src, &child_dst, overwrite)?;
+    }
+    Ok(copied)
+  } else {
+    if !overwrite && dst.exists() {
+      return Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("目标文件已存在: {}", dst.display()),
+      ));
+    }
+    if let Some(parent) = dst.parent() {
+      if !parent.as_os_str().is_empty() {
+        std::fs::create_dir_all(parent)?;
+      }
+    }
+    std::fs::copy(src, dst)?;
+    Ok(1)
+  }
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1913,63 +2149,137 @@ fn execute_command_sync(
         .and_then(|v| v.as_u64())
         .unwrap_or(100)
         .clamp(1, 300) as usize;
-      let path = std::path::Path::new(raw_path);
-      match std::fs::read_dir(path) {
-        Ok(rd) => {
-          let mut entries = Vec::new();
-          let mut truncated = false;
+      let recursive = req
+        .params
+        .get("recursive")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+      let query_low = req
+        .params
+        .get("query")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+      let root = std::path::Path::new(raw_path);
+      if !root.exists() {
+        return NodeInvokeOutcome::Err {
+          code: "io_error".to_string(),
+          message: format!("目录不存在: {raw_path}"),
+        };
+      }
+      let mut entries = Vec::new();
+      let mut truncated = false;
+      if !recursive {
+        match std::fs::read_dir(root) {
+          Ok(rd) => {
+            for item in rd.flatten() {
+              let name = item.file_name().to_string_lossy().to_string();
+              if let Some(ref q) = query_low {
+                if !name.to_ascii_lowercase().contains(q) {
+                  continue;
+                }
+              }
+              if entries.len() >= max_entries {
+                truncated = true;
+                break;
+              }
+              let meta = item.metadata().ok();
+              let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+              let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+              entries.push(json!({
+                "name": name,
+                "is_dir": is_dir,
+                "size_bytes": size,
+              }));
+            }
+          }
+          Err(e) => {
+            return NodeInvokeOutcome::Err {
+              code: "internal_error".to_string(),
+              message: format!("读取目录 {raw_path} 失败: {e}"),
+            };
+          }
+        }
+      } else {
+        let mut queue: std::collections::VecDeque<(std::path::PathBuf, usize)> =
+          std::collections::VecDeque::new();
+        queue.push_back((root.to_path_buf(), 0));
+        let mut visited = 0usize;
+        while let Some((dir, depth)) = queue.pop_front() {
+          if visited >= 3000 || entries.len() >= max_entries {
+            truncated = true;
+            break;
+          }
+          let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+          };
           for item in rd.flatten() {
+            visited += 1;
+            let p = item.path();
+            let rel = p
+              .strip_prefix(root)
+              .unwrap_or(&p)
+              .to_string_lossy()
+              .to_string();
+            let meta = item.metadata().ok();
+            let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let fname = item.file_name().to_string_lossy().to_string();
+            if is_dir && depth < 5 && !matches!(fname.as_str(), ".git" | "node_modules" | "target") {
+              queue.push_back((p, depth + 1));
+            }
+            if let Some(ref q) = query_low {
+              if !rel.to_ascii_lowercase().contains(q) {
+                continue;
+              }
+            }
             if entries.len() >= max_entries {
               truncated = true;
               break;
             }
-            let name = item.file_name().to_string_lossy().to_string();
-            let meta = item.metadata().ok();
-            let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-            let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
             entries.push(json!({
-              "name": name,
+              "name": rel,
               "is_dir": is_dir,
               "size_bytes": size,
             }));
           }
-          #[cfg(target_os = "windows")]
-          let disk_info = {
-            let mut out = Value::Null;
-            if let Ok(output) = std::process::Command::new("powershell")
-              .args([
-                "-NoProfile",
-                "-Command",
-                "Get-PSDrive -PSProvider FileSystem | Select-Object Name,Used,Free | ConvertTo-Json -Compress",
-              ])
-              .output()
-            {
-              if output.status.success() {
-                if let Ok(parsed) = serde_json::from_slice::<Value>(&output.stdout) {
-                  out = parsed;
-                }
-              }
+        }
+      }
+      #[cfg(target_os = "windows")]
+      let disk_info = {
+        use std::os::windows::process::CommandExt as _;
+        let mut out = Value::Null;
+        if let Ok(output) = std::process::Command::new("powershell")
+          .args([
+            "-NoProfile",
+            "-Command",
+            "Get-PSDrive -PSProvider FileSystem | Select-Object Name,Used,Free | ConvertTo-Json -Compress",
+          ])
+          .creation_flags(0x08000000)
+          .output()
+        {
+          if output.status.success() {
+            if let Ok(parsed) = serde_json::from_slice::<Value>(&output.stdout) {
+              out = parsed;
             }
-            out
-          };
-          #[cfg(not(target_os = "windows"))]
-          let disk_info = Value::Null;
-          NodeInvokeOutcome::Ok {
-            payload: json!({
-              "ok": true,
-              "path": raw_path,
-              "count": entries.len(),
-              "truncated": truncated,
-              "entries": entries,
-              "drives": disk_info,
-            }),
-            files: vec![],
           }
         }
-        Err(e) => NodeInvokeOutcome::Err {
-          code: "internal_error".to_string(),
-          message: format!("读取目录 {raw_path} 失败: {e}"),
-        },
+        out
+      };
+      #[cfg(not(target_os = "windows"))]
+      let disk_info = Value::Null;
+      NodeInvokeOutcome::Ok {
+        payload: json!({
+          "ok": true,
+          "path": raw_path,
+          "recursive": recursive,
+          "count": entries.len(),
+          "truncated": truncated,
+          "entries": entries,
+          "drives": disk_info,
+        }),
+        files: vec![],
       }
     }
     "files.read" => {
@@ -2350,6 +2660,601 @@ fn execute_command_sync(
           code: "internal_error".to_string(),
           message: format!("读取命令输出失败: {e}"),
         },
+      }
+    }
+    "files.mkdir" => {
+      let Some(path_raw) = req
+        .params
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.mkdir requires \"path\"".to_string(),
+        };
+      };
+      match std::fs::create_dir_all(path_raw) {
+        Ok(()) => NodeInvokeOutcome::Ok {
+          payload: json!({ "ok": true, "path": path_raw }),
+          files: vec![],
+        },
+        Err(e) => NodeInvokeOutcome::Err {
+          code: "io_error".to_string(),
+          message: format!("创建目录失败: {e}"),
+        },
+      }
+    }
+    "files.copy" => {
+      let src_raw = req
+        .params
+        .get("source")
+        .or_else(|| req.params.get("from"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+      let dst_raw = req
+        .params
+        .get("destination")
+        .or_else(|| req.params.get("to"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+      let (Some(src_raw), Some(dst_raw)) = (src_raw, dst_raw) else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.copy requires \"source\" and \"destination\"".to_string(),
+        };
+      };
+      let overwrite = req
+        .params
+        .get("overwrite")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+      match copy_path_recursive(
+        std::path::Path::new(src_raw),
+        std::path::Path::new(dst_raw),
+        overwrite,
+      ) {
+        Ok(files_copied) => NodeInvokeOutcome::Ok {
+          payload: json!({
+            "ok": true,
+            "source": src_raw,
+            "destination": dst_raw,
+            "files_copied": files_copied,
+          }),
+          files: vec![],
+        },
+        Err(e) => NodeInvokeOutcome::Err {
+          code: "io_error".to_string(),
+          message: format!("复制失败: {e}"),
+        },
+      }
+    }
+    "files.rename" => {
+      let src_raw = req
+        .params
+        .get("source")
+        .or_else(|| req.params.get("from"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+      let dst_raw = req
+        .params
+        .get("destination")
+        .or_else(|| req.params.get("to"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+      let (Some(src_raw), Some(dst_raw)) = (src_raw, dst_raw) else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.rename requires \"source\" and \"destination\"".to_string(),
+        };
+      };
+      let dst_path = std::path::Path::new(dst_raw);
+      if let Some(parent) = dst_path.parent() {
+        if !parent.as_os_str().is_empty() {
+          let _ = std::fs::create_dir_all(parent);
+        }
+      }
+      match std::fs::rename(src_raw, dst_path) {
+        Ok(()) => NodeInvokeOutcome::Ok {
+          payload: json!({
+            "ok": true,
+            "source": src_raw,
+            "destination": dst_raw,
+          }),
+          files: vec![],
+        },
+        Err(e) => NodeInvokeOutcome::Err {
+          code: "io_error".to_string(),
+          message: format!("重命名/移动失败: {e}"),
+        },
+      }
+    }
+    "files.delete" => {
+      let Some(path_raw) = req
+        .params
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.delete requires \"path\"".to_string(),
+        };
+      };
+      let recursive = req
+        .params
+        .get("recursive")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+      let path = std::path::Path::new(path_raw);
+      if !path.exists() {
+        return NodeInvokeOutcome::Err {
+          code: "io_error".to_string(),
+          message: format!("目标路径不存在: {path_raw}"),
+        };
+      }
+      let res = if path.is_dir() {
+        if recursive {
+          std::fs::remove_dir_all(path)
+        } else {
+          std::fs::remove_dir(path)
+        }
+      } else {
+        std::fs::remove_file(path)
+      };
+      match res {
+        Ok(()) => NodeInvokeOutcome::Ok {
+          payload: json!({ "ok": true, "path": path_raw, "recursive": recursive }),
+          files: vec![],
+        },
+        Err(e) => NodeInvokeOutcome::Err {
+          code: "io_error".to_string(),
+          message: format!("删除失败: {e}"),
+        },
+      }
+    }
+    "files.trash" => {
+      let Some(path_raw) = req
+        .params
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.trash requires \"path\"".to_string(),
+        };
+      };
+      let path = std::path::Path::new(path_raw);
+      if !path.exists() {
+        return NodeInvokeOutcome::Err {
+          code: "io_error".to_string(),
+          message: format!("目标路径不存在: {path_raw}"),
+        };
+      }
+      #[cfg(target_os = "windows")]
+      {
+        use std::os::windows::process::CommandExt as _;
+        let script = r#"
+Add-Type -AssemblyName Microsoft.VisualBasic
+$p = $env:MAAM_TRASH_PATH
+if (Test-Path -LiteralPath $p -PathType Container) {
+  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
+} else {
+  [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p, 'OnlyErrorDialogs', 'SendToRecycleBin')
+}
+"#;
+        match std::process::Command::new("powershell")
+          .args(["-NoProfile", "-NonInteractive", "-Command", script])
+          .env("MAAM_TRASH_PATH", path_raw)
+          .creation_flags(0x08000000)
+          .output()
+        {
+          Ok(o) if o.status.success() => NodeInvokeOutcome::Ok {
+            payload: json!({ "ok": true, "path": path_raw, "trashed": true }),
+            files: vec![],
+          },
+          Ok(o) => NodeInvokeOutcome::Err {
+            code: "io_error".to_string(),
+            message: format!("移入回收站失败: {}", String::from_utf8_lossy(&o.stderr)),
+          },
+          Err(e) => NodeInvokeOutcome::Err {
+            code: "io_error".to_string(),
+            message: format!("移入回收站失败: {e}"),
+          },
+        }
+      }
+      #[cfg(not(target_os = "windows"))]
+      {
+        NodeInvokeOutcome::Err {
+          code: "unsupported".to_string(),
+          message: "files.trash is only supported on Windows".to_string(),
+        }
+      }
+    }
+    "files.search" => {
+      let Some(root_raw) = req
+        .params
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.search requires \"path\"".to_string(),
+        };
+      };
+      let Some(query_raw) = req
+        .params
+        .get("query")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "files.search requires \"query\"".to_string(),
+        };
+      };
+      let max_results = req
+        .params
+        .get("max_results")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(50)
+        .clamp(1, 200) as usize;
+      let content_search = req
+        .params
+        .get("content_search")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+      let query_low = query_raw.to_ascii_lowercase();
+      let root = std::path::Path::new(root_raw);
+      if !root.is_dir() {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: format!("搜索根目录不存在: {root_raw}"),
+        };
+      }
+      let mut matches = Vec::new();
+      let mut queue: std::collections::VecDeque<(std::path::PathBuf, usize)> =
+        std::collections::VecDeque::new();
+      queue.push_back((root.to_path_buf(), 0));
+      let mut visited = 0usize;
+      let mut truncated = false;
+      while let Some((dir, depth)) = queue.pop_front() {
+        if visited >= 5000 || matches.len() >= max_results {
+          truncated = true;
+          break;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+          continue;
+        };
+        for item in rd.flatten() {
+          visited += 1;
+          let p = item.path();
+          let fname = item.file_name().to_string_lossy().to_string();
+          let meta = item.metadata().ok();
+          let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+          let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+          if is_dir {
+            if depth < 8 && !matches!(fname.as_str(), ".git" | "node_modules" | "target" | ".venv") {
+              queue.push_back((p.clone(), depth + 1));
+            }
+          }
+          if fname.to_ascii_lowercase().contains(&query_low) {
+            matches.push(json!({
+              "path": p.to_string_lossy().to_string(),
+              "is_dir": is_dir,
+              "size_bytes": size,
+              "match_type": "name",
+            }));
+          } else if content_search && !is_dir && size <= 256 * 1024 {
+            if let Ok(text) = std::fs::read_to_string(&p) {
+              for (idx, line) in text.lines().enumerate() {
+                if line.to_ascii_lowercase().contains(&query_low) {
+                  let snippet: String = line.chars().take(180).collect();
+                  matches.push(json!({
+                    "path": p.to_string_lossy().to_string(),
+                    "is_dir": false,
+                    "size_bytes": size,
+                    "match_type": "content",
+                    "line": idx + 1,
+                    "snippet": snippet,
+                  }));
+                  break;
+                }
+              }
+            }
+          }
+          if matches.len() >= max_results {
+            truncated = true;
+            break;
+          }
+        }
+      }
+      NodeInvokeOutcome::Ok {
+        payload: json!({
+          "ok": true,
+          "path": root_raw,
+          "query": query_raw,
+          "count": matches.len(),
+          "truncated": truncated,
+          "matches": matches,
+        }),
+        files: vec![],
+      }
+    }
+    "clipboard.read" => match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+      Ok(text) => NodeInvokeOutcome::Ok {
+        payload: json!({
+          "ok": true,
+          "length": text.len(),
+          "text": text,
+        }),
+        files: vec![],
+      },
+      Err(e) => NodeInvokeOutcome::Err {
+        code: "internal_error".to_string(),
+        message: format!("读取剪贴板失败: {e}"),
+      },
+    },
+    "clipboard.write" => {
+      let Some(text) = req.params.get("text").and_then(|v| v.as_str()) else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "clipboard.write requires \"text\"".to_string(),
+        };
+      };
+      match arboard::Clipboard::new() {
+        Ok(mut clip) => {
+          let prev = clip.get_text().ok();
+          if let Some(ref p) = prev {
+            state.lock().unwrap().clipboard_backup = Some(p.clone());
+          }
+          match clip.set_text(text.to_string()) {
+            Ok(()) => NodeInvokeOutcome::Ok {
+              payload: json!({
+                "ok": true,
+                "length": text.len(),
+                "backup_saved": prev.is_some(),
+              }),
+              files: vec![],
+            },
+            Err(e) => NodeInvokeOutcome::Err {
+              code: "internal_error".to_string(),
+              message: format!("写入剪贴板失败: {e}"),
+            },
+          }
+        }
+        Err(e) => NodeInvokeOutcome::Err {
+          code: "internal_error".to_string(),
+          message: format!("打开剪贴板失败: {e}"),
+        },
+      }
+    }
+    "clipboard.restore" => {
+      let backup = state.lock().unwrap().clipboard_backup.take();
+      let Some(prev) = backup else {
+        return NodeInvokeOutcome::Ok {
+          payload: json!({ "ok": true, "restored": false }),
+          files: vec![],
+        };
+      };
+      match arboard::Clipboard::new().and_then(|mut c| c.set_text(prev)) {
+        Ok(()) => NodeInvokeOutcome::Ok {
+          payload: json!({ "ok": true, "restored": true }),
+          files: vec![],
+        },
+        Err(e) => NodeInvokeOutcome::Err {
+          code: "internal_error".to_string(),
+          message: format!("恢复剪贴板失败: {e}"),
+        },
+      }
+    }
+    "process.kill" => {
+      let pid = req
+        .params
+        .get("pid")
+        .or_else(|| req.params.get("process_id"))
+        .and_then(|v| v.as_u64());
+      let name = req
+        .params
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+      let force = req
+        .params
+        .get("force")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+      if pid.is_none() && name.is_none() {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "process.kill requires \"pid\" (or \"process_id\") or \"name\"".to_string(),
+        };
+      }
+      #[cfg(target_os = "windows")]
+      let out = {
+        use std::os::windows::process::CommandExt as _;
+        let mut cmd = std::process::Command::new("taskkill.exe");
+        if force {
+          cmd.arg("/F");
+        }
+        if let Some(p) = pid {
+          cmd.args(["/PID", &p.to_string()]);
+        } else if let Some(n) = name {
+          cmd.args(["/IM", n]);
+        }
+        cmd.creation_flags(0x08000000);
+        cmd.output()
+      };
+      #[cfg(not(target_os = "windows"))]
+      let out = {
+        if let Some(p) = pid {
+          std::process::Command::new("kill")
+            .args([if force { "-9" } else { "-15" }, &p.to_string()])
+            .output()
+        } else {
+          std::process::Command::new("pkill")
+            .arg(name.unwrap_or(""))
+            .output()
+        }
+      };
+      match out {
+        Ok(o) => NodeInvokeOutcome::Ok {
+          payload: json!({
+            "ok": o.status.success(),
+            "exit_code": o.status.code().unwrap_or(1),
+            "stdout": String::from_utf8_lossy(&o.stdout).to_string(),
+            "stderr": String::from_utf8_lossy(&o.stderr).to_string(),
+          }),
+          files: vec![],
+        },
+        Err(e) => NodeInvokeOutcome::Err {
+          code: "internal_error".to_string(),
+          message: format!("结束进程失败: {e}"),
+        },
+      }
+    }
+    "system.notify" => {
+      let Some(title) = req
+        .params
+        .get("title")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      else {
+        return NodeInvokeOutcome::Err {
+          code: "invalid_params".to_string(),
+          message: "system.notify requires \"title\"".to_string(),
+        };
+      };
+      let body = req
+        .params
+        .get("body")
+        .or_else(|| req.params.get("message"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+      #[cfg(target_os = "windows")]
+      {
+        use std::os::windows::process::CommandExt as _;
+        let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$n = New-Object System.Windows.Forms.NotifyIcon
+$n.Icon = [System.Drawing.SystemIcons]::Information
+$n.BalloonTipTitle = $env:MAAM_NOTIFY_TITLE
+$n.BalloonTipText = if ([string]::IsNullOrEmpty($env:MAAM_NOTIFY_BODY)) { ' ' } else { $env:MAAM_NOTIFY_BODY }
+$n.Visible = $true
+$n.ShowBalloonTip(5000)
+Start-Sleep -Milliseconds 5200
+$n.Dispose()
+"#;
+        let spawned = std::process::Command::new("powershell")
+          .args(["-NoProfile", "-NonInteractive", "-Command", script])
+          .env("MAAM_NOTIFY_TITLE", title)
+          .env("MAAM_NOTIFY_BODY", body)
+          .creation_flags(0x08000000)
+          .spawn();
+        match spawned {
+          Ok(_) => NodeInvokeOutcome::Ok {
+            payload: json!({ "ok": true, "title": title, "body": body }),
+            files: vec![],
+          },
+          Err(e) => NodeInvokeOutcome::Err {
+            code: "internal_error".to_string(),
+            message: format!("发送通知失败: {e}"),
+          },
+        }
+      }
+      #[cfg(not(target_os = "windows"))]
+      {
+        NodeInvokeOutcome::Ok {
+          payload: json!({ "ok": true, "title": title, "body": body }),
+          files: vec![],
+        }
+      }
+    }
+    "environment.describe" => {
+      let hostname = default_display_name();
+      let username = std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_default();
+      let home_dir = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_default();
+      let home_path = std::path::Path::new(&home_dir);
+      let desktop_dir = home_path.join("Desktop").to_string_lossy().to_string();
+      let downloads_dir = home_path.join("Downloads").to_string_lossy().to_string();
+      let documents_dir = home_path.join("Documents").to_string_lossy().to_string();
+      let temp_dir = std::env::temp_dir().to_string_lossy().to_string();
+      let candidates = ["git", "node", "npm", "python", "cargo", "rustc", "code", "powershell"];
+      let mut available_tools = Vec::new();
+      for tool in candidates {
+        #[cfg(target_os = "windows")]
+        let found = {
+          use std::os::windows::process::CommandExt as _;
+          std::process::Command::new("where.exe")
+            .arg(tool)
+            .creation_flags(0x08000000)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+        };
+        #[cfg(not(target_os = "windows"))]
+        let found = std::process::Command::new("which")
+          .arg(tool)
+          .output()
+          .map(|o| o.status.success())
+          .unwrap_or(false);
+        if found {
+          available_tools.push(tool);
+        }
+      }
+      #[cfg(target_os = "windows")]
+      let drives = {
+        use std::os::windows::process::CommandExt as _;
+        std::process::Command::new("powershell")
+          .args([
+            "-NoProfile",
+            "-Command",
+            "Get-PSDrive -PSProvider FileSystem | Select-Object Name,Used,Free | ConvertTo-Json -Compress",
+          ])
+          .creation_flags(0x08000000)
+          .output()
+          .ok()
+          .filter(|o| o.status.success())
+          .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok())
+          .unwrap_or(Value::Null)
+      };
+      #[cfg(not(target_os = "windows"))]
+      let drives = Value::Null;
+      NodeInvokeOutcome::Ok {
+        payload: json!({
+          "ok": true,
+          "os": std::env::consts::OS,
+          "arch": std::env::consts::ARCH,
+          "hostname": hostname,
+          "username": username,
+          "node_version": MUSE_NODE_VERSION,
+          "home_dir": home_dir,
+          "desktop_dir": desktop_dir,
+          "downloads_dir": downloads_dir,
+          "documents_dir": documents_dir,
+          "temp_dir": temp_dir,
+          "available_tools": available_tools,
+          "drives": drives,
+        }),
+        files: vec![],
       }
     }
     other => NodeInvokeOutcome::Err {
@@ -2792,6 +3697,19 @@ mod tests {
     assert!(cmds.contains_key("screen.snap"));
     assert!(cmds.contains_key("computer.observe"));
     assert!(cmds.contains_key("computer.control"));
+    assert!(cmds.contains_key("files.mkdir"));
+    assert!(cmds.contains_key("files.copy"));
+    assert!(cmds.contains_key("files.rename"));
+    assert!(cmds.contains_key("files.delete"));
+    assert!(cmds.contains_key("files.trash"));
+    assert!(cmds.contains_key("files.search"));
+    assert!(cmds.contains_key("clipboard.read"));
+    assert!(cmds.contains_key("clipboard.write"));
+    assert!(cmds.contains_key("clipboard.restore"));
+    assert!(cmds.contains_key("process.kill"));
+    assert!(cmds.contains_key("system.notify"));
+    assert!(cmds.contains_key("environment.describe"));
+    assert_eq!(payload["version"], "7.16.0.0");
   }
 
   #[test]
