@@ -545,21 +545,6 @@ pub fn is_platform_supported(platforms: &[String], mode: &str) -> bool {
   platforms.iter().any(|p| p.eq_ignore_ascii_case(cur))
 }
 
-pub fn requires_fingerprint_browser(provider_id: &ProviderId) -> bool {
-  let Some(plugin_id) = provider_id.plugin_id() else {
-    return false;
-  };
-  let Ok(guard) = active_runtimes().read() else {
-    return false;
-  };
-  guard.get(plugin_id).is_some_and(|rt| {
-    rt.record.enabled
-      && !rt.record.revoked
-      && (rt.record.manifest.requirements.fingerprint_browser
-        || rt.record.manifest.auth.require_fingerprint_browser)
-  })
-}
-
 pub fn plugin_backend_capabilities(provider_id: &ProviderId) -> crate::agent_backend::BackendCapabilities {
   let Some(plugin_id) = provider_id.plugin_id() else {
     return crate::agent_backend::BackendCapabilities::default();
@@ -609,24 +594,6 @@ pub fn plugin_backend_requirements(provider_id: &ProviderId) -> crate::agent_bac
     fingerprint_browser: fp,
     webview_login: !fp && rt.record.manifest.auth.r#type == "webview_cookie",
   }
-}
-
-pub fn is_protocol_capable(provider_id: &ProviderId) -> bool {
-  let Some(plugin_id) = provider_id.plugin_id() else {
-    return false;
-  };
-  let Ok(guard) = active_runtimes().read() else {
-    return false;
-  };
-  guard.get(plugin_id).is_some_and(|rt| {
-    rt.record.enabled
-      && !rt.record.revoked
-      && rt.record.platform_supported
-      && matches!(
-        rt.record.manifest.mode.as_str(),
-        "protocol" | "local_bridge"
-      )
-  })
 }
 
 pub fn is_plugin_media_download_host(provider_id: &ProviderId, host: &str) -> bool {

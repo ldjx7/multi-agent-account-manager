@@ -10,6 +10,7 @@ use crate::protocol_client::{DirectUploadAttachment, ProtocolOutcome, ProtocolRe
 use crate::providers::ProviderId;
 
 #[derive(Debug, Clone, Copy, Default)]
+#[allow(dead_code)]
 pub struct BackendCapabilities {
   pub protocol: bool,
   pub stream: bool,
@@ -19,6 +20,7 @@ pub struct BackendCapabilities {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
+#[allow(dead_code)]
 pub struct BackendRequirements {
   pub fingerprint_browser: bool,
   pub webview_login: bool,

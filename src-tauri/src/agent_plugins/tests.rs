@@ -146,7 +146,9 @@ fn verify_dhplg1_signature_and_revocation_kills_plugin() {
   )
   .unwrap();
   assert_eq!(snap.installed.len(), 1);
-  assert!(is_protocol_capable(&ProviderId::from_plugin_id("community.demo").unwrap()));
+  assert!(crate::agent_backend::is_plugin_protocol_capable(
+    &ProviderId::from_plugin_id("community.demo").unwrap()
+  ));
 
   let sk = SigningKey::from_bytes(&[7u8; 32]);
   let pk_b64 = URL_SAFE_NO_PAD.encode(sk.verifying_key().to_bytes());
@@ -157,7 +159,9 @@ fn verify_dhplg1_signature_and_revocation_kills_plugin() {
   let verified = verify_signed_registry_with_key(3, raw_payload, &sig_b64, &pk_b64).unwrap();
   let changed = apply_revocations_to_store(&dir, &verified.revoked_ids);
   assert_eq!(changed, 1);
-  assert!(!is_protocol_capable(&ProviderId::from_plugin_id("community.demo").unwrap()));
+  assert!(!crate::agent_backend::is_plugin_protocol_capable(
+    &ProviderId::from_plugin_id("community.demo").unwrap()
+  ));
   let after = get_plugins_snapshot(&dir);
   assert!(after.installed[0].revoked);
   assert!(!after.installed[0].enabled);
