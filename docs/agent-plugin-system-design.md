@@ -1,8 +1,8 @@
-# 叠号 Agent 插件系统开发设计文档（DAP v1）
+# 叠号 Agent 插件系统开发设计文档（DAP v1.1）
 
-- 文档状态：设计定稿（待实施）
+- 文档状态：已落地（与当前 `feat/agent-plugin-system` 实现对齐）
 - 适用范围：`multi-agent-account-manager`（macOS / Windows / Android / iOS）、`diehao-pro`、`diehao-server`
-- 协议版本：`dap/1`（Diehao Agent Plugin v1）
+- 协议版本：`dap/1.1`（向下兼容 `dap/1`）
 
 ---
 
@@ -27,24 +27,25 @@
 
 ```mermaid
 flowchart TD
-    Caller["上层业务模块: 直连对话 / 多AI群聊 / 内置大脑 / 创作画布 / API网关"] --> Runtime["Rust AgentRuntime 统一调度契约"]
-    Runtime --> Builtin["内置原生协议: Muse / Hark / Cue / Xiaodou / Dot"]
-    Runtime --> PluginMgr["agent_plugin 模块: 生命周期 / 权限校验 / 沙箱调度"]
-    PluginMgr --> WebEngine["Web DOM 引擎: 复用 WebView 隔离 + SiteAdapterConfig"]
-    PluginMgr --> ProtoEngine["Protocol JS 引擎: rquickjs 无JIT沙箱 (~1MB)"]
-    PluginMgr --> BridgeEngine["Local Bridge 引擎: 仅桌面端受控本地 HTTP 桥"]
-    ProtoEngine --> HostCap["受控宿主能力: 域名锁死HTTP/WS + 账号代理池 + 隔离CookieJar"]
+    Caller["上层业务模块: 直连对话 / 多AI群聊 / 内置大脑 / 创作画布 / API网关"] --> Backend["Rust AgentBackend trait (src-tauri/src/agent_backend.rs)"]
+    Backend --> Builtin["内置原生协议: Muse / Hark / Cue / Xiaodou / Dot"]
+    Backend --> PluginBackend["PluginBackend (委托 agent_plugins/)"]
+    PluginBackend --> WebEngine["Web DOM 引擎: 复用 WebView 隔离 + SiteAdapterConfig"]
+    PluginBackend --> ProtoEngine["Protocol JS 引擎: rquickjs 纯编解码沙箱 (字节码缓存 + 无Eval)"]
+    PluginBackend --> BridgeEngine["Local Bridge 引擎: 仅桌面端受控本地 HTTP 桥"]
+    ProtoEngine --> HostCap["受控宿主能力: 域名锁死HTTP / 逐跳重定向校验 / 账号代理池 / 隔离CookieJar"]
     Registry["diehao-plugins-registry (GitHub PR + CI体检)"] --> Server["diehao-server: /v1/plugins/index (Ed25519 DHPLG1签名)"]
-    Server --> PluginMgr
+    Server --> PluginBackend
 ```
 
-### 2.2 与现有模块集成点
+### 2.2 模块结构与宿主集成点
+- **`src-tauri/src/agent_backend.rs`**：定义统一 `AgentBackend` trait、`BackendCapabilities`、`BackendRequirements` 及 `resolve_backend` / `is_protocol_capable` / `is_plugin_protocol_capable` / `requires_fingerprint_browser` / `supports_binary_uploads`。内置 5 大协议与 `PluginBackend` 共享同一派发契约。
+- **`src-tauri/src/agent_plugins/`**：按职责拆分为 `mod.rs`、`types.rs`、`manifest.rs`、`package.rs`、`market.rs`、`store.rs`、`settings.rs`、`template.rs`、`http.rs`、`stream.rs`、`auth_quota.rs`、`send.rs`、`sandbox.rs`、`tests.rs`。
+- **`src/plugins/`**：前端插件 UI 与调用层拆分为 `types.ts`、`api.ts`、`permission_diff.ts`、`modal_view.ts`、`modal_events.ts`、`account_settings.ts`。
 - **`src-tauri/src/providers.rs`**：扩展 `ProviderId` 识别 `plugin.<plugin_id>`（如 `plugin.community.deepseek`），动态合成 `ProviderSpec` 与前端展示列表。
 - **`src-tauri/src/site_adapters.rs`**：Web DOM 模式插件直接映射到增强版 `SiteAdapterConfig`，保留内置与服务端签名覆盖机制。
-- **`src-tauri/src/session_manager/`**：将 `direct_chat.rs`、`group_execution.rs`、`accounts_proxy.rs` 中按 `provider_id` 分发的 `match` 逐步收敛到统一 `AgentRuntime` trait；账号网络层统一经由 `proxy_bridge.rs` / `singbox_sidecar.rs` / `singbox_mobile.rs` 出网。
+- **`src-tauri/src/session_manager/`**：协议能力判断与插件 `check_auth` / `fetch_quota` / `send` 派发统一收敛至 `crate::agent_backend::*`。
 - **`src-tauri/src/sync_bundle.rs` & `cloud_sync.rs`**：将已安装插件清单（`id` + `version` + `enabled`）作为同步元数据，跨端同步时自动按索引拉取匹配插件。
-- **`diehao-pro`**：不需为单个社区插件写定制代码；所有 `plugin.*` 账号与内置协议账号平等接入创作工作台（`studio_canvas`）、API 网关池（`local_gateway`）、多屏工作台（`multi_pane`）。
-- **`diehao-server`**：在 `config_dist.rs` 复用 `kv_configs` 与 Ed25519 私钥，新增插件索引下发、后台发布与紧急吊销接口。
 
 ---
 
@@ -67,7 +68,7 @@ community.deepseek/
 
 ```json
 {
-  "schema": "dap/1",
+  "schema": "dap/1.1",
   "id": "community.deepseek",
   "version": "1.0.0",
   "minAppVersion": "0.9.2",
@@ -85,6 +86,10 @@ community.deepseek/
   "entryUrl": "https://chat.deepseek.com/",
   "homepageUrl": "https://chat.deepseek.com/",
   "capabilities": ["chat", "stream", "thinking", "image_in", "quota", "threads"],
+  "requirements": {
+    "fingerprintBrowser": false,
+    "platforms": ["desktop", "android", "ios"]
+  },
   "auth": {
     "type": "webview_cookie",
     "loginUrl": "https://chat.deepseek.com/",
@@ -103,6 +108,11 @@ community.deepseek/
   "sha256": "<上架构建时自动生成>"
 }
 ```
+
+> **`capabilities` 与 `requirements` 语义分离（`dap/1.1`）**：
+> - `capabilities` 仅描述插件提供的功能（如 `chat`、`stream`、`thinking`、`image_in`、`image_out`、`quota`、`threads`），直接映射到 `BackendCapabilities`。
+> - `requirements` 描述运行环境要求（`fingerprintBrowser`、`platforms`），直接映射到 `BackendRequirements`。
+> - 兼容迁移：加载旧版 `dap/1` 清单时，`validate_and_normalize_manifest` 会自动将 `capabilities` 中的 `"fingerprint_browser"` 及 `auth.requireFingerprintBrowser` 归一化至 `requirements.fingerprintBrowser`，并双向同步 `platforms` 与 `requirements.platforms`。
 
 ### 3.3 命名与版本约束
 - **ID 规则**：`^[a-z0-9][a-z0-9-]{1,24}\.[a-z0-9][a-z0-9_-]{1,32}$`。
@@ -124,102 +134,80 @@ community.deepseek/
 
 适用场景：有反爬签名、需完整浏览器 JS 环境、或仅需快速适配新网页站点的场景。
 
-### 4.2 模式二：Protocol JS 引擎（`rquickjs` 沙箱，推荐主力）
-Rust 侧集成 `rquickjs`（QuickJS 解释器，无 JIT，四端可编译），每个协议调用创建受控异步上下文。**不提供 `fs`、`os`、`process`、`eval`、`Function`、`XMLHttpRequest`、`fetch`**，仅注入 `host` API。
+### 4.2 模式二：Protocol JS 纯编解码沙箱（`rquickjs`，推荐主力）
+Rust 侧集成 `rquickjs`（0.15，未启用 `rust-alloc` / `allocator` feature 以确保内存上限生效）。**JS 脚本不直接触碰网络或凭据，仅作为纯函数编解码器运行**，所有 HTTP 请求、白名单校验、逐跳重定向检查和隔离 Cookie 注入均由 Rust 宿主执行。
 
-#### 宿主注入接口契约（`host`）
+#### 沙箱安全与资源边界（`src-tauri/src/agent_plugins/sandbox.rs`）
+- **内存上限**：`set_memory_limit(32 * 1024 * 1024)`（32MB），`set_gc_threshold(4MB)`。
+- **栈上限**：`set_max_stack_size(512 * 1024)`（512KB）。
+- **中断超时**：`set_interrupt_handler` 绑定单次执行截止时间（3s），可真正打断死循环。
+- **并发上限**：全局 `Semaphore(8)` 限制并发沙箱实例，防止请求风暴耗尽阻塞线程。
+- **字节码缓存**：按脚本 `sha256` 缓存 QuickJS 编译字节码（容量 64），避免每次调用重复解析。
+- **引擎级禁用动态求值**：编译期上下文加载 `Eval + RegExp`，**执行期上下文不加载 `intrinsic::Eval`**，从引擎层面禁用 `eval`、`Function` 构造器及绕过静态检查的动态属性拼接调用。
+- **注入工具对象 `codec`**：`sha256Hex`、`hmacSha256Hex`、`hmacSha256Base64`、`base64Encode`、`base64Decode`、`uuid`、`nowMs`。
+
+#### 多步请求计划契约（`dap/1.1` 推荐：`sendMessage` Step 循环）
 ```ts
-export interface HostHttpRequest {
-  method: "GET" | "POST" | "PUT" | "DELETE";
-  url: string; // 必须为 https，且 Host 命中 manifest.permissions.allowedHosts
-  headers?: Record<string, string>;
-  body?: string | Uint8Array;
-  stream?: boolean; // true 时按行/SSE 块返回并配合 host.emit 流式输出
-  timeoutMs?: number; // 上限由宿主限制（桌面 60s / 移动 45s）
-}
+type CodecStepAction =
+  | { type: "request"; request: HttpRequestPlan; state?: any; kvSet?: Record<string, string> }
+  | { type: "stream"; request: HttpRequestPlan; state?: any; kvSet?: Record<string, string> }
+  | { type: "done"; result: ResponseResult; kvSet?: Record<string, string> }
+  | { type: "error"; code?: string; message: string; retryable?: boolean; needsAuth?: boolean };
 
-export interface HostHttpResponse {
-  status: number;
-  headers: Record<string, string>;
-  bodyText?: string;
-  bodyBytes?: Uint8Array;
-}
+function sendMessage(input: { ctx: SandboxCtx; state: any; response: any }): CodecStepAction;
+```
+宿主最多执行 `MAX_PROTOCOL_STEPS = 8` 步：
+- `request`：合并 `kvSet` → 校验 URL 白名单并发起 HTTP → 将 `{ status, finalUrl, headers, text }` 回传下一轮 `sendMessage`（若 status 命中 `request.authStatusCodes` 则直接返回 `NeedsAuth`）。
+- `stream`：合并 `kvSet` → 发起流式请求，2xx 响应逐行交由 `parseStreamLine` 实时推送增量至 `progress_tx`，完成后将 `{ status, finalUrl, headers, text, thinking, threadId, mediaUrls, needsAuth, retryAfterRefresh, error, isStream: true }` 回传下一轮 `sendMessage`。
+- `done`：合并 `kvSet` 并返回最终回复；`error`：终止流程。
 
-export interface HostWsOptions {
-  url: string; // 必须为 wss，且 Host 命中 allowedHosts
-  headers?: Record<string, string>;
-}
+#### 单步钩子兼容（`dap/1`）
+未导出 `sendMessage` 的插件仍可继续使用单步钩子，由宿主自动调度：
+- `buildCheckAuthRequest(ctx)` / `parseCheckAuthResponse(resp)`
+- `buildQuotaRequest(ctx)` / `parseQuotaResponse(resp)`
+- `buildSendRequest(ctx)` / `parseStreamLine(line, state, ctx)` / `parseResponse(resp, ctx)`
 
-export type StreamEmitEvent =
-  | { type: "thinking"; text: string }
-  | { type: "delta"; text: string }
-  | { type: "media"; kind: "image" | "video" | "file"; url: string; filename?: string; headers?: Record<string, string> }
-  | { type: "thread"; threadId: string; title?: string }
-  | { type: "error"; code: string; message: string; retryable?: boolean }
-  | { type: "done"; finalText?: string };
-
-export interface PluginHost {
-  http(req: HostHttpRequest): Promise<HostHttpResponse>;
-  httpStream(req: HostHttpRequest, onChunk: (chunk: string) => void): Promise<{ status: number }>;
-  wsConnect(opts: HostWsOptions, onMessage: (data: string) => void): Promise<{ send(data: string): Promise<void>; close(): Promise<void> }>;
-  emit(event: StreamEmitEvent): void;
-  kv: {
-    get(key: string): Promise<string | null>;
-    set(key: string, value: string): Promise<void>;
-    delete(key: string): Promise<void>;
-  };
-  crypto: {
-    sha256Hex(input: string | Uint8Array): string;
-    hmacSha256Hex(key: string | Uint8Array, data: string | Uint8Array): string;
-    randomUuid(): string;
-  };
-  log(level: "info" | "warn" | "error", message: string): void;
+#### 最小开发者模板与本地调试
+```text
+demo.echo/
+├── manifest.json
+└── protocol.js
+```
+```json
+{
+  "schema": "dap/1.1",
+  "id": "demo.echo",
+  "version": "1.0.0",
+  "name": "Demo Echo",
+  "mode": "protocol",
+  "entryUrl": "https://api.example.com/",
+  "capabilities": ["chat"],
+  "requirements": { "fingerprintBrowser": false, "platforms": ["desktop", "android", "ios"] },
+  "auth": { "type": "api_key" },
+  "permissions": { "allowedHosts": ["api.example.com"], "cookieHosts": [] }
 }
 ```
-
-#### 插件必须导出的契约（`protocol.js`）
-```ts
-export interface PluginContext {
-  accountUuid: string;
-  alias: string;
-  locale: string;
-  platform: "desktop" | "android" | "ios";
-  cookies: Record<string, string>; // 仅包含 manifest.auth.readableCookieNames 声明的键
-  host: PluginHost;
+```js
+function sendMessage({ ctx, state, response }) {
+  if (!state) {
+    return {
+      type: "request",
+      state: { step: "chat" },
+      request: {
+        method: "POST",
+        url: "https://api.example.com/v1/chat",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + ctx.apiKey },
+        body: { prompt: ctx.prompt },
+        authStatusCodes: [401, 403]
+      }
+    };
+  }
+  const data = JSON.parse(response.text || "{}");
+  return { type: "done", result: { text: data.reply || "" } };
 }
-
-export interface SendMessageInput {
-  threadId?: string | null;
-  prompt: string;
-  model?: string | null;
-  attachments?: Array<{ filename: string; mime: string; base64?: string }>;
-}
-
-export interface AuthCheckResult {
-  authenticated: boolean;
-  displayName?: string;
-  avatarUrl?: string;
-  reason?: string;
-}
-
-export interface QuotaCheckResult {
-  status: "available" | "limited" | "unknown";
-  summary: string;
-  resetAtMs?: number;
-}
-
-export interface ThreadSummary {
-  threadId: string;
-  title: string;
-  updatedAtMs?: number;
-}
-
-export async function checkAuth(ctx: PluginContext): Promise<AuthCheckResult>;
-export async function fetchQuota?(ctx: PluginContext): Promise<QuotaCheckResult>;
-export async function listThreads?(ctx: PluginContext): Promise<ThreadSummary[]>;
-export async function sendMessage(ctx: PluginContext, input: SendMessageInput): Promise<{ threadId?: string; text: string }>;
-export async function abort?(ctx: PluginContext, threadId?: string): Promise<void>;
+module.exports = { sendMessage };
 ```
+桌面端打开「插件中心 → 导入与开发 → 挂载本地开发目录」即可挂载调试，修改 `protocol.js` 或 `manifest.json` 后在「已安装」页签点击「热重载」立即生效。
 
 ### 4.3 模式三：Local Bridge（仅桌面端）
 针对需要自定义 TLS 指纹（uTLS）或 WASM/本地二进制签名的特殊站点，允许桌面端插件通过本地回环 HTTP 服务（`127.0.0.1:<随机端口>`）暴露 `/v1/health`、`/v1/auth/check`、`/v1/quota`、`/v1/chat`（SSE）标准接口。需用户显式二次确认开启，默认禁止且不参与移动端同步执行。
