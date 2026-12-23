@@ -221,13 +221,15 @@ pub fn reload_and_sync_plugins(app_data_dir: &Path) -> AgentPluginsSnapshot {
         plugin_mode: Some(rec.manifest.mode.clone()),
         plugin_auth_type: Some(rec.manifest.auth.r#type.clone()),
         login_url: rec.manifest.auth.login_url.clone(),
-        prefers_fingerprint_browser: rec.manifest.auth.require_fingerprint_browser
+        prefers_fingerprint_browser: rec.manifest.requirements.fingerprint_browser
+          || rec.manifest.auth.require_fingerprint_browser
           || rec
             .manifest
             .capabilities
             .iter()
             .any(|c| c.eq_ignore_ascii_case("fingerprint_browser")),
-        require_fingerprint_browser: rec.manifest.auth.require_fingerprint_browser,
+        require_fingerprint_browser: rec.manifest.requirements.fingerprint_browser
+          || rec.manifest.auth.require_fingerprint_browser,
         icon_data_url: rec.icon_data_url.clone(),
         icon_dark_data_url: rec.icon_dark_data_url.clone(),
         icon_full_bleed: rec.manifest.ui.icon_full_bleed,

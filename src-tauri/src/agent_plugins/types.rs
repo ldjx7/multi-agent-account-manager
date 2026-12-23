@@ -159,6 +159,15 @@ pub struct PluginUiConfig {
   pub pin_to_sidebar: bool,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginRequirements {
+  #[serde(default)]
+  pub fingerprint_browser: bool,
+  #[serde(default)]
+  pub platforms: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentPluginManifest {
@@ -193,6 +202,8 @@ pub struct AgentPluginManifest {
   pub settings_schema: Vec<PluginSettingField>,
   #[serde(default)]
   pub capabilities: Vec<String>,
+  #[serde(default)]
+  pub requirements: PluginRequirements,
   #[serde(default)]
   pub auth: PluginAuthConfig,
   #[serde(default)]
@@ -284,6 +295,8 @@ pub struct PluginMarketItem {
   pub entry_url: String,
   #[serde(default)]
   pub capabilities: Vec<String>,
+  #[serde(default)]
+  pub requirements: PluginRequirements,
   #[serde(default)]
   pub auth: PluginAuthConfig,
   #[serde(default)]

@@ -252,7 +252,15 @@ fn load_bundled_gemini_plugin_package() {
     .is_some_and(|s| s.starts_with("data:image/svg+xml;base64,")));
   assert!(!extracted.raw_files.contains_key("adapter.json"));
   assert!(extracted.raw_files.contains_key("protocol.js"));
+  assert_eq!(extracted.manifest.schema, "dap/1.1");
+  assert!(extracted.manifest.requirements.fingerprint_browser);
   assert!(extracted.manifest.auth.require_fingerprint_browser);
+  assert!(!extracted
+    .manifest
+    .capabilities
+    .iter()
+    .any(|c| c == "fingerprint_browser"));
+  assert!(extracted.manifest.capabilities.iter().any(|c| c == "chat"));
 
   let script = String::from_utf8(extracted.raw_files.get("protocol.js").unwrap().clone()).unwrap();
   let hooks = sandbox::validate_codec_script(&script).unwrap();
@@ -280,6 +288,56 @@ fn load_bundled_gemini_plugin_package() {
     &ProviderId::from_plugin_id("community.gemini").unwrap()
   ));
   let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn migrate_legacy_dap1_manifest_requirements_and_accept_dap11() {
+  let mut legacy: AgentPluginManifest = serde_json::from_value(serde_json::json!({
+    "schema": "dap/1",
+    "id": "demo.legacy",
+    "version": "1.0.0",
+    "name": "Legacy",
+    "mode": "protocol",
+    "platforms": ["desktop"],
+    "entryUrl": "https://example.com/",
+    "capabilities": ["chat", "fingerprint_browser"],
+    "auth": { "type": "webview_cookie" },
+    "permissions": { "allowedHosts": ["example.com"] }
+  }))
+  .unwrap();
+  validate_and_normalize_manifest(&mut legacy).unwrap();
+  assert!(legacy.requirements.fingerprint_browser);
+  assert!(legacy.auth.require_fingerprint_browser);
+  assert_eq!(legacy.requirements.platforms, vec!["desktop".to_string()]);
+  assert_eq!(legacy.capabilities, vec!["chat".to_string()]);
+
+  let mut modern: AgentPluginManifest = serde_json::from_value(serde_json::json!({
+    "schema": "dap/1.1",
+    "id": "demo.modern",
+    "version": "1.0.0",
+    "name": "Modern",
+    "mode": "protocol",
+    "entryUrl": "https://example.com/",
+    "capabilities": ["chat", "stream"],
+    "requirements": {
+      "fingerprintBrowser": true,
+      "platforms": ["desktop", "android"]
+    },
+    "auth": { "type": "webview_cookie" },
+    "permissions": { "allowedHosts": ["example.com"] }
+  }))
+  .unwrap();
+  validate_and_normalize_manifest(&mut modern).unwrap();
+  assert!(modern.requirements.fingerprint_browser);
+  assert!(modern.auth.require_fingerprint_browser);
+  assert_eq!(
+    modern.platforms,
+    vec!["desktop".to_string(), "android".to_string()]
+  );
+  assert_eq!(
+    modern.requirements.platforms,
+    vec!["desktop".to_string(), "android".to_string()]
+  );
 }
 
 #[tokio::test]

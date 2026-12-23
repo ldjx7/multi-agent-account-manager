@@ -1,5 +1,5 @@
 {
-  "schema": "dap/1",
+  "schema": "dap/1.1",
   "id": "community.gemini",
   "version": "1.1.0",
   "name": "Gemini · Google",
@@ -11,7 +11,11 @@
   "mode": "protocol",
   "platforms": ["desktop", "android", "ios"],
   "entryUrl": "https://gemini.google.com/app",
-  "capabilities": ["fingerprint_browser"],
+  "capabilities": ["chat", "stream", "thinking", "image_out"],
+  "requirements": {
+    "fingerprintBrowser": true,
+    "platforms": ["desktop", "android", "ios"]
+  },
   "icon": "icon.svg",
   "ui": {
     "iconFullBleed": true,
@@ -21,8 +25,7 @@
   "auth": {
     "type": "webview_cookie",
     "loginUrl": "https://gemini.google.com/app",
-    "requiredCookieNames": ["__Secure-1PSID"],
-    "requireFingerprintBrowser": true
+    "requiredCookieNames": ["__Secure-1PSID"]
   },
   "settingsSchema": [
     {

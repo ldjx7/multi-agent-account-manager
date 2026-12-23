@@ -402,10 +402,12 @@ pub(crate) fn build_local_preview(
     cookie_hosts: manifest.permissions.cookie_hosts.clone(),
     readable_cookie_names: manifest.auth.readable_cookie_names.clone(),
     allow_local_bridge: manifest.permissions.allow_local_bridge,
-    prefers_fingerprint_browser: manifest
-      .capabilities
-      .iter()
-      .any(|c| c.eq_ignore_ascii_case("fingerprint_browser")),
+    prefers_fingerprint_browser: manifest.requirements.fingerprint_browser
+      || manifest.auth.require_fingerprint_browser
+      || manifest
+        .capabilities
+        .iter()
+        .any(|c| c.eq_ignore_ascii_case("fingerprint_browser")),
     has_protocol_script,
     settings_field_count: manifest.settings_schema.len(),
     platform_supported: is_platform_supported(&manifest.platforms, &manifest.mode),

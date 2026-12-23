@@ -1213,6 +1213,11 @@ export interface PluginPermissions {
   allowLocalBridge: boolean;
 }
 
+export interface PluginRequirements {
+  fingerprintBrowser?: boolean;
+  platforms?: string[];
+}
+
 export interface AgentPluginManifest {
   schema: string;
   id: string;
@@ -1232,6 +1237,7 @@ export interface AgentPluginManifest {
   ui?: PluginUiConfig;
   settingsSchema?: PluginSettingField[];
   capabilities: string[];
+  requirements?: PluginRequirements;
   auth: PluginAuthConfig;
   permissions: PluginPermissions;
   sha256?: string | null;
@@ -1274,6 +1280,7 @@ export interface PluginMarketItem {
   sha256?: string | null;
   entryUrl: string;
   capabilities?: string[];
+  requirements?: PluginRequirements;
   auth: PluginAuthConfig;
   permissions: PluginPermissions;
   author: PluginAuthor;

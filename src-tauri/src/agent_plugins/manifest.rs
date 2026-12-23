@@ -96,9 +96,11 @@ pub(crate) fn is_valid_semver(ver: &str) -> bool {
 }
 
 pub(crate) fn validate_and_normalize_manifest(manifest: &mut AgentPluginManifest) -> Result<(), String> {
-  if manifest.schema.trim() != "dap/1" {
+  let schema = manifest.schema.trim();
+  if schema != "dap/1" && schema != "dap/1.1" {
     return Err(format!("不支持的插件 schema: {}", manifest.schema));
   }
+  manifest.schema = schema.to_string();
   manifest.id = manifest.id.trim().to_ascii_lowercase();
   if !is_valid_plugin_id(&manifest.id) {
     return Err(format!(
@@ -132,11 +134,16 @@ pub(crate) fn validate_and_normalize_manifest(manifest: &mut AgentPluginManifest
   if !matches!(manifest.mode.as_str(), "web" | "protocol" | "local_bridge") {
     return Err(format!("不支持的插件模式: {}", manifest.mode));
   }
-  if manifest.platforms.is_empty() {
-    manifest.platforms = default_platforms();
+  let raw_platforms = if !manifest.requirements.platforms.is_empty() {
+    manifest.requirements.platforms.clone()
+  } else {
+    manifest.platforms.clone()
+  };
+  let normalized_platforms = if raw_platforms.is_empty() {
+    default_platforms()
   } else {
     let mut clean_platforms = Vec::new();
-    for p in &manifest.platforms {
+    for p in &raw_platforms {
       let low = p.trim().to_ascii_lowercase();
       if matches!(low.as_str(), "desktop" | "android" | "ios") && !clean_platforms.contains(&low) {
         clean_platforms.push(low);
@@ -145,8 +152,10 @@ pub(crate) fn validate_and_normalize_manifest(manifest: &mut AgentPluginManifest
     if clean_platforms.is_empty() {
       return Err("manifest.platforms 至少需包含 desktop / android / ios 之一".to_string());
     }
-    manifest.platforms = clean_platforms;
-  }
+    clean_platforms
+  };
+  manifest.platforms = normalized_platforms.clone();
+  manifest.requirements.platforms = normalized_platforms;
 
   let mut normalized_allowed = Vec::new();
   for h in &manifest.permissions.allowed_hosts {
@@ -227,14 +236,24 @@ pub(crate) fn validate_and_normalize_manifest(manifest: &mut AgentPluginManifest
   }
   manifest.auth.readable_cookie_names = clean_readable;
 
+  let mut needs_fp = manifest.requirements.fingerprint_browser
+    || manifest.auth.require_fingerprint_browser;
   let mut clean_caps = Vec::new();
   for cap in &manifest.capabilities {
     let norm = cap.trim().to_ascii_lowercase();
+    if norm == "fingerprint_browser" {
+      needs_fp = true;
+      continue;
+    }
     if !norm.is_empty() && norm.len() <= 48 && !clean_caps.iter().any(|c| c == &norm) {
       clean_caps.push(norm);
     }
   }
   manifest.capabilities = clean_caps;
+  if needs_fp {
+    manifest.requirements.fingerprint_browser = true;
+    manifest.auth.require_fingerprint_browser = true;
+  }
 
   for icon_opt in [&mut manifest.icon, &mut manifest.icon_dark] {
     if let Some(raw_name) = icon_opt.clone() {
@@ -536,7 +555,8 @@ pub fn requires_fingerprint_browser(provider_id: &ProviderId) -> bool {
   guard.get(plugin_id).is_some_and(|rt| {
     rt.record.enabled
       && !rt.record.revoked
-      && rt.record.manifest.auth.require_fingerprint_browser
+      && (rt.record.manifest.requirements.fingerprint_browser
+        || rt.record.manifest.auth.require_fingerprint_browser)
   })
 }
 
@@ -582,7 +602,9 @@ pub fn plugin_backend_requirements(provider_id: &ProviderId) -> crate::agent_bac
     return crate::agent_backend::BackendRequirements::default();
   };
   let active = rt.record.enabled && !rt.record.revoked;
-  let fp = active && rt.record.manifest.auth.require_fingerprint_browser;
+  let fp = active
+    && (rt.record.manifest.requirements.fingerprint_browser
+      || rt.record.manifest.auth.require_fingerprint_browser);
   crate::agent_backend::BackendRequirements {
     fingerprint_browser: fp,
     webview_login: !fp && rt.record.manifest.auth.r#type == "webview_cookie",
