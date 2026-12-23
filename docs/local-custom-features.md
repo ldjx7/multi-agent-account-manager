@@ -33,3 +33,10 @@
 - **位置**：`tools/muse_batch_login/`
 - **功能**：基于 `curl_cffi` 多浏览器 TLS 指纹隔离 + 本机 `verge-mihomo.exe` 独立多端口代理池 + `ulife.vip` 自动取码，批量登录 `muse.ai` 并导出兼容客户端的 JSON Cookie 与代理节点台账。
 - **使用**：见 `tools/muse_batch_login/README.md`。
+
+## 5. 定时保活单轮精确执行与自动缓存瘦身
+- **功能**：
+  - 每个定时保活时段内，每个账号**有且只保活一次**（完成后记录 `maam_keepalive_completed_window_v1`，即使时段未结束也不重复跑第二轮）；
+  - 若当前时段已结束但本轮尚未跑完，**不强行中断**，继续完成本轮剩余账号后自然结束（除非用户手动停止）；
+  - 每轮保活结束后自动调用一次 `trim_webview_caches` 清理静态缓存。
+- **涉及文件**：`src/main.ts`（`evaluateKeepAliveSchedule`、`startKeepAliveRotation`、`runKeepAliveRotation`）。

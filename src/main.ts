@@ -3024,8 +3024,23 @@ const KEEPALIVE_ROUND_PAUSE_MS = 60_000;
 const KEEPALIVE_SCHEDULE_ENABLED_KEY = "maam_keepalive_schedule_enabled";
 const KEEPALIVE_SCHEDULE_WINDOWS_KEY = "maam_keepalive_schedule_windows";
 const KEEPALIVE_SCHEDULE_DEFAULT_TEXT = "09:00-12:00, 14:00-18:00";
+const KEEPALIVE_COMPLETED_WINDOW_KEY = "maam_keepalive_completed_window_v1";
 let keepAliveStartedBySchedule = false;
 let dismissedKeepAliveWindowKey: string | null = null;
+
+function getCompletedKeepAliveWindowKey(): string | null {
+  try {
+    return localStorage.getItem(KEEPALIVE_COMPLETED_WINDOW_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+function setCompletedKeepAliveWindowKey(key: string): void {
+  try {
+    localStorage.setItem(KEEPALIVE_COMPLETED_WINDOW_KEY, key);
+  } catch {}
+}
 let keepAliveAddStartDraft = "09:00";
 let trimCacheStatusMsg = "";
 let customProfilesDirDraft = "";
@@ -3170,7 +3185,7 @@ function getActiveKeepAliveWindowKey(now = new Date()): string | null {
   return null;
 }
 
-function startKeepAliveRotation(bySchedule = false): void {
+function startKeepAliveRotation(bySchedule = false, windowKey: string | null = null): void {
   if (keepAliveRunning) return;
   if (!bySchedule) {
     dismissedKeepAliveWindowKey = null;
@@ -3179,7 +3194,7 @@ function startKeepAliveRotation(bySchedule = false): void {
   keepAliveStartedBySchedule = bySchedule;
   const g = ++keepAliveGen;
   rerenderPreservingScroll();
-  void runKeepAliveRotation(g).finally(() => {
+  void runKeepAliveRotation(g, bySchedule, windowKey).finally(() => {
     if (g === keepAliveGen) {
       keepAliveRunning = false;
       keepAliveStartedBySchedule = false;
@@ -3210,14 +3225,16 @@ function evaluateKeepAliveSchedule(): void {
   }
   const activeKey = getActiveKeepAliveWindowKey();
   if (!activeKey) {
+    // 时间段结束时不强行中断正在进行的本轮保活，确保本轮全部账号执行完毕（除非手动停止）
     dismissedKeepAliveWindowKey = null;
-    if (keepAliveRunning && keepAliveStartedBySchedule) {
-      stopKeepAliveRotation();
-    }
     return;
   }
-  if (!keepAliveRunning && dismissedKeepAliveWindowKey !== activeKey) {
-    startKeepAliveRotation(true);
+  if (
+    !keepAliveRunning &&
+    dismissedKeepAliveWindowKey !== activeKey &&
+    getCompletedKeepAliveWindowKey() !== activeKey
+  ) {
+    startKeepAliveRotation(true, activeKey);
   }
 }
 
@@ -3256,7 +3273,11 @@ async function waitKeepAliveAccountLoaded(
   return "timeout";
 }
 
-async function runKeepAliveRotation(gen: number): Promise<void> {
+async function runKeepAliveRotation(
+  gen: number,
+  bySchedule = false,
+  windowKey: string | null = null
+): Promise<void> {
   while (gen === keepAliveGen) {
     const rawAccounts = snapshot?.accounts ?? [];
     if (rawAccounts.length === 0) return;
@@ -3301,6 +3322,16 @@ async function runKeepAliveRotation(gen: number): Promise<void> {
         recordKeepAliveActive(key);
       }
       { const dwellUntil = Date.now() + getKeepAliveDwellSec() * 1000; while (Date.now() < dwellUntil) { if (gen !== keepAliveGen) return; await keepAliveSleep(500); } }
+    }
+    if (gen !== keepAliveGen) return;
+    // 每轮保活结束后自动执行一次 WebView 静态缓存瘦身（保留 Cookie 与登录态）
+    await invoke("trim_webview_caches").catch(() => null);
+    if (gen !== keepAliveGen) return;
+    if (bySchedule) {
+      if (windowKey) {
+        setCompletedKeepAliveWindowKey(windowKey);
+      }
+      return;
     }
     keepAliveProgress = t("等待下一轮");
     rerenderPreservingScroll();
