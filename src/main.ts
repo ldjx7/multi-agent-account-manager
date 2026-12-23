@@ -13,6 +13,13 @@ import {
   type MultiGridAccountOption,
   type MultiGridCallbacks,
 } from "./multi-grid";
+import {
+  bindMuseAutoReloginSettingsEvents,
+  isMuseReloggingIn,
+  renderMuseAutoReloginSettingsSection,
+  syncMuseAutoReloginConfigToBackend,
+  triggerManualMuseRelogin,
+} from "./muse-auto-relogin";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
   const raw = prov?.name ?? "";
@@ -7788,6 +7795,11 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
             <div class="wx-chat-sub">
               <span class="wx-chat-preview ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>
               <span class="wx-chat-sub-ops">
+                ${
+                  acc.providerId === "muse" && presence.state === "offline"
+                    ? `<button class="wx-relogin-btn" data-muse-relogin-uuid="${escapeHtml(acc.uuid)}" data-muse-relogin-alias="${escapeHtml(localizeAccountAlias(acc.alias))}" title="${tHtml("自动通过绑定邮箱与 2FA 密钥重新登录并注入 Cookie")}" type="button" ${isMuseReloggingIn(acc.uuid) ? "disabled" : ""}>${isMuseReloggingIn(acc.uuid) ? tHtml("重登中...") : tHtml("自动重登")}</button>`
+                    : ""
+                }
                 <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
                 <button class="wx-chat-del-btn ${presence.state === "offline" ? "always-show" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("移除该账号")}" type="button">${ICON_TRASH}</button>
               </span>
@@ -12677,6 +12689,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <input id="modal-keep-alive-chitchat-checkbox" class="setting-checkbox" type="checkbox" ${modal.keepAliveChitchatEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
       <div class="modal-hint">${tHtml("开启后，启用「保活」并切换账号加载完成时，会随机发送一条消息池中的日常寒暄消息（支持网页版与原生协议账号），帮助保持账号活跃。")}</div>
+      ${renderMuseAutoReloginSettingsSection(escapeHtml)}
       <div class="setting-field">
         <div class="setting-field-head">
           <label class="modal-desc" for="modal-max-warm-input">${tHtml("后台保活窗口上限")}</label>
@@ -23254,6 +23267,24 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   if (!isMobilePlatform(state.platform)) {
     bindMultiGridEvents(buildMultiGridCallbacks());
+    bindMuseAutoReloginSettingsEvents(
+      (msg) => showInlineNotice(msg),
+      () => rerenderPreservingScroll()
+    );
+    document.querySelectorAll<HTMLButtonElement>("[data-muse-relogin-uuid]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const uuid = btn.dataset.museReloginUuid ?? "";
+        const alias = btn.dataset.museReloginAlias ?? uuid.slice(0, 8);
+        if (!uuid) return;
+        void triggerManualMuseRelogin(
+          uuid,
+          alias,
+          (msg) => showInlineNotice(msg),
+          () => rerenderPreservingScroll()
+        );
+      });
+    });
   }
 
   document.querySelector("#topbar-refresh-btn")?.addEventListener("click", async () => {
@@ -35121,6 +35152,7 @@ async function bootstrap(): Promise<void> {
   window.addEventListener("resize", handleDesktopLayoutChange);
   window.visualViewport?.addEventListener("resize", handleDesktopLayoutChange);
   requestAnimationFrame(handleDesktopLayoutChange);
+  void syncMuseAutoReloginConfigToBackend();
   void refreshProxyHealth(snapshot.selectedProviderId);
   setTimeout(() => {
     void runCheckForUpdates(true);

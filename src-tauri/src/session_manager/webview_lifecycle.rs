@@ -5485,6 +5485,10 @@ impl SessionManager {
     if let Some(snap) = snap_opt {
       self.emit_snapshot(app, &snap);
       self.check_and_alert_account_health(app, &key).await;
+      if key.provider_id.is_muse() {
+        let mgr = app.state::<Arc<SessionManager>>().inner().clone();
+        mgr.maybe_spawn_muse_auto_relogin(app.clone(), key.uuid.clone());
+      }
     }
   }
 

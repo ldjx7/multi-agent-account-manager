@@ -3129,6 +3129,121 @@ impl SessionManager {
     crate::muse_node::global_muse_node().list_statuses()
   }
 
+  pub fn set_muse_auto_relogin_config(
+    &self,
+    cfg: crate::muse_auto_relogin::MuseAutoReloginConfig,
+  ) -> crate::muse_auto_relogin::MuseAutoReloginStatus {
+    crate::muse_auto_relogin::MuseAutoReloginManager::global().set_config(cfg)
+  }
+
+  pub fn get_muse_auto_relogin_status(&self) -> crate::muse_auto_relogin::MuseAutoReloginStatus {
+    crate::muse_auto_relogin::MuseAutoReloginManager::global().get_status()
+  }
+
+  pub async fn relogin_muse_account(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_uuid: &str,
+    manual: bool,
+  ) -> Result<crate::muse_auto_relogin::MuseReloginAttempt, String> {
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let (alias, email, proxy_url, proxy_hint) = {
+      let locked = self.inner.lock().await;
+      let acc = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id.is_muse() && a.uuid == uuid)
+        .ok_or_else(|| "未找到对应的 Muse 账号".to_string())?;
+      let email = acc
+        .account_email
+        .as_deref()
+        .and_then(crate::storage::normalize_account_email)
+        .or_else(|| crate::storage::normalize_account_email(&acc.alias))
+        .ok_or_else(|| format!("账号「{}」未绑定邮箱，无法自动取验证码重登", acc.alias))?;
+      let proxy_url = Self::resolve_account_effective_proxy(&locked.store, acc)
+        .ok()
+        .flatten()
+        .and_then(|u| crate::proxy_bridge::resolve_local_http_proxy(&u).ok().or(Some(u)));
+      let proxy_hint = acc
+        .proxy_pool_node_id
+        .clone()
+        .or_else(|| acc.proxy_url.clone())
+        .unwrap_or_default();
+      (acc.alias.clone(), email, proxy_url, proxy_hint)
+    };
+
+    let mgr = crate::muse_auto_relogin::MuseAutoReloginManager::global();
+    let cfg = mgr.try_begin(&uuid, manual)?;
+    let started = std::time::Instant::now();
+
+    let res = crate::muse_auto_relogin::relogin_muse_via_protocol(
+      &uuid,
+      &email,
+      proxy_url.as_ref().map(|u| u.as_str()),
+      &proxy_hint,
+      &cfg,
+    )
+    .await;
+
+    let finished_at_secs = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map(|d| d.as_secs())
+      .unwrap_or(0);
+
+    let attempt = match res {
+      Ok(cookies_json) => match self
+        .import_account_cookies(app, "muse", &uuid, &cookies_json)
+        .await
+      {
+        Ok(_) => crate::muse_auto_relogin::MuseReloginAttempt {
+          account_uuid: uuid.clone(),
+          alias,
+          email,
+          ok: true,
+          status: "ok".to_string(),
+          detail: "自动重登成功并已注入新 Cookie".to_string(),
+          finished_at_secs,
+          elapsed_ms: started.elapsed().as_millis() as u64,
+        },
+        Err(e) => crate::muse_auto_relogin::MuseReloginAttempt {
+          account_uuid: uuid.clone(),
+          alias,
+          email,
+          ok: false,
+          status: "import_cookie_failed".to_string(),
+          detail: e,
+          finished_at_secs,
+          elapsed_ms: started.elapsed().as_millis() as u64,
+        },
+      },
+      Err((status, detail)) => crate::muse_auto_relogin::MuseReloginAttempt {
+        account_uuid: uuid.clone(),
+        alias,
+        email,
+        ok: false,
+        status,
+        detail,
+        finished_at_secs,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+      },
+    };
+
+    mgr.finish(attempt.clone());
+    Ok(attempt)
+  }
+
+  pub fn maybe_spawn_muse_auto_relogin(self: &Arc<Self>, app: AppHandle, uuid: String) {
+    let cfg = crate::muse_auto_relogin::MuseAutoReloginManager::global().get_config();
+    if !cfg.enabled || !cfg.has_mail_credentials() {
+      return;
+    }
+    let this = Arc::clone(self);
+    tauri::async_runtime::spawn(async move {
+      let _ = this.relogin_muse_account(&app, &uuid, false).await;
+    });
+  }
+
   #[allow(clippy::too_many_arguments)]
   pub async fn batch_import_accounts(
     self: &Arc<Self>,

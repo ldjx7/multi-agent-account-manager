@@ -19808,3 +19808,132 @@ html[data-theme="dark"] .mg-pane-body {
   max-width: 360px;
 }
 
+/* ===== Muse Auto-Relogin UI ===== */
+.wx-relogin-btn {
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  background: rgba(59, 130, 246, 0.14);
+  color: #2563eb;
+  font-size: 11px;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wx-relogin-btn:hover:not(:disabled) {
+  background: rgba(59, 130, 246, 0.24);
+}
+
+.wx-relogin-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+html[data-theme="dark"] .wx-relogin-btn {
+  border-color: rgba(96, 165, 250, 0.5);
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+}
+
+.muse-relogin-card {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(100, 116, 139, 0.24);
+  background: rgba(148, 163, 184, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.muse-relogin-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.muse-relogin-card .field-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.muse-relogin-card input[type="text"],
+.muse-relogin-card input[type="password"],
+.muse-relogin-card input[type="number"],
+.muse-relogin-card textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(100, 116, 139, 0.28);
+  background: rgba(255, 255, 255, 0.85);
+  color: inherit;
+  font-size: 12px;
+}
+
+html[data-theme="dark"] .muse-relogin-card input[type="text"],
+html[data-theme="dark"] .muse-relogin-card input[type="password"],
+html[data-theme="dark"] .muse-relogin-card input[type="number"],
+html[data-theme="dark"] .muse-relogin-card textarea {
+  background: rgba(15, 23, 42, 0.72);
+  border-color: rgba(148, 163, 184, 0.24);
+  color: #f1f5f9;
+}
+
+.muse-relogin-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.muse-relogin-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.muse-relogin-log-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(100, 116, 139, 0.1);
+}
+
+.muse-relogin-log-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.muse-relogin-log-row.is-ok .muse-relogin-log-badge {
+  background: rgba(34, 197, 94, 0.2);
+  color: #16a34a;
+}
+
+.muse-relogin-log-row.is-err .muse-relogin-log-badge {
+  background: rgba(239, 68, 68, 0.2);
+  color: #dc2626;
+}
+
+.muse-relogin-log-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.82;
+}
+
+.muse-relogin-log-time {
+  opacity: 0.6;
+  flex-shrink: 0;
+}
+
+

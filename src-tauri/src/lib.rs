@@ -18,6 +18,7 @@ mod protocol_cue;
 mod protocol_dot;
 mod protocol_gemini;
 mod protocol_hark;
+mod muse_auto_relogin;
 mod muse_node;
 mod protocol_muse;
 mod protocol_xiaodou;
@@ -229,6 +230,30 @@ async fn set_extra_desktop_webviews(
     let _ = (app, mgr, specs, hidden);
     Ok(())
   }
+}
+
+#[tauri::command]
+async fn set_muse_auto_relogin_config(
+  mgr: State<'_, Arc<SessionManager>>,
+  config: crate::muse_auto_relogin::MuseAutoReloginConfig,
+) -> Result<crate::muse_auto_relogin::MuseAutoReloginStatus, String> {
+  Ok(mgr.set_muse_auto_relogin_config(config))
+}
+
+#[tauri::command]
+async fn get_muse_auto_relogin_status(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<crate::muse_auto_relogin::MuseAutoReloginStatus, String> {
+  Ok(mgr.get_muse_auto_relogin_status())
+}
+
+#[tauri::command]
+async fn relogin_muse_account(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  account_uuid: String,
+) -> Result<crate::muse_auto_relogin::MuseReloginAttempt, String> {
+  mgr.relogin_muse_account(&app, &account_uuid, true).await
 }
 
 #[tauri::command]
@@ -4648,6 +4673,9 @@ pub fn run() {
       get_muse_pc_node_status,
       list_muse_pc_nodes,
       set_extra_desktop_webviews,
+      set_muse_auto_relogin_config,
+      get_muse_auto_relogin_status,
+      relogin_muse_account,
       rename_account,
       test_account_proxy,
       update_relay_proxy_settings,
