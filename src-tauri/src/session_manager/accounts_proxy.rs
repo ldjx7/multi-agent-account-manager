@@ -309,7 +309,7 @@ impl SessionManager {
       }
       self.mark_store_dirty();
       locked.selected_provider_id = provider_id.clone();
-      let dir = locked.app_data_dir.join("profiles").join(&uuid);
+      let dir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid);
       (AccountKey { provider_id, uuid }, dir)
     };
 
@@ -2068,7 +2068,7 @@ impl SessionManager {
     let uuid = Uuid::parse_str(&key.uuid).map_err(|_| "账号资料标识无效".to_string())?;
     let (profile_dir, existing, proxy) = {
       let locked = self.inner.lock().await;
-      let p_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
+      let p_dir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid);
       let existing_wv = locked
         .warm_pool
         .get(key)
@@ -2555,7 +2555,7 @@ impl SessionManager {
         url,
         default_host,
         effective_proxy_raw,
-        locked.app_data_dir.join("profiles").join(&key.uuid),
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid),
       )
     };
 
@@ -2845,12 +2845,12 @@ impl SessionManager {
         } else {
           false
         };
-        let pdir = locked.app_data_dir.join("profiles").join(&uuid);
+        let pdir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid);
         (closed, removed_via_relay, pdir)
       }
       #[cfg(not(desktop))]
       {
-        let pdir = locked.app_data_dir.join("profiles").join(&uuid);
+        let pdir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid);
         (false, removed_via_relay, pdir)
       }
     };
@@ -3033,5 +3033,351 @@ impl SessionManager {
     }
     self.mark_store_dirty();
     Ok(Self::snapshot_from_locked(&locked))
+  }
+
+  /// 清理 WebView2 静态资源缓存（保留 Cookie、LocalStorage、IndexedDB 等登录态数据）。
+  pub async fn trim_webview_caches(&self) -> Result<TrimWebviewCachesResult, String> {
+    let profiles_dir = {
+      let locked = self.inner.lock().await;
+      crate::platform::resolve_profiles_dir(&locked.app_data_dir)
+    };
+    tokio::task::spawn_blocking(move || trim_webview_caches_blocking(&profiles_dir))
+      .await
+      .map_err(|e| format!("清理缓存任务异常: {e}"))?
+  }
+
+  pub async fn get_custom_profiles_dir(&self) -> CustomProfilesDirStatus {
+    let app_data_dir = {
+      let locked = self.inner.lock().await;
+      locked.app_data_dir.clone()
+    };
+    let custom_dir = crate::platform::read_custom_profiles_dir_override(&app_data_dir);
+    let effective_dir = crate::platform::resolve_profiles_dir(&app_data_dir);
+    let default_dir = app_data_dir.join("profiles");
+    CustomProfilesDirStatus {
+      custom_dir,
+      effective_dir: effective_dir.to_string_lossy().to_string(),
+      default_dir: default_dir.to_string_lossy().to_string(),
+    }
+  }
+
+  pub async fn set_custom_profiles_dir(
+    &self,
+    custom_dir: Option<&str>,
+  ) -> Result<CustomProfilesDirStatus, String> {
+    let app_data_dir = {
+      let locked = self.inner.lock().await;
+      locked.app_data_dir.clone()
+    };
+    let effective_dir = crate::platform::write_custom_profiles_dir_override(&app_data_dir, custom_dir)?;
+    let custom = crate::platform::read_custom_profiles_dir_override(&app_data_dir);
+    let default_dir = app_data_dir.join("profiles");
+    Ok(CustomProfilesDirStatus {
+      custom_dir: custom,
+      effective_dir: effective_dir.to_string_lossy().to_string(),
+      default_dir: default_dir.to_string_lossy().to_string(),
+    })
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  pub async fn batch_import_accounts(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    items: Vec<BatchImportAccountItem>,
+    raw_proxy_url: Option<&str>,
+    raw_timezone: Option<&str>,
+    raw_proxy_pool_id: Option<&str>,
+    raw_proxy_pool_node_id: Option<&str>,
+    proxy_via_relay: Option<bool>,
+    raw_proxy_relay_url: Option<&str>,
+    proxy_skip_system_proxy: Option<bool>,
+  ) -> Result<BatchImportAccountsResult, String> {
+    if items.is_empty() {
+      return Err("请先提供至少 1 个待导入账号".to_string());
+    }
+    if items.len() > 100 {
+      return Err("单次批量导入最多支持 100 个账号".to_string());
+    }
+
+    let total = items.len();
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+    let mut results = Vec::with_capacity(total);
+
+    for (idx, item) in items.into_iter().enumerate() {
+      let alias = if item.alias.trim().is_empty() {
+        format!("批量导入 {}", idx + 1)
+      } else {
+        item.alias.trim().to_string()
+      };
+      let raw_ck = item.raw_cookies.trim().to_string();
+      if raw_ck.is_empty() {
+        failed += 1;
+        results.push(BatchImportAccountRowResult {
+          index: idx,
+          alias,
+          uuid: None,
+          ok: false,
+          error: Some("Cookie 内容为空".to_string()),
+        });
+        continue;
+      }
+
+      match self
+        .add_account_inner_with_relay(
+          app,
+          raw_provider,
+          &alias,
+          raw_proxy_url,
+          raw_timezone,
+          Some(&raw_ck),
+          raw_proxy_pool_id,
+          raw_proxy_pool_node_id,
+          proxy_via_relay,
+          raw_proxy_relay_url,
+          proxy_skip_system_proxy,
+          false,
+        )
+        .await
+      {
+        Ok((_, key, created_alias, _)) => {
+          succeeded += 1;
+          results.push(BatchImportAccountRowResult {
+            index: idx,
+            alias: created_alias,
+            uuid: Some(key.uuid),
+            ok: true,
+            error: None,
+          });
+        }
+        Err(err) => {
+          failed += 1;
+          results.push(BatchImportAccountRowResult {
+            index: idx,
+            alias,
+            uuid: None,
+            ok: false,
+            error: Some(err),
+          });
+        }
+      }
+    }
+
+    if succeeded > 0 {
+      crate::observability::record_feature("account.batch_import");
+    }
+    let snapshot = self.get_snapshot().await;
+    Ok(BatchImportAccountsResult {
+      total,
+      succeeded,
+      failed,
+      results,
+      snapshot,
+    })
+  }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrimWebviewCachesResult {
+  pub freed_bytes: u64,
+  pub cleaned_profiles: usize,
+  pub skipped_locked: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomProfilesDirStatus {
+  pub custom_dir: Option<String>,
+  pub effective_dir: String,
+  pub default_dir: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchImportAccountItem {
+  #[serde(default)]
+  pub alias: String,
+  pub raw_cookies: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchImportAccountRowResult {
+  pub index: usize,
+  pub alias: String,
+  pub uuid: Option<String>,
+  pub ok: bool,
+  pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchImportAccountsResult {
+  pub total: usize,
+  pub succeeded: usize,
+  pub failed: usize,
+  pub results: Vec<BatchImportAccountRowResult>,
+  pub snapshot: ManagerSnapshot,
+}
+
+fn trim_dir_contents(path: &std::path::Path, freed: &mut u64, skipped: &mut usize) -> bool {
+  let Ok(entries) = std::fs::read_dir(path) else {
+    return false;
+  };
+  let mut removed_any = false;
+  for entry in entries.flatten() {
+    let p = entry.path();
+    let Ok(meta) = entry.metadata() else {
+      continue;
+    };
+    if meta.is_dir() {
+      if trim_dir_contents(&p, freed, skipped) {
+        removed_any = true;
+      }
+      let _ = std::fs::remove_dir(&p);
+    } else if meta.is_file() {
+      let len = meta.len();
+      match std::fs::remove_file(&p) {
+        Ok(()) => {
+          *freed = freed.saturating_add(len);
+          removed_any = true;
+        }
+        Err(_) => {
+          *skipped += 1;
+        }
+      }
+    }
+  }
+  removed_any
+}
+
+fn trim_webview_caches_blocking(profiles_dir: &std::path::Path) -> Result<TrimWebviewCachesResult, String> {
+  if !profiles_dir.exists() {
+    return Ok(TrimWebviewCachesResult {
+      freed_bytes: 0,
+      cleaned_profiles: 0,
+      skipped_locked: 0,
+    });
+  }
+  let Ok(entries) = std::fs::read_dir(profiles_dir) else {
+    return Err("读取 profiles 缓存目录失败".to_string());
+  };
+
+  const CACHE_SUBDIRS: &[&str] = &[
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "DawnCache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
+    "GraphiteDawnCache",
+    "ShaderCache",
+    "GrShaderCache",
+    "blob_storage",
+    "Crashpad",
+    "BrowserMetrics",
+    "Service Worker/CacheStorage",
+    "Service Worker/ScriptCache",
+  ];
+
+  let mut freed_bytes = 0u64;
+  let mut cleaned_profiles = 0usize;
+  let mut skipped_locked = 0usize;
+
+  for entry in entries.flatten() {
+    let profile_path = entry.path();
+    if !profile_path.is_dir() {
+      continue;
+    }
+    let mut profile_cleaned = false;
+    let roots = [
+      profile_path.join("EBWebView").join("Default"),
+      profile_path.join("EBWebView"),
+      profile_path.clone(),
+    ];
+    for root in roots {
+      if !root.is_dir() {
+        continue;
+      }
+      for sub in CACHE_SUBDIRS {
+        let target = root.join(sub);
+        if target.is_dir() {
+          if trim_dir_contents(&target, &mut freed_bytes, &mut skipped_locked) {
+            profile_cleaned = true;
+          }
+          let _ = std::fs::remove_dir(&target);
+        }
+      }
+      // 清理根目录下的 BrowserMetrics-*.pma 等临时指标文件
+      if let Ok(files) = std::fs::read_dir(&root) {
+        for f in files.flatten() {
+          let fp = f.path();
+          if fp.is_file()
+            && fp
+              .extension()
+              .and_then(|e| e.to_str())
+              .is_some_and(|e| e.eq_ignore_ascii_case("pma"))
+          {
+            let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+            if std::fs::remove_file(&fp).is_ok() {
+              freed_bytes = freed_bytes.saturating_add(len);
+              profile_cleaned = true;
+            }
+          }
+        }
+      }
+    }
+    if profile_cleaned {
+      cleaned_profiles += 1;
+    }
+  }
+
+  Ok(TrimWebviewCachesResult {
+    freed_bytes,
+    cleaned_profiles,
+    skipped_locked,
+  })
+}
+
+#[cfg(test)]
+mod trim_cache_tests {
+  use super::trim_webview_caches_blocking;
+
+  #[test]
+  fn trims_static_cache_and_preserves_cookies_and_storage() {
+    let base = std::env::temp_dir().join(format!(
+      "maam-trim-cache-test-{}",
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+    ));
+    let def_dir = base.join("acc-1").join("EBWebView").join("Default");
+    let cache_dir = def_dir.join("Cache");
+    let code_cache_dir = def_dir.join("Code Cache");
+    let net_dir = def_dir.join("Network");
+    let ls_dir = def_dir.join("Local Storage");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    std::fs::create_dir_all(&code_cache_dir).unwrap();
+    std::fs::create_dir_all(&net_dir).unwrap();
+    std::fs::create_dir_all(&ls_dir).unwrap();
+
+    std::fs::write(cache_dir.join("data_0"), vec![b'a'; 1024]).unwrap();
+    std::fs::write(code_cache_dir.join("wasm_0"), vec![b'b'; 2048]).unwrap();
+    std::fs::write(net_dir.join("Cookies"), b"keep-cookie").unwrap();
+    std::fs::write(ls_dir.join("000003.log"), b"keep-ls").unwrap();
+
+    let res = trim_webview_caches_blocking(&base).unwrap();
+    assert_eq!(res.freed_bytes, 3072);
+    assert_eq!(res.cleaned_profiles, 1);
+    assert_eq!(res.skipped_locked, 0);
+    assert!(!cache_dir.exists());
+    assert!(!code_cache_dir.exists());
+    assert!(net_dir.join("Cookies").exists());
+    assert!(ls_dir.join("000003.log").exists());
+
+    let _ = std::fs::remove_dir_all(&base);
   }
 }

@@ -2967,7 +2967,7 @@ impl SessionManager {
       #[cfg(not(desktop))]
       let closed = false;
 
-      let pdir = locked.app_data_dir.join("profiles").join(&uuid);
+      let pdir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid);
       (active_matches, closed, pdir)
     };
 
@@ -3377,7 +3377,7 @@ impl SessionManager {
             .and_then(|m| m.get(&thread_cache_key).cloned());
 
           let outcome = if key.provider_id.is_dot() {
-            let dot_profile_dir = app_data_dir.join("profiles").join(&key.uuid);
+            let dot_profile_dir = crate::platform::resolve_profiles_dir(&app_data_dir).join(&key.uuid);
             let cookie_header = self
               .read_protocol_cookie_header_for_key(app, key)
               .await
@@ -3463,7 +3463,7 @@ impl SessionManager {
               )
               .await
             } else if key.provider_id.is_gemini() {
-              let gemini_profile_dir = app_data_dir.join("profiles").join(&key.uuid);
+              let gemini_profile_dir = crate::platform::resolve_profiles_dir(&app_data_dir).join(&key.uuid);
               crate::protocol_gemini::send_and_stream_reply(
                 &gemini_profile_dir,
                 &key.uuid,

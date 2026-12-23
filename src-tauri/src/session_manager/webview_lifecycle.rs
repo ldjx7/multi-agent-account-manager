@@ -2828,7 +2828,7 @@ impl SessionManager {
       let proxy_url = Self::resolve_account_effective_proxy(&locked.store, account)?;
       let timezone = account.timezone.clone();
       let uuid = Uuid::parse_str(&key.uuid).map_err(|err| format!("非法 UUID: {err}"))?;
-      let profile_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
+      let profile_dir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid);
       (proxy_url, timezone, uuid, profile_dir, pending_url.unwrap_or(spec.info.entry_url))
     };
     let uses_proxy = proxy_url.is_some();
@@ -3059,7 +3059,7 @@ impl SessionManager {
     is_cold_start: bool,
   ) -> Result<ManagerSnapshot, String> {
     let parsed_uuid = Uuid::parse_str(&account.uuid).map_err(|e| format!("非法 UUID: {e}"))?;
-    let profile_dir = app_data_dir.join("profiles").join(&account.uuid);
+    let profile_dir = crate::platform::resolve_profiles_dir(&app_data_dir).join(&account.uuid);
 
     #[cfg(windows)]
     if is_cold_start && !profile_dir.exists() {
@@ -3340,7 +3340,7 @@ impl SessionManager {
         if e.view_instance_id == view_instance_id {
           Some((
             e.webview_label.clone(),
-            locked.app_data_dir.join("profiles").join(&key.uuid),
+            crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid),
           ))
         } else {
           None
@@ -3550,7 +3550,7 @@ impl SessionManager {
     };
 
     let parsed_uuid = Uuid::parse_str(&account.uuid).map_err(|e| format!("非法 UUID: {e}"))?;
-    let profile_dir = app_data_dir.join("profiles").join(&account.uuid);
+    let profile_dir = crate::platform::resolve_profiles_dir(&app_data_dir).join(&account.uuid);
 
     #[cfg(windows)]
     std::fs::create_dir_all(&profile_dir).map_err(|e| format!("创建资料目录失败: {e}"))?;
@@ -4755,7 +4755,7 @@ impl SessionManager {
         .map(|u| u.to_string())
         .or_else(|| acc.proxy_url.clone())
         .unwrap_or_default();
-      let p_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
+      let p_dir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid);
       (proxy_str, p_dir)
     };
 
@@ -5477,7 +5477,7 @@ impl SessionManager {
     }
     let snap_opt = {
       let mut locked = self.inner.lock().await;
-      let pdir = locked.app_data_dir.join("profiles").join(&key.uuid);
+      let pdir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid);
       Self::clear_deferred_windows_cookies(&pdir);
       Self::apply_logged_out_state_locked(&mut locked, &key, view_instance_id)
     };
@@ -5839,7 +5839,7 @@ impl SessionManager {
       self.invalidate_sync_cookie_cache(&base_account_key(&key));
       let pdir = {
         let locked = self.inner.lock().await;
-        locked.app_data_dir.join("profiles").join(&key.uuid)
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid)
       };
       Self::clear_deferred_windows_cookies(&pdir);
     }

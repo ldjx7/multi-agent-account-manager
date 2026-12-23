@@ -2708,7 +2708,7 @@ impl SessionManager {
     };
     let cookie = self.read_protocol_cookie_header_for_key(app, &base_key).await.unwrap_or_default();
     let response = crate::protocol_dot::poll_room_dot_messages(
-      &app_data_dir.join("profiles").join(&base_key.uuid), proxy.as_ref(), &cookie, receipt, true,
+      &crate::platform::resolve_profiles_dir(&app_data_dir).join(&base_key.uuid), proxy.as_ref(), &cookie, receipt, true,
     ).await;
     let crate::protocol_client::ProtocolOutcome::Ok(response) = response else {
       return Err("暂时无法核对原请求，请稍后重试".to_string());
@@ -2744,7 +2744,7 @@ impl SessionManager {
     if !task.await_dispatch {
       let mut receipt = receipt.clone();
       receipt.initial_remote_ids = response.messages.into_iter().map(|message| message.id).collect();
-      let profile_dir = app_data_dir.join("profiles").join(&base_key.uuid);
+      let profile_dir = crate::platform::resolve_profiles_dir(&app_data_dir).join(&base_key.uuid);
       self.spawn_group_dot_followup_watcher(
         app, group_id.to_string(), member, base_key.uuid, msg_id.to_string(),
         task.user_msg_id, task.prompt, profile_dir, proxy, cookie, hop_depth, receipt,

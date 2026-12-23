@@ -217,7 +217,7 @@ impl SessionManager {
 
     let dot_profile_dir = {
       let locked = self.inner.lock().await;
-      locked.app_data_dir.join("profiles").join(&base_key.uuid)
+      crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&base_key.uuid)
     };
     let cookie_res = self.read_protocol_cookie_header_for_key(app, &base_key).await;
     let has_dot_oauth =
@@ -952,7 +952,7 @@ impl SessionManager {
       } else if pid.is_dot() {
         let dot_pdir = {
           let locked = self.inner.lock().await;
-          locked.app_data_dir.join("profiles").join(&uuid)
+          crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid)
         };
         let sess = crate::protocol_dot::resolve_session_info(&dot_pdir, proxy.as_ref(), &cookie_header).await;
         eprintln!("[smoke] dot resolve_session_info => {:?}", sess);

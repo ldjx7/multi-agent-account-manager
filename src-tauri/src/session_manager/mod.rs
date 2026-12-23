@@ -86,6 +86,10 @@ mod webview_scripts;
 use webview_scripts::*;
 
 mod accounts_proxy;
+pub use accounts_proxy::{
+  BatchImportAccountItem, BatchImportAccountsResult, CustomProfilesDirStatus,
+  TrimWebviewCachesResult,
+};
 mod auth_providers;
 mod bridges_im;
 mod cloud_sync;
@@ -3773,7 +3777,7 @@ impl SessionManager {
       "EBWebView/Default/Service Worker/CacheStorage",
       "EBWebView/Default/Service Worker/ScriptCache",
     ];
-    let profiles_dir = app_data_dir.join("profiles");
+    let profiles_dir = crate::platform::resolve_profiles_dir(&app_data_dir);
     let Ok(rd) = std::fs::read_dir(&profiles_dir) else {
       return (Vec::new(), Vec::new());
     };
@@ -4513,7 +4517,7 @@ impl SessionManager {
           let proxy = Self::resolve_account_effective_proxy(&locked.store, a)
             .ok()
             .flatten();
-          let pdir = locked.app_data_dir.join("profiles").join(&a.uuid);
+          let pdir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&a.uuid);
           Some((key, proxy, pdir))
         })
         .collect()

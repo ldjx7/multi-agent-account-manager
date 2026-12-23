@@ -168,7 +168,7 @@ impl SessionManager {
         .map(|a| {
           (
             a.proxy_url.clone().unwrap_or_default(),
-            locked.app_data_dir.join("profiles").join(&key.uuid),
+            crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid),
           )
         })
     }) else {
@@ -228,7 +228,7 @@ impl SessionManager {
       (
         proxy_url,
         acc.proxy_url.clone().unwrap_or_default(),
-        locked.app_data_dir.join("profiles").join(&key.uuid),
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid),
       )
     };
 
@@ -2441,7 +2441,7 @@ impl SessionManager {
       (
         proxy_url,
         acc.proxy_url.clone().unwrap_or_default(),
-        locked.app_data_dir.join("profiles").join(&uuid),
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid),
       )
     };
     match crate::protocol_xiaodou::poll_qr_login(proxy_url.as_ref(), token).await {
@@ -2581,7 +2581,7 @@ impl SessionManager {
       (
         proxy_url,
         acc.proxy_url.clone().unwrap_or_default(),
-        locked.app_data_dir.join("profiles").join(&uuid),
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid),
         pre,
       )
     };
@@ -2647,7 +2647,7 @@ impl SessionManager {
         .ok_or_else(|| "未找到对应的小豆账号".to_string())?
         .clone();
       let proxy_url = Self::resolve_account_effective_proxy(&locked.store, &acc)?;
-      let profile_dir = locked.app_data_dir.join("profiles").join(&uuid);
+      let profile_dir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid);
       (proxy_url, acc.timezone.clone(), profile_dir, acc)
     };
 
@@ -2931,7 +2931,7 @@ impl SessionManager {
         })
         .and_then(|c| c.thread_url.clone());
       (
-        locked.app_data_dir.join("profiles").join(uuid),
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(uuid),
         proxy_url,
         bound_thread_url,
       )
@@ -3397,7 +3397,7 @@ impl SessionManager {
           .iter()
           .find(|a| a.provider_id.is_gemini() && a.uuid == uuid)
           .ok_or_else(|| "未找到对应的 Gemini 账号".to_string())?;
-        locked.app_data_dir.join("profiles").join(&uuid)
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid)
       };
 
       self.cancel_pending_gemini_browser_login();

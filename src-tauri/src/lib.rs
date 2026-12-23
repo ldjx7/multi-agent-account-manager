@@ -126,6 +126,59 @@ async fn add_account(
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
+async fn batch_import_accounts(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  provider_id: String,
+  items: Vec<crate::session_manager::BatchImportAccountItem>,
+  proxy_url: Option<String>,
+  timezone: Option<String>,
+  proxy_pool_id: Option<String>,
+  proxy_pool_node_id: Option<String>,
+  proxy_via_relay: Option<bool>,
+  proxy_relay_url: Option<String>,
+  proxy_skip_system_proxy: Option<bool>,
+) -> Result<crate::session_manager::BatchImportAccountsResult, String> {
+  mgr
+    .batch_import_accounts(
+      &app,
+      &provider_id,
+      items,
+      proxy_url.as_deref(),
+      timezone.as_deref(),
+      proxy_pool_id.as_deref(),
+      proxy_pool_node_id.as_deref(),
+      proxy_via_relay,
+      proxy_relay_url.as_deref(),
+      proxy_skip_system_proxy,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn trim_webview_caches(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<crate::session_manager::TrimWebviewCachesResult, String> {
+  mgr.trim_webview_caches().await
+}
+
+#[tauri::command]
+async fn get_custom_profiles_dir(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<crate::session_manager::CustomProfilesDirStatus, String> {
+  Ok(mgr.get_custom_profiles_dir().await)
+}
+
+#[tauri::command]
+async fn set_custom_profiles_dir(
+  mgr: State<'_, Arc<SessionManager>>,
+  custom_dir: Option<String>,
+) -> Result<crate::session_manager::CustomProfilesDirStatus, String> {
+  mgr.set_custom_profiles_dir(custom_dir.as_deref()).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn rename_account(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -4532,6 +4585,10 @@ pub fn run() {
       mark_manager_ui_painted,
       select_provider,
       add_account,
+      batch_import_accounts,
+      trim_webview_caches,
+      get_custom_profiles_dir,
+      set_custom_profiles_dir,
       rename_account,
       test_account_proxy,
       update_relay_proxy_settings,

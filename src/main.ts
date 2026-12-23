@@ -3027,6 +3027,11 @@ const KEEPALIVE_SCHEDULE_DEFAULT_TEXT = "09:00-12:00, 14:00-18:00";
 let keepAliveStartedBySchedule = false;
 let dismissedKeepAliveWindowKey: string | null = null;
 let keepAliveAddStartDraft = "09:00";
+let trimCacheStatusMsg = "";
+let customProfilesDirDraft = "";
+let customProfilesDirEffective = "";
+let customProfilesDirStatusMsg = "";
+let customProfilesDirLoaded = false;
 let keepAliveAddEndDraft = "18:00";
 
 interface KeepAliveTimeWindow {
@@ -12295,6 +12300,25 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       }
       <div class="setting-field">
         <div class="setting-field-head">
+          <span class="modal-desc">${tHtml("WebView 缓存瘦身（保留登录态）")}</span>
+          <button id="modal-trim-caches-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("一键清除静态缓存")}</button>
+        </div>
+        <div class="modal-hint">${tHtml("仅清理 Cache、Code Cache、GPUCache 等网页静态资源缓存，不删除 Cookie、LocalStorage 与登录态；正在运行的网页占用文件会自动跳过。")}</div>
+        ${trimCacheStatusMsg ? `<div class="modal-hint" style="color:var(--accent,#38bdf8);margin-top:4px;">${escapeHtml(trimCacheStatusMsg)}</div>` : ""}
+      </div>
+      <div class="setting-field">
+        <div class="setting-field-head">
+          <label class="modal-desc" for="modal-custom-profiles-dir-input">${tHtml("自定义 WebView 缓存目录（无需 mklink）")}</label>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <input id="modal-custom-profiles-dir-input" class="modal-input" placeholder="${tHtml("留空使用默认 C 盘目录，或输入如 D:\\muse-profiles")}" value="${escapeHtml(customProfilesDirDraft)}" ${saving ? "disabled" : ""} />
+          <button id="modal-save-profiles-dir-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("保存目录")}</button>
+        </div>
+        <div class="modal-hint">${customProfilesDirEffective ? tHtml("当前生效目录：{0}（修改后需重启应用生效）", escapeHtml(customProfilesDirEffective)) : tHtml("输入完整绝对路径（如 D:\\muse-profiles），留空保存可恢复默认目录；修改后重启应用生效。")}</div>
+        ${customProfilesDirStatusMsg ? `<div class="modal-hint" style="color:var(--accent,#38bdf8);margin-top:4px;">${escapeHtml(customProfilesDirStatusMsg)}</div>` : ""}
+      </div>
+      <div class="setting-field">
+        <div class="setting-field-head">
           <label class="modal-desc" for="modal-sync-interval-input">${tHtml("后台静默保活 / 额度检测间隔（分钟）")}</label>
         </div>
         <input id="modal-sync-interval-input" class="modal-input" type="number" min="0" max="120" step="1" value="${escapeHtml(String(modal.silentSyncIntervalMins))}" ${saving ? "disabled" : ""} />
@@ -13240,7 +13264,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       : null;
     const cookieInfo = currentAcc ? formatCookieExpiry(currentAcc) : null;
     const accountModal = modal;
-    const isBatch = hasProExtensions() && creating && Boolean(accountModal.batchMode);
+    const isBatch = creating && Boolean(accountModal.batchMode);
     const batchItems = isBatch
       ? parseBatchCookieItems(accountModal.batchTextDraft ?? "", accountModal.batchFiles ?? [])
       : [];
@@ -13269,7 +13293,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card">
           <div class="modal-title">${title}</div>
-          ${creating && hasProExtensions() ? `
+          ${creating ? `
             <div class="settings-tabs" role="tablist" style="margin-bottom:10px;">
               <button class="settings-tab-btn${!isBatch ? " active" : ""}" type="button" data-add-mode="single" ${saving ? "disabled" : ""}>${tHtml("单个创建")}</button>
               <button class="settings-tab-btn${isBatch ? " active" : ""}" type="button" data-add-mode="batch" ${saving ? "disabled" : ""}>${tHtml("批量导入 Cookie")}</button>
@@ -29887,6 +29911,82 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelector("#modal-trim-caches-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "settings" || currentModal.saving) return;
+    currentModal.saving = true;
+    trimCacheStatusMsg = "";
+    render();
+    try {
+      const res = await invoke<{ freedBytes: number; cleanedProfiles: number; skippedLocked: number }>(
+        "trim_webview_caches"
+      );
+      const freedMb = (res.freedBytes / (1024 * 1024)).toFixed(2);
+      trimCacheStatusMsg = t(
+        "缓存瘦身完成：释放 {0} MB（清理 {1} 个账号目录，跳过 {2} 个占用文件）",
+        freedMb,
+        String(res.cleanedProfiles),
+        String(res.skippedLocked)
+      );
+    } catch (err) {
+      trimCacheStatusMsg = t("缓存清理失败：{0}", String(err));
+    } finally {
+      if (modal === currentModal) {
+        currentModal.saving = false;
+        render();
+      }
+    }
+  });
+
+  if (!customProfilesDirLoaded) {
+    customProfilesDirLoaded = true;
+    void invoke<{ customDir?: string | null; effectiveDir: string; defaultDir: string }>(
+      "get_custom_profiles_dir"
+    )
+      .then((info) => {
+        customProfilesDirDraft = info.customDir ?? "";
+        customProfilesDirEffective = info.effectiveDir;
+        if (modal.kind === "settings") {
+          render();
+        }
+      })
+      .catch(() => {});
+  }
+
+  document.querySelector<HTMLInputElement>("#modal-custom-profiles-dir-input")?.addEventListener("input", (ev) => {
+    customProfilesDirDraft = (ev.currentTarget as HTMLInputElement).value;
+  });
+
+  document.querySelector("#modal-save-profiles-dir-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "settings" || currentModal.saving) return;
+    const raw = (
+      document.querySelector<HTMLInputElement>("#modal-custom-profiles-dir-input")?.value ??
+      customProfilesDirDraft
+    ).trim();
+    currentModal.saving = true;
+    customProfilesDirStatusMsg = "";
+    render();
+    try {
+      const info = await invoke<{ customDir?: string | null; effectiveDir: string; defaultDir: string }>(
+        "set_custom_profiles_dir",
+        { customDir: raw || null }
+      );
+      customProfilesDirDraft = info.customDir ?? "";
+      customProfilesDirEffective = info.effectiveDir;
+      customProfilesDirStatusMsg = info.customDir
+        ? t("已保存自定义缓存目录：{0}（重启应用后生效）", info.effectiveDir)
+        : t("已恢复默认缓存目录：{0}（重启应用后生效）", info.effectiveDir);
+    } catch (err) {
+      customProfilesDirStatusMsg = t("保存失败：{0}", String(err));
+    } finally {
+      if (modal === currentModal) {
+        currentModal.saving = false;
+        render();
+      }
+    }
+  });
+
   document.querySelector("#modal-batch-lightweight-off-btn")?.addEventListener("click", async () => {
     const currentModal = modal;
     if (currentModal.kind !== "settings" || currentModal.saving) return;
@@ -31698,7 +31798,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         let done = false;
         try {
           const res = await invoke<BatchImportAccountsUiResult & { snapshot: ManagerSnapshot }>(
-            "plugin:pro|batch_import_accounts",
+            hasProExtensions() ? "plugin:pro|batch_import_accounts" : "batch_import_accounts",
             {
               providerId: currentModal.providerId,
               items,
