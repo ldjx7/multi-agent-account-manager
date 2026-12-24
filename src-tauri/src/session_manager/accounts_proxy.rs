@@ -351,7 +351,7 @@ impl SessionManager {
       }
       self.mark_store_dirty();
       locked.selected_provider_id = provider_id.clone();
-      let dir = locked.app_data_dir.join("profiles").join(&uuid);
+      let dir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid);
       (AccountKey { provider_id, uuid }, dir)
     };
 
@@ -2182,7 +2182,7 @@ impl SessionManager {
     let uuid = Uuid::parse_str(&key.uuid).map_err(|_| "账号资料标识无效".to_string())?;
     let (profile_dir, existing, proxy) = {
       let locked = self.inner.lock().await;
-      let p_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
+      let p_dir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid);
       let existing_wv = locked
         .warm_pool
         .get(key)
@@ -2669,7 +2669,7 @@ impl SessionManager {
         url,
         default_host,
         effective_proxy_raw,
-        locked.app_data_dir.join("profiles").join(&key.uuid),
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid),
       )
     };
 
@@ -3228,12 +3228,12 @@ impl SessionManager {
         } else {
           false
         };
-        let pdir = locked.app_data_dir.join("profiles").join(&uuid);
+        let pdir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid);
         (closed, removed_via_relay, pdir)
       }
       #[cfg(not(desktop))]
       {
-        let pdir = locked.app_data_dir.join("profiles").join(&uuid);
+        let pdir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid);
         (false, removed_via_relay, pdir)
       }
     };
@@ -3686,5 +3686,608 @@ impl SessionManager {
         acc.alias.clone(),
       )
     })
+  }
+
+  /// 清理 WebView2 静态资源缓存（保留 Cookie、LocalStorage、IndexedDB 等登录态数据）。
+  pub async fn trim_webview_caches(&self) -> Result<TrimWebviewCachesResult, String> {
+    let profiles_dir = {
+      let locked = self.inner.lock().await;
+      crate::platform::resolve_profiles_dir(&locked.app_data_dir)
+    };
+    tokio::task::spawn_blocking(move || trim_webview_caches_blocking(&profiles_dir))
+      .await
+      .map_err(|e| format!("清理缓存任务异常: {e}"))?
+  }
+
+  pub async fn get_custom_profiles_dir(&self) -> CustomProfilesDirStatus {
+    let app_data_dir = {
+      let locked = self.inner.lock().await;
+      locked.app_data_dir.clone()
+    };
+    let custom_dir = crate::platform::read_custom_profiles_dir_override(&app_data_dir);
+    let effective_dir = crate::platform::resolve_profiles_dir(&app_data_dir);
+    let default_dir = app_data_dir.join("profiles");
+    CustomProfilesDirStatus {
+      custom_dir,
+      effective_dir: effective_dir.to_string_lossy().to_string(),
+      default_dir: default_dir.to_string_lossy().to_string(),
+    }
+  }
+
+  pub async fn set_custom_profiles_dir(
+    &self,
+    custom_dir: Option<&str>,
+  ) -> Result<CustomProfilesDirStatus, String> {
+    let app_data_dir = {
+      let locked = self.inner.lock().await;
+      locked.app_data_dir.clone()
+    };
+    let effective_dir = crate::platform::write_custom_profiles_dir_override(&app_data_dir, custom_dir)?;
+    let custom = crate::platform::read_custom_profiles_dir_override(&app_data_dir);
+    let default_dir = app_data_dir.join("profiles");
+    Ok(CustomProfilesDirStatus {
+      custom_dir: custom,
+      effective_dir: effective_dir.to_string_lossy().to_string(),
+      default_dir: default_dir.to_string_lossy().to_string(),
+    })
+  }
+
+  pub async fn start_muse_pc_node(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    account_uuid: &str,
+  ) -> Result<crate::muse_node::MuseNodeStatus, String> {
+    let clean_uuid = account_uuid.trim();
+    if clean_uuid.is_empty() {
+      return Err("请先指定一个 Muse 账号".to_string());
+    }
+    let (key, account_name, proxy_url) = {
+      let locked = self.inner.lock().await;
+      let acc = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id.is_muse() && a.uuid == clean_uuid)
+        .ok_or_else(|| format!("未找到指定的 Muse 账号: {clean_uuid}"))?;
+      let proxy = Self::resolve_account_effective_proxy(&locked.store, acc)?;
+      let name = if acc.alias.trim().is_empty() {
+        acc.uuid.clone()
+      } else {
+        acc.alias.clone()
+      };
+      (
+        AccountKey {
+          provider_id: acc.provider_id.clone(),
+          uuid: acc.uuid.clone(),
+        },
+        name,
+        proxy,
+      )
+    };
+    let cookie_header = self
+      .read_protocol_cookie_header_for_key(app, &key)
+      .await?;
+    crate::muse_node::global_muse_node().start(key.uuid, account_name, proxy_url, cookie_header)
+  }
+
+  pub fn stop_muse_pc_node(&self, account_uuid: Option<&str>) -> crate::muse_node::MuseNodeStatus {
+    crate::muse_node::global_muse_node().stop_account(account_uuid)
+  }
+
+  pub fn get_muse_pc_node_status(&self) -> crate::muse_node::MuseNodeStatus {
+    crate::muse_node::global_muse_node().status()
+  }
+
+  pub fn list_muse_pc_nodes(&self) -> Vec<crate::muse_node::MuseNodeStatus> {
+    crate::muse_node::global_muse_node().list_statuses()
+  }
+
+  pub fn set_muse_auto_relogin_config(
+    &self,
+    cfg: crate::muse_auto_relogin::MuseAutoReloginConfig,
+  ) -> crate::muse_auto_relogin::MuseAutoReloginStatus {
+    crate::muse_auto_relogin::MuseAutoReloginManager::global().set_config(cfg)
+  }
+
+  pub fn get_muse_auto_relogin_status(&self) -> crate::muse_auto_relogin::MuseAutoReloginStatus {
+    crate::muse_auto_relogin::MuseAutoReloginManager::global().get_status()
+  }
+
+  pub async fn relogin_muse_account(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_uuid: &str,
+    manual: bool,
+  ) -> Result<crate::muse_auto_relogin::MuseReloginAttempt, String> {
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let (alias, email, proxy_url, proxy_hint) = {
+      let locked = self.inner.lock().await;
+      let acc = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id.is_muse() && a.uuid == uuid)
+        .ok_or_else(|| "未找到对应的 Muse 账号".to_string())?;
+      let email = acc
+        .account_email
+        .as_deref()
+        .and_then(crate::storage::normalize_account_email)
+        .or_else(|| crate::storage::normalize_account_email(&acc.alias))
+        .ok_or_else(|| format!("账号「{}」未绑定邮箱，无法自动取验证码重登", acc.alias))?;
+      let proxy_url = Self::resolve_account_effective_proxy(&locked.store, acc)
+        .ok()
+        .flatten()
+        .and_then(|u| crate::proxy_bridge::resolve_local_http_proxy(&u).ok().or(Some(u)));
+      let proxy_hint = acc
+        .proxy_pool_node_id
+        .clone()
+        .or_else(|| acc.proxy_url.clone())
+        .unwrap_or_default();
+      (acc.alias.clone(), email, proxy_url, proxy_hint)
+    };
+
+    let mgr = crate::muse_auto_relogin::MuseAutoReloginManager::global();
+    let cfg = mgr.try_begin(&uuid, manual)?;
+    let _in_flight_guard = mgr.in_flight_guard(uuid.clone());
+    let _permit = mgr
+      .semaphore()
+      .acquire_owned()
+      .await
+      .map_err(|_| "自动重登队列已关闭".to_string())?;
+    let started = std::time::Instant::now();
+
+    let res = crate::muse_auto_relogin::relogin_muse_via_protocol(
+      &uuid,
+      &email,
+      proxy_url.as_ref().map(|u| u.as_str()),
+      &proxy_hint,
+      &cfg,
+    )
+    .await;
+
+    let finished_at_secs = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map(|d| d.as_secs())
+      .unwrap_or(0);
+
+    let attempt = match res {
+      Ok(cookies_json) => match self
+        .import_account_cookies(app, "muse", &uuid, &cookies_json)
+        .await
+      {
+        Ok(_) => crate::muse_auto_relogin::MuseReloginAttempt {
+          account_uuid: uuid.clone(),
+          alias,
+          email,
+          ok: true,
+          status: "ok".to_string(),
+          detail: "自动重登成功并已注入新 Cookie".to_string(),
+          finished_at_secs,
+          elapsed_ms: started.elapsed().as_millis() as u64,
+        },
+        Err(e) => crate::muse_auto_relogin::MuseReloginAttempt {
+          account_uuid: uuid.clone(),
+          alias,
+          email,
+          ok: false,
+          status: "import_cookie_failed".to_string(),
+          detail: e,
+          finished_at_secs,
+          elapsed_ms: started.elapsed().as_millis() as u64,
+        },
+      },
+      Err((status, detail)) => crate::muse_auto_relogin::MuseReloginAttempt {
+        account_uuid: uuid.clone(),
+        alias,
+        email,
+        ok: false,
+        status,
+        detail,
+        finished_at_secs,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+      },
+    };
+
+    mgr.finish(attempt.clone());
+    Ok(attempt)
+  }
+
+  pub async fn test_muse_mail_connection(
+    &self,
+    cfg: Option<crate::muse_auto_relogin::MuseAutoReloginConfig>,
+  ) -> crate::muse_auto_relogin::MuseMailTestResult {
+    let effective = cfg.unwrap_or_else(|| {
+      crate::muse_auto_relogin::MuseAutoReloginManager::global().get_config()
+    });
+    crate::muse_auto_relogin::test_mail_connection(&effective).await
+  }
+
+  pub async fn relogin_all_expired_muse_accounts(
+    self: &Arc<Self>,
+    app: &AppHandle,
+  ) -> Result<usize, String> {
+    let cfg = crate::muse_auto_relogin::MuseAutoReloginManager::global().get_config();
+    if !cfg.has_mail_credentials() {
+      return Err("未配置邮局取码凭据（请先保存管理员账号/Token/SSH 配置）".to_string());
+    }
+    let expired_uuids: Vec<String> = {
+      let locked = self.inner.lock().await;
+      locked
+        .store
+        .accounts
+        .iter()
+        .filter(|a| {
+          a.provider_id.is_muse()
+            && a.auth_state == AuthState::LoggedOut
+            && a
+              .account_email
+              .as_deref()
+              .and_then(crate::storage::normalize_account_email)
+              .or_else(|| crate::storage::normalize_account_email(&a.alias))
+              .is_some()
+        })
+        .map(|a| a.uuid.clone())
+        .collect()
+    };
+    let count = expired_uuids.len();
+    for uuid in expired_uuids {
+      let this = Arc::clone(self);
+      let app_cloned = app.clone();
+      tauri::async_runtime::spawn(async move {
+        let _ = this.relogin_muse_account(&app_cloned, &uuid, true).await;
+      });
+    }
+    Ok(count)
+  }
+
+  pub async fn start_muse_relay(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    topic: String,
+    participants: Vec<crate::muse_relay::RelayParticipantInput>,
+    max_rounds: u32,
+    per_turn_timeout_secs: u64,
+    attachment_paths: Vec<String>,
+  ) -> Result<crate::muse_relay::RelayRunStatus, String> {
+    crate::muse_relay::start_muse_relay(
+      app.clone(),
+      Arc::clone(self),
+      topic,
+      participants,
+      max_rounds,
+      per_turn_timeout_secs,
+      attachment_paths,
+    )
+    .await
+  }
+
+  pub fn stop_muse_relay(&self, run_id: &str) -> Result<crate::muse_relay::RelayRunStatus, String> {
+    crate::muse_relay::MuseRelayManager::global().stop(run_id)
+  }
+
+  pub fn get_muse_relay_status(
+    &self,
+    run_id: &str,
+  ) -> Result<crate::muse_relay::RelayRunStatus, String> {
+    crate::muse_relay::MuseRelayManager::global()
+      .get(run_id)
+      .ok_or_else(|| format!("未找到接力会话: {run_id}"))
+  }
+
+  pub fn list_muse_relays(&self) -> Vec<crate::muse_relay::RelayRunStatus> {
+    crate::muse_relay::MuseRelayManager::global().list()
+  }
+
+  pub fn maybe_spawn_muse_auto_relogin(self: &Arc<Self>, app: AppHandle, uuid: String) {
+    let cfg = crate::muse_auto_relogin::MuseAutoReloginManager::global().get_config();
+    if !cfg.enabled || !cfg.has_mail_credentials() {
+      return;
+    }
+    let this = Arc::clone(self);
+    tauri::async_runtime::spawn(async move {
+      let _ = this.relogin_muse_account(&app, &uuid, false).await;
+    });
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  pub async fn batch_import_accounts(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    items: Vec<BatchImportAccountItem>,
+    raw_proxy_url: Option<&str>,
+    raw_timezone: Option<&str>,
+    raw_proxy_pool_id: Option<&str>,
+    raw_proxy_pool_node_id: Option<&str>,
+    proxy_via_relay: Option<bool>,
+    raw_proxy_relay_url: Option<&str>,
+    proxy_skip_system_proxy: Option<bool>,
+  ) -> Result<BatchImportAccountsResult, String> {
+    if items.is_empty() {
+      return Err("请先提供至少 1 个待导入账号".to_string());
+    }
+    if items.len() > 100 {
+      return Err("单次批量导入最多支持 100 个账号".to_string());
+    }
+
+    let total = items.len();
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+    let mut results = Vec::with_capacity(total);
+
+    for (idx, item) in items.into_iter().enumerate() {
+      let alias = if item.alias.trim().is_empty() {
+        format!("批量导入 {}", idx + 1)
+      } else {
+        item.alias.trim().to_string()
+      };
+      let raw_ck = item.raw_cookies.trim().to_string();
+      if raw_ck.is_empty() {
+        failed += 1;
+        results.push(BatchImportAccountRowResult {
+          index: idx,
+          alias,
+          uuid: None,
+          ok: false,
+          error: Some("Cookie 内容为空".to_string()),
+        });
+        continue;
+      }
+
+      match self
+        .add_account_inner_with_relay(
+          app,
+          raw_provider,
+          &alias,
+          raw_proxy_url,
+          raw_timezone,
+          Some(&raw_ck),
+          raw_proxy_pool_id,
+          raw_proxy_pool_node_id,
+          proxy_via_relay,
+          raw_proxy_relay_url,
+          proxy_skip_system_proxy,
+          false,
+        )
+        .await
+      {
+        Ok((_, key, created_alias, _)) => {
+          succeeded += 1;
+          results.push(BatchImportAccountRowResult {
+            index: idx,
+            alias: created_alias,
+            uuid: Some(key.uuid),
+            ok: true,
+            error: None,
+          });
+        }
+        Err(err) => {
+          failed += 1;
+          results.push(BatchImportAccountRowResult {
+            index: idx,
+            alias,
+            uuid: None,
+            ok: false,
+            error: Some(err),
+          });
+        }
+      }
+    }
+
+    if succeeded > 0 {
+      crate::observability::record_feature("account.batch_import");
+    }
+    let snapshot = self.get_snapshot().await;
+    Ok(BatchImportAccountsResult {
+      total,
+      succeeded,
+      failed,
+      results,
+      snapshot,
+    })
+  }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrimWebviewCachesResult {
+  pub freed_bytes: u64,
+  pub cleaned_profiles: usize,
+  pub skipped_locked: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomProfilesDirStatus {
+  pub custom_dir: Option<String>,
+  pub effective_dir: String,
+  pub default_dir: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchImportAccountItem {
+  #[serde(default)]
+  pub alias: String,
+  pub raw_cookies: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchImportAccountRowResult {
+  pub index: usize,
+  pub alias: String,
+  pub uuid: Option<String>,
+  pub ok: bool,
+  pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchImportAccountsResult {
+  pub total: usize,
+  pub succeeded: usize,
+  pub failed: usize,
+  pub results: Vec<BatchImportAccountRowResult>,
+  pub snapshot: ManagerSnapshot,
+}
+
+fn trim_dir_contents(path: &std::path::Path, freed: &mut u64, skipped: &mut usize) -> bool {
+  let Ok(entries) = std::fs::read_dir(path) else {
+    return false;
+  };
+  let mut removed_any = false;
+  for entry in entries.flatten() {
+    let p = entry.path();
+    let Ok(meta) = entry.metadata() else {
+      continue;
+    };
+    if meta.is_dir() {
+      if trim_dir_contents(&p, freed, skipped) {
+        removed_any = true;
+      }
+      let _ = std::fs::remove_dir(&p);
+    } else if meta.is_file() {
+      let len = meta.len();
+      match std::fs::remove_file(&p) {
+        Ok(()) => {
+          *freed = freed.saturating_add(len);
+          removed_any = true;
+        }
+        Err(_) => {
+          *skipped += 1;
+        }
+      }
+    }
+  }
+  removed_any
+}
+
+fn trim_webview_caches_blocking(profiles_dir: &std::path::Path) -> Result<TrimWebviewCachesResult, String> {
+  if !profiles_dir.exists() {
+    return Ok(TrimWebviewCachesResult {
+      freed_bytes: 0,
+      cleaned_profiles: 0,
+      skipped_locked: 0,
+    });
+  }
+  let Ok(entries) = std::fs::read_dir(profiles_dir) else {
+    return Err("读取 profiles 缓存目录失败".to_string());
+  };
+
+  const CACHE_SUBDIRS: &[&str] = &[
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "DawnCache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
+    "GraphiteDawnCache",
+    "ShaderCache",
+    "GrShaderCache",
+    "blob_storage",
+    "Crashpad",
+    "BrowserMetrics",
+    "Service Worker/CacheStorage",
+    "Service Worker/ScriptCache",
+  ];
+
+  let mut freed_bytes = 0u64;
+  let mut cleaned_profiles = 0usize;
+  let mut skipped_locked = 0usize;
+
+  for entry in entries.flatten() {
+    let profile_path = entry.path();
+    if !profile_path.is_dir() {
+      continue;
+    }
+    let mut profile_cleaned = false;
+    let roots = [
+      profile_path.join("EBWebView").join("Default"),
+      profile_path.join("EBWebView"),
+      profile_path.clone(),
+    ];
+    for root in roots {
+      if !root.is_dir() {
+        continue;
+      }
+      for sub in CACHE_SUBDIRS {
+        let target = root.join(sub);
+        if target.is_dir() {
+          if trim_dir_contents(&target, &mut freed_bytes, &mut skipped_locked) {
+            profile_cleaned = true;
+          }
+          let _ = std::fs::remove_dir(&target);
+        }
+      }
+      // 清理根目录下的 BrowserMetrics-*.pma 等临时指标文件
+      if let Ok(files) = std::fs::read_dir(&root) {
+        for f in files.flatten() {
+          let fp = f.path();
+          if fp.is_file()
+            && fp
+              .extension()
+              .and_then(|e| e.to_str())
+              .is_some_and(|e| e.eq_ignore_ascii_case("pma"))
+          {
+            let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+            if std::fs::remove_file(&fp).is_ok() {
+              freed_bytes = freed_bytes.saturating_add(len);
+              profile_cleaned = true;
+            }
+          }
+        }
+      }
+    }
+    if profile_cleaned {
+      cleaned_profiles += 1;
+    }
+  }
+
+  Ok(TrimWebviewCachesResult {
+    freed_bytes,
+    cleaned_profiles,
+    skipped_locked,
+  })
+}
+
+#[cfg(test)]
+mod trim_cache_tests {
+  use super::trim_webview_caches_blocking;
+
+  #[test]
+  fn trims_static_cache_and_preserves_cookies_and_storage() {
+    let base = std::env::temp_dir().join(format!(
+      "maam-trim-cache-test-{}",
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+    ));
+    let def_dir = base.join("acc-1").join("EBWebView").join("Default");
+    let cache_dir = def_dir.join("Cache");
+    let code_cache_dir = def_dir.join("Code Cache");
+    let net_dir = def_dir.join("Network");
+    let ls_dir = def_dir.join("Local Storage");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    std::fs::create_dir_all(&code_cache_dir).unwrap();
+    std::fs::create_dir_all(&net_dir).unwrap();
+    std::fs::create_dir_all(&ls_dir).unwrap();
+
+    std::fs::write(cache_dir.join("data_0"), vec![b'a'; 1024]).unwrap();
+    std::fs::write(code_cache_dir.join("wasm_0"), vec![b'b'; 2048]).unwrap();
+    std::fs::write(net_dir.join("Cookies"), b"keep-cookie").unwrap();
+    std::fs::write(ls_dir.join("000003.log"), b"keep-ls").unwrap();
+
+    let res = trim_webview_caches_blocking(&base).unwrap();
+    assert_eq!(res.freed_bytes, 3072);
+    assert_eq!(res.cleaned_profiles, 1);
+    assert_eq!(res.skipped_locked, 0);
+    assert!(!cache_dir.exists());
+    assert!(!code_cache_dir.exists());
+    assert!(net_dir.join("Cookies").exists());
+    assert!(ls_dir.join("000003.log").exists());
+
+    let _ = std::fs::remove_dir_all(&base);
   }
 }

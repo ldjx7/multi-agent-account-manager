@@ -288,7 +288,7 @@ impl SessionManager {
     let mut cookie_account_count = 0usize;
     let profiles_root = {
       let locked = self.inner.lock().await;
-      locked.app_data_dir.join("profiles")
+      crate::platform::resolve_profiles_dir(&locked.app_data_dir)
     };
 
     for acc in &accounts {
@@ -1533,7 +1533,7 @@ impl SessionManager {
                 provider_id: acc.provider_id.clone(),
                 uuid: acc.uuid.clone(),
               },
-              app_data_dir.join("profiles").join(&acc.uuid),
+              crate::platform::resolve_profiles_dir(&app_data_dir).join(&acc.uuid),
               creds.clone(),
             ));
           }
@@ -1583,7 +1583,7 @@ impl SessionManager {
         pending_cookie_writes.push((
           key,
           spec,
-          app_data_dir.join("profiles").join(&acc.uuid),
+          crate::platform::resolve_profiles_dir(&app_data_dir).join(&acc.uuid),
           merged_specs,
         ));
       }

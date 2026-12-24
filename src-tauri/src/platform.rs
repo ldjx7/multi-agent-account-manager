@@ -5000,7 +5000,7 @@ pub async fn delete_desktop_profile(
   #[cfg(not(target_os = "macos"))]
   {
     let _ = (app, parsed);
-    let profile_dir = app_data_dir.join("profiles").join(uuid_str);
+    let profile_dir = crate::platform::resolve_profiles_dir(&app_data_dir).join(uuid_str);
     if profile_dir.exists() {
       std::fs::remove_dir_all(&profile_dir)
         .map_err(|e| format!("清理资料目录被占用或失败: {e}"))?;
@@ -5108,6 +5108,52 @@ pub fn focus_main_window(app: &tauri::AppHandle) {
       }
     });
   }
+}
+
+const CUSTOM_PROFILES_DIR_FILE: &str = "profiles-dir.txt";
+
+pub fn read_custom_profiles_dir_override(app_data_dir: &Path) -> Option<String> {
+  if let Ok(env_val) = std::env::var("MAAM_PROFILES_DIR") {
+    let trimmed = env_val.trim();
+    if !trimmed.is_empty() && Path::new(trimmed).is_absolute() {
+      return Some(trimmed.to_string());
+    }
+  }
+  let cfg = app_data_dir.join(CUSTOM_PROFILES_DIR_FILE);
+  let raw = std::fs::read_to_string(&cfg).ok()?;
+  let trimmed = raw.trim();
+  if trimmed.is_empty() || !Path::new(trimmed).is_absolute() {
+    return None;
+  }
+  Some(trimmed.to_string())
+}
+
+pub fn resolve_profiles_dir(app_data_dir: &Path) -> std::path::PathBuf {
+  if let Some(custom) = read_custom_profiles_dir_override(app_data_dir) {
+    return std::path::PathBuf::from(custom);
+  }
+  app_data_dir.join("profiles")
+}
+
+pub fn write_custom_profiles_dir_override(
+  app_data_dir: &Path,
+  custom_dir: Option<&str>,
+) -> Result<std::path::PathBuf, String> {
+  std::fs::create_dir_all(app_data_dir).map_err(|e| format!("创建配置目录失败: {e}"))?;
+  let cfg = app_data_dir.join(CUSTOM_PROFILES_DIR_FILE);
+  let clean = custom_dir.map(str::trim).filter(|s| !s.is_empty());
+  let Some(dir_str) = clean else {
+    let _ = std::fs::remove_file(&cfg);
+    return Ok(app_data_dir.join("profiles"));
+  };
+  let target = std::path::PathBuf::from(dir_str);
+  if !target.is_absolute() {
+    return Err("请输入完整的绝对路径（例如 D:\\muse-profiles）".to_string());
+  }
+  std::fs::create_dir_all(&target).map_err(|e| format!("创建目标缓存目录失败: {e}"))?;
+  std::fs::write(&cfg, format!("{dir_str}\n"))
+    .map_err(|e| format!("保存自定义缓存目录配置失败: {e}"))?;
+  Ok(target)
 }
 
 #[cfg(target_os = "macos")]
@@ -7516,5 +7562,31 @@ Set-Cookie: hostonly=2; Expires=Wed, 15-Nov-23 00:13:20 GMT; Path=/";
     assert_eq!(PROXY_LATENCY_PROBE_URLS[0], "http://www.gstatic.com/generate_204");
     assert_eq!(PROXY_LATENCY_PROBE_URLS[1], "http://cp.cloudflare.com/generate_204");
     assert_eq!(PROXY_LATENCY_PROBE_URLS[2], "http://connectivitycheck.gstatic.com/generate_204");
+  }
+
+  #[test]
+  fn custom_profiles_dir_override_roundtrip() {
+    let base = std::env::temp_dir().join(format!(
+      "maam-profiles-dir-test-{}",
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+    ));
+    let custom = base.join("custom-cache");
+    std::fs::create_dir_all(&base).unwrap();
+
+    assert_eq!(resolve_profiles_dir(&base), base.join("profiles"));
+    assert!(write_custom_profiles_dir_override(&base, Some("relative/path")).is_err());
+
+    let written = write_custom_profiles_dir_override(&base, Some(custom.to_str().unwrap())).unwrap();
+    assert_eq!(written, custom);
+    assert_eq!(resolve_profiles_dir(&base), custom);
+
+    let reset = write_custom_profiles_dir_override(&base, None).unwrap();
+    assert_eq!(reset, base.join("profiles"));
+    assert_eq!(resolve_profiles_dir(&base), base.join("profiles"));
+
+    let _ = std::fs::remove_dir_all(&base);
   }
 }

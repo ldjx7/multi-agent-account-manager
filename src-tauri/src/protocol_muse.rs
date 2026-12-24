@@ -30,7 +30,7 @@ const MUSE_SINGLE_WRITE_FALLBACK_MAX: usize = 8 * 1024 * 1024;
 #[cfg_attr(not(desktop), allow(dead_code))]
 const MUSE_MAX_LOCAL_STREAM_BYTES: u64 = 200 * 1024 * 1024;
 const CREDS_CACHE_TTL: Duration = Duration::from_secs(240);
-const SERVICE_DAEMON: u64 = 0;
+pub(crate) const SERVICE_DAEMON: u64 = 0;
 const SERVICE_SENTINEL: u64 = 1;
 
 static MUSE_CREDS_CACHE: OnceLock<Mutex<HashMap<String, (MuseGatewayCreds, Instant)>>> = OnceLock::new();
@@ -1185,12 +1185,12 @@ async fn get_cached_or_fetch_creds(
   }
 }
 
-enum MuseReadErr {
+pub(crate) enum MuseReadErr {
   Timeout,
   Fatal(String),
 }
 
-enum MuseStreamEvent {
+pub(crate) enum MuseStreamEvent {
   Response {
     stream_id: u64,
     status: u64,
@@ -1209,7 +1209,7 @@ enum MuseStreamEvent {
   },
 }
 
-struct MuseNoiseConn {
+pub(crate) struct MuseNoiseConn {
   ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
   transport: snow::StatelessTransportState,
   send_nonce: u64,
@@ -1353,7 +1353,7 @@ impl MuseNoiseConn {
     Ok(())
   }
 
-  async fn send_request_with_id(
+  pub(crate) async fn send_request_with_id(
     &mut self,
     stream_id: u64,
     service: u64,
@@ -1367,7 +1367,11 @@ impl MuseNoiseConn {
       .map_err(|(_, e)| e)
   }
 
-  async fn read_next_event(&mut self, timeout: Duration) -> Result<MuseStreamEvent, MuseReadErr> {
+  pub(crate) fn pop_sub_line(&mut self) -> Option<String> {
+    self.queued_sub_lines.pop_front()
+  }
+
+  pub(crate) async fn read_next_event(&mut self, timeout: Duration) -> Result<MuseStreamEvent, MuseReadErr> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
       let now = tokio::time::Instant::now();
@@ -1476,7 +1480,7 @@ impl MuseNoiseConn {
     }
   }
 
-  fn push_stream_bytes(&mut self, stream_id: u64, bytes: &[u8], end_body: bool) {
+  pub(crate) fn push_stream_bytes(&mut self, stream_id: u64, bytes: &[u8], end_body: bool) {
     if !bytes.is_empty() {
       let buf = self.stream_line_bufs.entry(stream_id).or_default();
       buf.extend_from_slice(bytes);
@@ -1513,7 +1517,7 @@ impl MuseNoiseConn {
     }
   }
 
-  async fn await_subscribe_ack(&mut self, timeout: Duration) -> Result<(), String> {
+  pub(crate) async fn await_subscribe_ack(&mut self, timeout: Duration) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
       let now = tokio::time::Instant::now();
@@ -1712,7 +1716,7 @@ impl MuseNoiseConn {
     Ok((resp_status, resp_bytes))
   }
 
-  async fn unary_json(
+  pub(crate) async fn unary_json(
     &mut self,
     service: u64,
     verb: &str,
@@ -2871,6 +2875,16 @@ async fn connect_muse_noise_with_refresh(
   cookie_header: &str,
   force_refresh_first: bool,
 ) -> ProtocolOutcome<MuseNoiseConn> {
+  connect_muse_noise_with_app_id(client, proxy_url, cookie_header, "hatch-web", force_refresh_first).await
+}
+
+pub(crate) async fn connect_muse_noise_with_app_id(
+  client: &reqwest::Client,
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  app_id: &str,
+  force_refresh_first: bool,
+) -> ProtocolOutcome<MuseNoiseConn> {
   let mut last_ws_err = None;
   for attempt in 0..3 {
     if attempt > 0 {
@@ -2908,7 +2922,7 @@ async fn connect_muse_noise_with_refresh(
       if let Some(ref nt) = creds.notary_token {
         q.append_pair("notary_token", nt);
       }
-      q.append_pair("app_id", "hatch-web");
+      q.append_pair("app_id", app_id);
       q.append_pair("request_id", &request_id);
     }
 

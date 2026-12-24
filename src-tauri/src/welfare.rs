@@ -1601,18 +1601,22 @@ mod tests {
     assert!(!expired.enabled);
     assert!(expired.items.is_empty());
 
-    let mut old_entry = sample_payload(future_end);
-    old_entry.enabled = true;
-    *lock.lock().await = Some(SponsorsCacheEntry {
-      cache_key: key.to_string(),
-      etag: "\"v5\"".to_string(),
-      fetched_at: Instant::now(),
-      cached_at: Instant::now() - SPONSORS_OFFLINE_MAX_AGE - Duration::from_secs(1),
-      has_missing_images: false,
-      inlined_images: std::collections::HashMap::new(),
-      payload: old_entry,
-    });
-    assert!(!fallback_cached_sponsors(&lock, key, 0).await.enabled);
+    if let Some(expired_cached_at) =
+      Instant::now().checked_sub(SPONSORS_OFFLINE_MAX_AGE + Duration::from_secs(1))
+    {
+      let mut old_entry = sample_payload(future_end);
+      old_entry.enabled = true;
+      *lock.lock().await = Some(SponsorsCacheEntry {
+        cache_key: key.to_string(),
+        etag: "\"v5\"".to_string(),
+        fetched_at: Instant::now(),
+        cached_at: expired_cached_at,
+        has_missing_images: false,
+        inlined_images: std::collections::HashMap::new(),
+        payload: old_entry,
+      });
+      assert!(!fallback_cached_sponsors(&lock, key, 0).await.enabled);
+    }
   }
 
   #[test]

@@ -171,7 +171,7 @@ impl SessionManager {
   ) -> crate::protocol_client::ProtocolOutcome<crate::protocol_client::ProtocolReply> {
     let dot_profile_dir = {
       let locked = self.inner.lock().await;
-      locked.app_data_dir.join("profiles").join(&target_key.uuid)
+      crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&target_key.uuid)
     };
     let cookie_header = match self.read_protocol_cookie_header_for_key(app, target_key).await {
       Ok(c) => c,
@@ -384,7 +384,7 @@ impl SessionManager {
         let locked = self.inner.lock().await;
         (
           locked.warm_pool.contains_key(&base_key),
-          locked.app_data_dir.join("profiles").join(&base_key.uuid),
+          crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&base_key.uuid),
         )
       };
       if !in_warm_pool {
@@ -551,7 +551,7 @@ impl SessionManager {
           let locked = self.inner.lock().await;
           (
             locked.warm_pool.contains_key(&base_key),
-            locked.app_data_dir.join("profiles").join(&base_key.uuid),
+            crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&base_key.uuid),
           )
         };
         if in_warm_pool {
@@ -733,7 +733,7 @@ impl SessionManager {
         .and_then(|c| c.thread_url.clone());
       (
         proxy,
-        locked.app_data_dir.join("profiles").join(&key.uuid),
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid),
         bound_thread,
       )
     };
@@ -966,7 +966,7 @@ impl SessionManager {
         .and_then(|c| c.thread_url.clone());
       (
         Self::resolve_account_effective_proxy(&locked.store, &acc)?,
-        locked.app_data_dir.join("profiles").join(&key.uuid),
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid),
         bound_thread_url,
         acc.auth_state == AuthState::Authenticated,
         acc.auth_updated_at_ms,
@@ -2479,7 +2479,7 @@ impl SessionManager {
   ) -> DirectOutcomeData {
     let dot_profile_dir = {
       let locked = mgr.inner.lock().await;
-      locked.app_data_dir.join("profiles").join(&target_key.uuid)
+      crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&target_key.uuid)
     };
     let cookie_header = match mgr
       .read_protocol_cookie_header_for_key(app_handle, target_key)
@@ -3051,6 +3051,9 @@ impl SessionManager {
             }
             crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
               mgr.invalidate_windows_protocol_cookie_cache(&base_account_key(&target_key));
+              if key.provider_id.is_muse() {
+                mgr.maybe_spawn_muse_auto_relogin(app_handle.clone(), key.uuid.clone());
+              }
               mgr
                 .update_direct_reply(
                   &app_handle,
@@ -3238,7 +3241,7 @@ impl SessionManager {
 
       let dot_profile_dir = {
         let locked = mgr.inner.lock().await;
-        locked.app_data_dir.join("profiles").join(&key.uuid)
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid)
       };
       let cookie_header = mgr
         .read_protocol_cookie_header_for_key(&app_handle, &key)

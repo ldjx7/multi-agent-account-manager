@@ -1,5 +1,25 @@
 use super::*;
 
+const KEEP_ALIVE_CHITCHAT_MESSAGES: &[&str] = &[
+  "今天是几号呀，星期几来着？",
+  "距离周末还有几天呀？",
+  "明天天气怎么样呀，要不要带伞？",
+  "最近有什么好玩的新闻吗？",
+  "随便聊聊呗，你今天过得怎么样？",
+  "讲个笑话听听呗～",
+  "今天适合吃点什么呢，有推荐吗？",
+  "本周有什么值得关注的大事吗？",
+  "现在几点了，是不是该休息一下了？",
+  "有什么新鲜事可以跟我分享一下吗？",
+  "最近有什么好看的电影或者剧推荐吗？",
+  "今天心情怎么样呀？",
+];
+
+fn pick_keep_alive_chitchat_message() -> &'static str {
+  let idx = (now_ms() as usize).wrapping_mul(2654435761) % KEEP_ALIVE_CHITCHAT_MESSAGES.len();
+  KEEP_ALIVE_CHITCHAT_MESSAGES[idx]
+}
+
 impl SessionManager {
   #[cfg(desktop)]
   #[cfg_attr(not(has_local_extensions), allow(dead_code))]
@@ -486,6 +506,101 @@ impl SessionManager {
     self.switch_account_internal(app, key, false).await
   }
 
+  pub async fn send_keep_alive_chitchat(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+  ) -> Result<bool, String> {
+    let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let key = AccountKey {
+      provider_id: provider_id.clone(),
+      uuid: uuid.clone(),
+    };
+
+    let (enabled, authed, use_native_direct, wv_label_opt, app_data_dir) = {
+      let locked = self.inner.lock().await;
+      let enabled = locked.store.settings.keep_alive_chitchat_enabled;
+      let acc_opt = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid);
+      let authed = acc_opt.is_some_and(|a| a.auth_state == AuthState::Authenticated);
+      let use_native_direct = acc_opt.is_some_and(Self::uses_native_direct_stage);
+      #[cfg(desktop)]
+      let wv_label_opt = locked.warm_pool.get(&key).map(|e| e.webview_label.clone());
+      #[cfg(not(desktop))]
+      let wv_label_opt: Option<String> = None;
+      (
+        enabled,
+        authed,
+        use_native_direct,
+        wv_label_opt,
+        locked.app_data_dir.clone(),
+      )
+    };
+
+    if !enabled || !authed {
+      return Ok(false);
+    }
+
+    let msg = pick_keep_alive_chitchat_message();
+    if use_native_direct {
+      if provider_id.is_cue()
+        || provider_id.is_muse()
+        || provider_id.is_hark()
+        || provider_id.is_xiaodou()
+        || provider_id.is_dot()
+        || provider_id.is_gemini()
+      {
+        self
+          .send_direct_message(app, provider_id.as_str(), &uuid, msg, None)
+          .await?;
+        return Ok(true);
+      }
+      return Ok(false);
+    }
+
+    #[cfg(desktop)]
+    {
+      let Some(wv_label) = wv_label_opt else {
+        return Ok(false);
+      };
+      let Some(wv) = app.get_webview(&wv_label) else {
+        return Ok(false);
+      };
+      let host = wv
+        .url()
+        .ok()
+        .and_then(|u| u.host_str().map(|s| s.to_string()))
+        .unwrap_or_default();
+      let adapter = crate::site_adapters::resolve_adapter_for_host(&app_data_dir, &host);
+      let job_id = format!("keepalive-{}", now_ms());
+      let send_js = build_group_send_js(&adapter, &job_id, msg);
+      for attempt in 0..10 {
+        let Some(res) = Self::eval_json_callback(&wv, &send_js).await else {
+          return Ok(false);
+        };
+        let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+        if ok {
+          return Ok(true);
+        }
+        let status_str = res.get("status").and_then(|v| v.as_str()).unwrap_or("error");
+        if status_str != "no_composer" || attempt == 9 {
+          return Ok(false);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+      }
+    }
+
+    #[cfg(not(desktop))]
+    let _ = app_data_dir;
+
+    Ok(false)
+  }
+
   #[cfg(desktop)]
   #[allow(dead_code)]
   pub(crate) async fn account_webview_label(&self, key: &AccountKey) -> Option<String> {
@@ -498,6 +613,7 @@ impl SessionManager {
     app: &AppHandle,
     raw_uuid: &str,
     raw_url: Option<String>,
+    auto_confirm: bool,
   ) -> Result<ManagerSnapshot, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的 Muse 账号 UUID".to_string())?;
     let target_raw = raw_url
@@ -558,6 +674,56 @@ impl SessionManager {
           let _ = wv.navigate(parsed.clone());
         }
       }
+    }
+    #[cfg(desktop)]
+    if auto_confirm {
+      let app_bg = app.clone();
+      let mgr_bg = Arc::clone(self);
+      let key_bg = key.clone();
+      tokio::spawn(async move {
+        const AUTO_CONFIRM_JS: &str = r#"(function(){
+          if (window.__maamMuseNetConfirmDone || window.__maamMuseNetConfirmRunning) return;
+          window.__maamMuseNetConfirmRunning = true;
+          var tries = 0;
+          var maxTries = 26;
+          var timer = setInterval(function(){
+            tries++;
+            if (tries > maxTries) {
+              clearInterval(timer);
+              window.__maamMuseNetConfirmRunning = false;
+              return;
+            }
+            var p = (location.pathname || '').toLowerCase();
+            if (p.indexOf('network') === -1 && p.indexOf('invite') === -1 && p.indexOf('connect') === -1 && p.indexOf('space') === -1) {
+              return;
+            }
+            var btns = Array.from(document.querySelectorAll('button, [role="button"], a[role="button"]'));
+            var re = /^(accept(\s+invite|\s*&\s*connect)?|connect|confirm|join(\s+space)?|接受(邀请)?|同意(互连|互联|连接)?|确认(连接|互连|加入)?|加入(空间)?)$/i;
+            for (var i = 0; i < btns.length; i++) {
+              var b = btns[i];
+              if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
+              var rect = b.getBoundingClientRect();
+              if (!rect || rect.width < 12 || rect.height < 12) continue;
+              var txt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
+              if (txt && re.test(txt)) {
+                window.__maamMuseNetConfirmDone = true;
+                b.click();
+                clearInterval(timer);
+                window.__maamMuseNetConfirmRunning = false;
+                return;
+              }
+            }
+          }, 700);
+        })();"#;
+        for delay_ms in [1500u64, 3500u64, 6000u64] {
+          tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+          if let Some(lbl) = mgr_bg.account_webview_label(&key_bg).await {
+            if let Some(wv) = app_bg.get_webview(&lbl) {
+              let _ = wv.eval(AUTO_CONFIRM_JS);
+            }
+          }
+        }
+      });
     }
     Ok(snap)
   }
@@ -693,7 +859,7 @@ impl SessionManager {
         }
         let active_key = locked.active_slot.as_ref().map(|s| s.account_key.clone());
         let auto_approve = locked.store.settings.auto_approve;
-        locked
+        let mut targets = locked
           .warm_pool
           .iter()
           .filter(|(k, entry)| {
@@ -704,8 +870,14 @@ impl SessionManager {
             if force {
               Self::resume_warm_entry_if_needed(app, v, auto_approve);
             }
-            (k.clone(), v.webview_label.clone(), v.view_instance_id)
+            (k.clone(), v.webview_label.clone(), v.view_instance_id, v.last_used_ms)
           })
+          .collect::<Vec<_>>();
+        // 冷却时间越长（上次活跃越久远）的账号优先保活
+        targets.sort_by_key(|(_, _, _, last_used_ms)| *last_used_ms);
+        targets
+          .into_iter()
+          .map(|(k, label, vid, _)| (k, label, vid))
           .collect::<Vec<_>>()
       };
 
@@ -2818,7 +2990,7 @@ impl SessionManager {
       let proxy_url = Self::resolve_account_effective_proxy(&locked.store, account)?;
       let timezone = account.timezone.clone();
       let uuid = Uuid::parse_str(&key.uuid).map_err(|err| format!("非法 UUID: {err}"))?;
-      let profile_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
+      let profile_dir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid);
       (proxy_url, timezone, uuid, profile_dir, pending_url.unwrap_or(spec.info.entry_url))
     };
     let uses_proxy = proxy_url.is_some();
@@ -3049,7 +3221,7 @@ impl SessionManager {
     is_cold_start: bool,
   ) -> Result<ManagerSnapshot, String> {
     let parsed_uuid = Uuid::parse_str(&account.uuid).map_err(|e| format!("非法 UUID: {e}"))?;
-    let profile_dir = app_data_dir.join("profiles").join(&account.uuid);
+    let profile_dir = crate::platform::resolve_profiles_dir(&app_data_dir).join(&account.uuid);
 
     #[cfg(windows)]
     if is_cold_start && !profile_dir.exists() {
@@ -3330,7 +3502,7 @@ impl SessionManager {
         if e.view_instance_id == view_instance_id {
           Some((
             e.webview_label.clone(),
-            locked.app_data_dir.join("profiles").join(&key.uuid),
+            crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid),
           ))
         } else {
           None
@@ -3540,7 +3712,7 @@ impl SessionManager {
     };
 
     let parsed_uuid = Uuid::parse_str(&account.uuid).map_err(|e| format!("非法 UUID: {e}"))?;
-    let profile_dir = app_data_dir.join("profiles").join(&account.uuid);
+    let profile_dir = crate::platform::resolve_profiles_dir(&app_data_dir).join(&account.uuid);
 
     #[cfg(windows)]
     std::fs::create_dir_all(&profile_dir).map_err(|e| format!("创建资料目录失败: {e}"))?;
@@ -4746,7 +4918,7 @@ impl SessionManager {
         .map(|u| u.to_string())
         .or_else(|| acc.proxy_url.clone())
         .unwrap_or_default();
-      let p_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
+      let p_dir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid);
       (proxy_str, p_dir)
     };
 
@@ -5503,7 +5675,7 @@ impl SessionManager {
     }
     let snap_opt = {
       let mut locked = self.inner.lock().await;
-      let pdir = locked.app_data_dir.join("profiles").join(&key.uuid);
+      let pdir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid);
       Self::clear_deferred_windows_cookies(&pdir);
       Self::apply_logged_out_state_locked(&mut locked, &key, view_instance_id)
     };
@@ -5518,6 +5690,10 @@ impl SessionManager {
       );
       self.emit_snapshot(app, &snap);
       self.check_and_alert_account_health(app, &key).await;
+      if key.provider_id.is_muse() {
+        let mgr = app.state::<Arc<SessionManager>>().inner().clone();
+        mgr.maybe_spawn_muse_auto_relogin(app.clone(), key.uuid.clone());
+      }
     }
   }
 
@@ -5872,7 +6048,7 @@ impl SessionManager {
       self.invalidate_sync_cookie_cache(&base_account_key(&key));
       let pdir = {
         let locked = self.inner.lock().await;
-        locked.app_data_dir.join("profiles").join(&key.uuid)
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid)
       };
       Self::clear_deferred_windows_cookies(&pdir);
     }
