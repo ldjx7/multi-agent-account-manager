@@ -670,6 +670,16 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         window.__maamApiEmail = clean;
       }
     };
+    const recordApiUserId = (raw) => {
+      if (raw === null || raw === undefined) return;
+      const clean = String(raw).trim();
+      if (!clean || clean.length < 4 || clean.length > 120) return;
+      if (/^(?:0+|null|undefined|anonymous|guest|unknown|true|false)$/i.test(clean)) return;
+      if (/\s/.test(clean)) return;
+      if (!window.__maamApiUserId) {
+        window.__maamApiUserId = clean;
+      }
+    };
     const recordApiName = (raw) => {
       if (typeof raw !== 'string') return;
       const clean = raw.replace(/\s+/g, ' ').trim();
@@ -1410,6 +1420,13 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
       for (const ek of EMAIL_KEYS) {
         if (typeof node[ek] === 'string' && node[ek].includes('@')) {
           recordApiEmail(node[ek]);
+        }
+      }
+      const UID_KEYS = ['abra_user_id', 'abraUserId', 'frl_account_id', 'frlAccountId', 'user_id', 'userId', 'viewer_id', 'viewerId'];
+      for (const uk of UID_KEYS) {
+        const uv = node[uk];
+        if (typeof uv === 'string' || typeof uv === 'number') {
+          recordApiUserId(uv);
         }
       }
       const hasUserHint =
@@ -2969,6 +2986,7 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
             let nfName = window.__maamNextFName || '';
             const badNameRe = /^(?:Meta|Muse|Hark|Button|Settings|Profile|Account|User|Avatar|Loading|Unknown|Hatch|Home|Chat|New Chat|Log in|Sign up|待登录账号|已登录账号|通用|设置)$/i;
             const keyedEmailRe = /\\?"(?:email|user_email|userEmail|contact_email|contactEmail|primary_email|primaryEmail|email_address|emailAddress|billing_email|billingEmail|customer_email|customerEmail|login_email|loginEmail|account_email|accountEmail|verified_email|verifiedEmail|display_label|displayLabel|contact_point|contactPoint)\\?"\s*:\s*\\?"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\\?"/g;
+            const keyedUidRe = /\\?"(?:abra_user_id|abraUserId|frl_account_id|frlAccountId|user_id|userId|viewer_id|viewerId)\\?"\s*:\s*\\?"([A-Za-z0-9_-]{6,80})\\?"/g;
             const keyedNameRe = /\\?"(?:display_name|displayName|full_name|fullName|preferred_username)\\?"\s*:\s*\\?"([^"\\]{2,60})\\?"/g;
             for (let i = 0; i < nfLen; i++) {
               const entry = self.__next_f[i];
@@ -2976,6 +2994,11 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
                 ? entry[1]
                 : (typeof entry === 'string' ? entry : '');
               if (!chunkStr) continue;
+              if (!window.__maamApiUserId && chunkStr.length < 180000 && /user_id|userId|abra_user_id|viewer_id/i.test(chunkStr)) {
+                const um = keyedUidRe.exec(chunkStr);
+                keyedUidRe.lastIndex = 0;
+                if (um && um[1]) recordApiUserId(um[1]);
+              }
               if (chunkStr.includes('@') && chunkStr.length < 180000) {
                 let km;
                 while ((km = keyedEmailRe.exec(chunkStr)) !== null) nfEmails.push(km[1]);
@@ -3063,6 +3086,7 @@ pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
       pageError: '',
       typed: typed || phone,
       email: foundEmail,
+      remoteUserId: (typeof window.__maamApiUserId === 'string' ? window.__maamApiUserId : '').trim(),
       displayName,
       avatar,
       quotaText: quota.text || '',

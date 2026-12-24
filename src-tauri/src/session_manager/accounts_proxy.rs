@@ -311,6 +311,7 @@ impl SessionManager {
         uuid: uuid.clone(),
         alias,
         account_email: None,
+        remote_user_id: None,
         group_name,
         created_at_ms: now_ms(),
         auto_alias,

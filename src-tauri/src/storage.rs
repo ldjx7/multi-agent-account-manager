@@ -1047,6 +1047,8 @@ pub struct AccountRecord {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub account_email: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub remote_user_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   pub group_name: Option<String>,
   pub created_at_ms: u64,
   #[serde(default)]
@@ -2341,6 +2343,13 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         .and_then(|v| v.as_str())
         .and_then(normalize_account_email)
         .or_else(|| normalize_account_email(&alias));
+      let remote_user_id = item_obj
+        .get("remoteUserId")
+        .or_else(|| item_obj.get("remote_user_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 120)
+        .map(ToString::to_string);
       let group_name = item_obj
         .get("groupName")
         .or_else(|| item_obj.get("group_name"))
@@ -2357,6 +2366,7 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         uuid,
         alias,
         account_email,
+        remote_user_id,
         group_name,
         created_at_ms,
         auto_alias,

@@ -4280,6 +4280,7 @@ default            192.168.1.1        UGScIg                en0
       uuid: "u_45".to_string(),
       alias: "A45".to_string(),
       account_email: None,
+      remote_user_id: None,
       group_name: None,
       created_at_ms: 0,
       auto_alias: false,

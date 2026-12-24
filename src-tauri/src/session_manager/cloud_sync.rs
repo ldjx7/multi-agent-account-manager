@@ -804,6 +804,13 @@ impl SessionManager {
           {
             existing.account_email = incoming.account_email.clone();
           }
+          if incoming.remote_user_id.is_some()
+            && (existing.remote_user_id.is_none()
+              || accept_cookie
+              || incoming.auth_updated_at_ms >= existing.auth_updated_at_ms)
+          {
+            existing.remote_user_id = incoming.remote_user_id.clone();
+          }
           let incoming_group = incoming
             .group_name
             .as_deref()

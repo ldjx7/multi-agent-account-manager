@@ -451,6 +451,7 @@ export interface AccountRecord {
   uuid: string;
   alias: string;
   accountEmail?: string | null;
+  remoteUserId?: string | null;
   groupName?: string | null;
   createdAtMs: number;
   autoAlias: boolean;

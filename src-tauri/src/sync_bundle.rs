@@ -2622,6 +2622,7 @@ mod tests {
         uuid: "11111111-1111-4111-8111-111111111111".to_string(),
         alias: "work@example.com".to_string(),
         account_email: None,
+        remote_user_id: None,
         group_name: None,
         created_at_ms: 1700000000000,
         auto_alias: false,

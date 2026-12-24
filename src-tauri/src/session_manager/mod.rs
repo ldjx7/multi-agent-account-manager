@@ -4808,6 +4808,7 @@ struct DesktopProbeResult {
   page_diag: String,
   typed: String,
   email: String,
+  remote_user_id: String,
   display_name: String,
   avatar: String,
   quota_text: String,

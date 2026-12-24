@@ -5293,6 +5293,7 @@ impl SessionManager {
               probe.quota_detail,
             )
             .await;
+          mgr.record_remote_user_id(&app, &key, &probe.remote_user_id).await;
           if just_authenticated || needs_cookie_check {
             let mgr_cookie = Arc::clone(&mgr);
             let app_cookie = app.clone();
@@ -5433,6 +5434,12 @@ impl SessionManager {
       .unwrap_or("")
       .trim()
       .to_string();
+    let remote_user_id = val
+      .get("remoteUserId")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_string();
     let display_name = val
       .get("displayName")
       .and_then(|v| v.as_str())
@@ -5477,6 +5484,7 @@ impl SessionManager {
       page_diag,
       typed,
       email,
+      remote_user_id,
       display_name,
       avatar,
       quota_text,
@@ -5485,6 +5493,41 @@ impl SessionManager {
       pending_hotkey,
       video_limit_hit,
     })
+  }
+
+  pub(super) async fn record_remote_user_id(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+    raw_user_id: &str,
+  ) {
+    let uid = raw_user_id.trim();
+    if uid.is_empty() {
+      return;
+    }
+    let snap_opt = {
+      let mut locked = self.inner.lock().await;
+      let Some(target) = locked
+        .store
+        .accounts
+        .iter_mut()
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+      else {
+        return;
+      };
+      if target.remote_user_id.as_deref() == Some(uid) {
+        return;
+      }
+      target.remote_user_id = Some(uid.to_string());
+      if locked.persist_metadata().is_ok() {
+        Some(Self::snapshot_from_locked(&locked))
+      } else {
+        None
+      }
+    };
+    if let Some(snap) = snap_opt {
+      self.emit_snapshot(app, &snap);
+    }
   }
 
   pub(super) fn is_view_instance_valid(locked: &InnerState, key: &AccountKey, view_instance_id: u64) -> bool {
