@@ -20,6 +20,11 @@ import {
   syncMuseAutoReloginConfigToBackend,
   triggerManualMuseRelogin,
 } from "./muse-auto-relogin";
+import {
+  bindMuseRelayEvents,
+  ensureMuseRelayPolling,
+  renderMuseRelaySection,
+} from "./muse-relay";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
   const raw = prov?.name ?? "";
@@ -13188,6 +13193,19 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         }
       </div>
       <div class="modal-hint">${tHtml("发送渠道与提示词自动保存在本地；点击「一键发送」后后台并发执行各账号回复。")}</div>
+      ${
+        !isMobile
+          ? renderMuseRelaySection(
+              (state.accounts || []).map((a) => ({
+                uuid: a.uuid,
+                alias: localizeAccountAlias(a.alias),
+                providerId: a.providerId,
+                authenticated: a.authState === "authenticated",
+              })),
+              escapeHtml
+            )
+          : ""
+      }
     `;
 
     const macPermsHtml =
@@ -23269,6 +23287,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     bindMultiGridEvents(buildMultiGridCallbacks());
     bindMuseAutoReloginSettingsEvents(
       (msg) => showInlineNotice(msg),
+      () => rerenderPreservingScroll()
+    );
+    bindMuseRelayEvents(
+      (msg) => showInlineNotice(msg),
+      () => rerenderPreservingScroll()
+    );
+    ensureMuseRelayPolling(
+      modal.kind === "settings" && modal.tab === "broadcast",
       () => rerenderPreservingScroll()
     );
     document.querySelectorAll<HTMLButtonElement>("[data-muse-relogin-uuid]").forEach((btn) => {

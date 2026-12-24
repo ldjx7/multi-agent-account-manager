@@ -20,6 +20,7 @@ mod protocol_gemini;
 mod protocol_hark;
 mod muse_auto_relogin;
 mod muse_node;
+mod muse_relay;
 mod protocol_muse;
 mod protocol_xiaodou;
 mod providers;
@@ -254,6 +255,67 @@ async fn relogin_muse_account(
   account_uuid: String,
 ) -> Result<crate::muse_auto_relogin::MuseReloginAttempt, String> {
   mgr.relogin_muse_account(&app, &account_uuid, true).await
+}
+
+#[tauri::command]
+async fn test_muse_mail_connection(
+  mgr: State<'_, Arc<SessionManager>>,
+  config: Option<crate::muse_auto_relogin::MuseAutoReloginConfig>,
+) -> Result<crate::muse_auto_relogin::MuseMailTestResult, String> {
+  Ok(mgr.test_muse_mail_connection(config).await)
+}
+
+#[tauri::command]
+async fn relogin_all_expired_muse_accounts(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<usize, String> {
+  mgr.relogin_all_expired_muse_accounts(&app).await
+}
+
+#[tauri::command]
+async fn start_muse_relay(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  topic: String,
+  participants: Vec<crate::muse_relay::RelayParticipantInput>,
+  max_rounds: Option<u32>,
+  per_turn_timeout_secs: Option<u64>,
+  attachment_paths: Option<Vec<String>>,
+) -> Result<crate::muse_relay::RelayRunStatus, String> {
+  mgr
+    .start_muse_relay(
+      &app,
+      topic,
+      participants,
+      max_rounds.unwrap_or(2),
+      per_turn_timeout_secs.unwrap_or(120),
+      attachment_paths.unwrap_or_default(),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn stop_muse_relay(
+  mgr: State<'_, Arc<SessionManager>>,
+  run_id: String,
+) -> Result<crate::muse_relay::RelayRunStatus, String> {
+  mgr.stop_muse_relay(&run_id)
+}
+
+#[tauri::command]
+async fn get_muse_relay_status(
+  mgr: State<'_, Arc<SessionManager>>,
+  run_id: String,
+) -> Result<crate::muse_relay::RelayRunStatus, String> {
+  mgr.get_muse_relay_status(&run_id)
+}
+
+#[tauri::command]
+async fn list_muse_relays(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<Vec<crate::muse_relay::RelayRunStatus>, String> {
+  Ok(mgr.list_muse_relays())
 }
 
 #[tauri::command]
@@ -4676,6 +4738,12 @@ pub fn run() {
       set_muse_auto_relogin_config,
       get_muse_auto_relogin_status,
       relogin_muse_account,
+      test_muse_mail_connection,
+      relogin_all_expired_muse_accounts,
+      start_muse_relay,
+      stop_muse_relay,
+      get_muse_relay_status,
+      list_muse_relays,
       rename_account,
       test_account_proxy,
       update_relay_proxy_settings,

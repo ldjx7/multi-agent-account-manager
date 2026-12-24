@@ -3175,6 +3175,11 @@ impl SessionManager {
 
     let mgr = crate::muse_auto_relogin::MuseAutoReloginManager::global();
     let cfg = mgr.try_begin(&uuid, manual)?;
+    let _permit = mgr
+      .semaphore()
+      .acquire_owned()
+      .await
+      .map_err(|_| "自动重登队列已关闭".to_string())?;
     let started = std::time::Instant::now();
 
     let res = crate::muse_auto_relogin::relogin_muse_via_protocol(
@@ -3231,6 +3236,92 @@ impl SessionManager {
 
     mgr.finish(attempt.clone());
     Ok(attempt)
+  }
+
+  pub async fn test_muse_mail_connection(
+    &self,
+    cfg: Option<crate::muse_auto_relogin::MuseAutoReloginConfig>,
+  ) -> crate::muse_auto_relogin::MuseMailTestResult {
+    let effective = cfg.unwrap_or_else(|| {
+      crate::muse_auto_relogin::MuseAutoReloginManager::global().get_config()
+    });
+    crate::muse_auto_relogin::test_mail_connection(&effective).await
+  }
+
+  pub async fn relogin_all_expired_muse_accounts(
+    self: &Arc<Self>,
+    app: &AppHandle,
+  ) -> Result<usize, String> {
+    let cfg = crate::muse_auto_relogin::MuseAutoReloginManager::global().get_config();
+    if !cfg.has_mail_credentials() {
+      return Err("未配置邮局取码凭据（请先保存管理员账号/Token/SSH 配置）".to_string());
+    }
+    let expired_uuids: Vec<String> = {
+      let locked = self.inner.lock().await;
+      locked
+        .store
+        .accounts
+        .iter()
+        .filter(|a| {
+          a.provider_id.is_muse()
+            && a.auth_state == AuthState::LoggedOut
+            && a
+              .account_email
+              .as_deref()
+              .and_then(crate::storage::normalize_account_email)
+              .or_else(|| crate::storage::normalize_account_email(&a.alias))
+              .is_some()
+        })
+        .map(|a| a.uuid.clone())
+        .collect()
+    };
+    let count = expired_uuids.len();
+    for uuid in expired_uuids {
+      let this = Arc::clone(self);
+      let app_cloned = app.clone();
+      tauri::async_runtime::spawn(async move {
+        let _ = this.relogin_muse_account(&app_cloned, &uuid, true).await;
+      });
+    }
+    Ok(count)
+  }
+
+  pub async fn start_muse_relay(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    topic: String,
+    participants: Vec<crate::muse_relay::RelayParticipantInput>,
+    max_rounds: u32,
+    per_turn_timeout_secs: u64,
+    attachment_paths: Vec<String>,
+  ) -> Result<crate::muse_relay::RelayRunStatus, String> {
+    crate::muse_relay::start_muse_relay(
+      app.clone(),
+      Arc::clone(self),
+      topic,
+      participants,
+      max_rounds,
+      per_turn_timeout_secs,
+      attachment_paths,
+    )
+    .await
+  }
+
+  pub fn stop_muse_relay(&self, run_id: &str) -> Result<crate::muse_relay::RelayRunStatus, String> {
+    crate::muse_relay::MuseRelayManager::global().stop(run_id)
+  }
+
+  pub fn get_muse_relay_status(
+    &self,
+    run_id: &str,
+  ) -> Result<crate::muse_relay::RelayRunStatus, String> {
+    crate::muse_relay::MuseRelayManager::global()
+      .get(run_id)
+      .ok_or_else(|| format!("未找到接力会话: {run_id}"))
+  }
+
+  pub fn list_muse_relays(&self) -> Vec<crate::muse_relay::RelayRunStatus> {
+    crate::muse_relay::MuseRelayManager::global().list()
   }
 
   pub fn maybe_spawn_muse_auto_relogin(self: &Arc<Self>, app: AppHandle, uuid: String) {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-test-muse-mail-connection"
+description = "Enables the test_muse_mail_connection command without any pre-configured scope."
+commands.allow = ["test_muse_mail_connection"]
+
+[[permission]]
+identifier = "deny-test-muse-mail-connection"
+description = "Denies the test_muse_mail_connection command without any pre-configured scope."
+commands.deny = ["test_muse_mail_connection"]

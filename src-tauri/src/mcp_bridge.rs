@@ -958,13 +958,110 @@ pub fn diehao_tools_to_mcp_list() -> Vec<Value> {
     }),
     json!({
       "name": "diehao_get_task",
-      "description": "根据 task_id 查询通过 diehao_start_task / diehao_ask_account / diehao_send_group 提交的任务状态、文本回复与已缓存媒体的绝对路径。",
+      "description": "根据 task_id 查询通过 diehao_start_task / diehao_ask_account / diehao_broadcast_muse / diehao_send_group 提交的任务状态、文本回复与已缓存媒体的绝对路径。",
       "inputSchema": {
         "type": "object",
         "properties": {
           "task_id": { "type": "string", "description": "任务 ID。" }
         },
         "required": ["task_id"]
+      }
+    }),
+    json!({
+      "name": "diehao_broadcast_muse",
+      "description": "向多个指定 Muse（或其他平台）账号并发群发同一任务。wait_mode=\"async\" 立即返回 task_ids 供 diehao_wait_tasks 零轮询监听；wait_mode=\"any\" 或 \"all\" 直接等待任意一个或全部完成/触发审批。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt": { "type": "string", "description": "群发给多个账号的提示词或任务描述。" },
+          "account_uuids": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "可选，指定目标账号 UUID 列表。"
+          },
+          "aliases": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "可选，按账号别名/昵称列表匹配。"
+          },
+          "provider_id": { "type": "string", "description": "可选，未指定账号时按平台自动筛选在线账号，默认 muse。" },
+          "limit": { "type": "number", "description": "可选，自动筛选账号的数量上限（默认 3，最大 20）。" },
+          "attachment_paths": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "可选，本地附件文件绝对路径列表（最多 6 个）。"
+          },
+          "wait_mode": {
+            "type": "string",
+            "enum": ["async", "any", "all"],
+            "description": "可选，async（默认，立即返回 task_ids）、any（任一完成或需审批即返回）、all（全部完成返回）。"
+          },
+          "timeout_secs": { "type": "number", "description": "可选，wait_mode 为 any/all 时的等待超时秒数（默认 120，范围 5~600）。" }
+        },
+        "required": ["prompt"]
+      }
+    }),
+    json!({
+      "name": "diehao_wait_tasks",
+      "description": "多任务零轮询异步事件汇聚器：同时监听多个 task_id，mode=\"any\" 时只要任一任务完成或触发审批（needs_approval）立即唤醒返回；mode=\"all\" 等待全部结束，并返回尚未完成的 pending_task_ids。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_ids": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "待监听的 task_id 列表。"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["any", "all"],
+            "description": "唤醒模式：any（默认，任一完成/审批即唤醒）或 all（全部完成）。"
+          },
+          "timeout_secs": { "type": "number", "description": "等待超时秒数（默认 120，范围 5~600）。" }
+        },
+        "required": ["task_ids"]
+      }
+    }),
+    json!({
+      "name": "diehao_relay_chat",
+      "description": "启动多个 Muse 账号之间的多轮接力协作对话（如 策划 → 审核 → 执行），自动将上一棒的回复与生成文件附件转发给下一棒。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic": { "type": "string", "description": "总任务主题或讨论议题。" },
+          "participants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "account_uuid": { "type": "string" },
+                "alias": { "type": "string" },
+                "role": { "type": "string" },
+                "system_hint": { "type": "string" }
+              }
+            },
+            "description": "参与接力的 2~6 个账号（支持 account_uuid 或 alias）及各自角色。"
+          },
+          "max_rounds": { "type": "number", "description": "接力轮次（1~5，默认 2）。" },
+          "per_turn_timeout_secs": { "type": "number", "description": "单棒超时秒数（20~300，默认 120）。" },
+          "attachment_paths": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "可选，初始附件绝对路径列表。"
+          },
+          "wait_until_done": { "type": "boolean", "description": "是否等待整场接力结束再返回（默认 false，立即返回 run_id）。" }
+        },
+        "required": ["topic", "participants"]
+      }
+    }),
+    json!({
+      "name": "diehao_get_relay_status",
+      "description": "查询指定多 Muse 接力对话（run_id）的实时进度、各轮次发言记录与最终总结；省略 run_id 时返回最近的接力会话列表。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": { "type": "string", "description": "可选，接力会话 ID。" }
+        }
       }
     }),
     json!({
@@ -1339,6 +1436,77 @@ async fn snapshot_task_result(
   })
 }
 
+async fn wait_for_mcp_tasks(
+  app: &AppHandle,
+  mgr: &SessionManager,
+  recs: &[LocalMcpTaskRecord],
+  mode: &str,
+  timeout_secs: u64,
+) -> Value {
+  let started = tokio::time::Instant::now();
+  let deadline = started + Duration::from_secs(timeout_secs);
+  let wait_all = mode == "all";
+  let mut completed_map: HashMap<String, Value> = HashMap::new();
+
+  loop {
+    for rec in recs {
+      if completed_map.contains_key(&rec.task_id) {
+        continue;
+      }
+      let cur = snapshot_task_result(app, mgr, rec).await;
+      let is_done = cur.get("done").and_then(|v| v.as_bool()).unwrap_or(false);
+      let status = cur
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+      let needs_action = status == "waiting_approval" || status == "needs_auth";
+      if is_done || needs_action {
+        let mut ev = cur;
+        if needs_action {
+          ev["event"] = json!(if status == "waiting_approval" {
+            "approval_required"
+          } else {
+            "needs_auth"
+          });
+          ev["requires_action"] = json!(true);
+        } else {
+          ev["event"] = json!("task_completed");
+          ev["requires_action"] = json!(false);
+        }
+        completed_map.insert(rec.task_id.clone(), ev);
+      }
+    }
+
+    let satisfied = if wait_all {
+      completed_map.len() >= recs.len()
+    } else {
+      !completed_map.is_empty()
+    };
+
+    if satisfied || tokio::time::Instant::now() >= deadline {
+      let events: Vec<Value> = recs
+        .iter()
+        .filter_map(|r| completed_map.get(&r.task_id).cloned())
+        .collect();
+      let pending_task_ids: Vec<String> = recs
+        .iter()
+        .filter(|r| !completed_map.contains_key(&r.task_id))
+        .map(|r| r.task_id.clone())
+        .collect();
+      return json!({
+        "ok": !events.is_empty(),
+        "mode": if wait_all { "all" } else { "any" },
+        "timed_out": !satisfied,
+        "events": events,
+        "pending_task_ids": pending_task_ids,
+        "elapsed_secs": ((started.elapsed().as_millis() as f64) / 1000.0 * 10.0).round() / 10.0,
+      });
+    }
+    tokio::time::sleep(Duration::from_millis(350)).await;
+  }
+}
+
 async fn execute_diehao_mcp_tool(
   app: &AppHandle,
   mgr: &Arc<SessionManager>,
@@ -1488,6 +1656,315 @@ async fn execute_diehao_mcp_tool(
         .cloned()
         .ok_or_else(|| format!("未找到任务「{task_id}」"))?;
       Ok(snapshot_task_result(app, mgr, &rec).await)
+    }
+    "diehao_broadcast_muse" => {
+      let prompt = args
+        .get("prompt")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "缺少必填参数 prompt".to_string())?;
+      let snap_before = mgr.get_snapshot().await;
+      let wanted_uuids: Vec<String> = args
+        .get("account_uuids")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+          arr
+            .iter()
+            .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string))
+            .collect()
+        })
+        .unwrap_or_default();
+      let wanted_aliases: Vec<String> = args
+        .get("aliases")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+          arr
+            .iter()
+            .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(|s| s.to_lowercase()))
+            .collect()
+        })
+        .unwrap_or_default();
+      let provider_filter = args
+        .get("provider_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("muse");
+      let limit = args
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(3)
+        .clamp(1, 20) as usize;
+
+      let mut targets = Vec::new();
+      if !wanted_uuids.is_empty() || !wanted_aliases.is_empty() {
+        for acc in &snap_before.accounts {
+          let hit_uuid = wanted_uuids.iter().any(|u| u == &acc.uuid);
+          let hit_alias = wanted_aliases
+            .iter()
+            .any(|al| acc.alias.trim().to_lowercase() == *al);
+          if hit_uuid || hit_alias {
+            targets.push(acc.clone());
+          }
+        }
+      } else {
+        for acc in &snap_before.accounts {
+          if acc.provider_id.as_str() == provider_filter
+            && acc.auth_state == crate::storage::AuthState::Authenticated
+          {
+            targets.push(acc.clone());
+            if targets.len() >= limit {
+              break;
+            }
+          }
+        }
+      }
+      if targets.is_empty() {
+        return Err("未找到符合条件的在线目标账号".to_string());
+      }
+
+      let attachments = load_local_attachments_for_mcp(args)?;
+      let mut submitted = Vec::new();
+      let mut submitted_recs = Vec::new();
+      let mut errors = Vec::new();
+
+      for acc in targets {
+        let pid = acc.provider_id.as_str().to_string();
+        let prev_ids: std::collections::HashSet<String> = snap_before
+          .cue_direct_chats
+          .iter()
+          .find(|c| {
+            c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == pid
+              && c.account_uuid == acc.uuid
+          })
+          .map(|c| c.messages.iter().map(|m| m.id.clone()).collect())
+          .unwrap_or_default();
+        match mgr
+          .send_direct_message(app, &pid, &acc.uuid, prompt, attachments.clone())
+          .await
+        {
+          Ok(snap_after) => {
+            if let Some(assistant_msg_id) = snap_after
+              .cue_direct_chats
+              .iter()
+              .find(|c| {
+                c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == pid
+                  && c.account_uuid == acc.uuid
+              })
+              .and_then(|c| {
+                c.messages
+                  .iter()
+                  .rev()
+                  .find(|m| m.role != "user" && !prev_ids.contains(&m.id))
+                  .or_else(|| c.messages.iter().rev().find(|m| m.role != "user"))
+                  .map(|m| m.id.clone())
+              })
+            {
+              let task_id = format!("mcp_{}", uuid::Uuid::new_v4().simple());
+              let rec = LocalMcpTaskRecord {
+                task_id: task_id.clone(),
+                kind: "direct".to_string(),
+                provider_id: pid.clone(),
+                account_uuid: acc.uuid.clone(),
+                account_alias: acc.alias.clone(),
+                group_id: String::new(),
+                user_msg_id: String::new(),
+                assistant_msg_id,
+                created_at_ms: now_epoch_ms(),
+              };
+              store_mcp_task(tasks, rec.clone()).await;
+              submitted_recs.push(rec);
+              submitted.push(json!({
+                "task_id": task_id,
+                "provider_id": pid,
+                "account_uuid": acc.uuid,
+                "alias": acc.alias,
+              }));
+            } else {
+              errors.push(json!({ "account_uuid": acc.uuid, "alias": acc.alias, "error": "未找到回复消息记录" }));
+            }
+          }
+          Err(e) => {
+            errors.push(json!({ "account_uuid": acc.uuid, "alias": acc.alias, "error": e }));
+          }
+        }
+      }
+
+      let wait_mode = args
+        .get("wait_mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("async")
+        .trim()
+        .to_ascii_lowercase();
+      if wait_mode == "async" || submitted_recs.is_empty() {
+        return Ok(json!({
+          "ok": !submitted.is_empty(),
+          "wait_mode": "async",
+          "count": submitted.len(),
+          "tasks": submitted,
+          "task_ids": submitted.iter().filter_map(|x| x.get("task_id").and_then(|v| v.as_str())).collect::<Vec<_>>(),
+          "errors": errors,
+        }));
+      }
+
+      let timeout_secs = args
+        .get("timeout_secs")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(120)
+        .clamp(5, 600);
+      let wait_res = wait_for_mcp_tasks(app, mgr, &submitted_recs, &wait_mode, timeout_secs).await;
+      Ok(json!({
+        "ok": true,
+        "wait_mode": wait_mode,
+        "count": submitted.len(),
+        "tasks": submitted,
+        "errors": errors,
+        "wait_result": wait_res,
+      }))
+    }
+    "diehao_wait_tasks" => {
+      let task_ids: Vec<String> = args
+        .get("task_ids")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+          arr
+            .iter()
+            .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string))
+            .collect()
+        })
+        .unwrap_or_default();
+      if task_ids.is_empty() {
+        return Err("缺少必填参数 task_ids（至少 1 个任务 ID）".to_string());
+      }
+      let mode = args
+        .get("mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("any")
+        .trim()
+        .to_ascii_lowercase();
+      let timeout_secs = args
+        .get("timeout_secs")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(120)
+        .clamp(5, 600);
+      let recs: Vec<LocalMcpTaskRecord> = {
+        let guard = tasks.lock().await;
+        task_ids
+          .iter()
+          .filter_map(|id| guard.get(id).cloned())
+          .collect()
+      };
+      if recs.is_empty() {
+        return Err("未找到任何匹配的 task_id".to_string());
+      }
+      Ok(wait_for_mcp_tasks(app, mgr, &recs, &mode, timeout_secs).await)
+    }
+    "diehao_relay_chat" => {
+      let topic = args
+        .get("topic")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "缺少必填参数 topic".to_string())?
+        .to_string();
+      let snap = mgr.get_snapshot().await;
+      let raw_parts = args
+        .get("participants")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "缺少必填参数 participants".to_string())?;
+      let mut participants = Vec::new();
+      for p in raw_parts {
+        let uuid_opt = p
+          .get("account_uuid")
+          .and_then(|v| v.as_str())
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+          .map(ToString::to_string);
+        let alias_opt = p
+          .get("alias")
+          .and_then(|v| v.as_str())
+          .map(str::trim)
+          .filter(|s| !s.is_empty());
+        let resolved_uuid = if let Some(u) = uuid_opt {
+          u
+        } else if let Some(al) = alias_opt {
+          snap
+            .accounts
+            .iter()
+            .find(|a| a.alias.trim().eq_ignore_ascii_case(al))
+            .map(|a| a.uuid.clone())
+            .ok_or_else(|| format!("未找到别名为「{al}」的账号"))?
+        } else {
+          return Err("每个 participant 必须提供 account_uuid 或 alias".to_string());
+        };
+        participants.push(crate::muse_relay::RelayParticipantInput {
+          account_uuid: resolved_uuid,
+          role: p.get("role").and_then(|v| v.as_str()).map(ToString::to_string),
+          system_hint: p.get("system_hint").and_then(|v| v.as_str()).map(ToString::to_string),
+        });
+      }
+      let max_rounds = args.get("max_rounds").and_then(|v| v.as_u64()).unwrap_or(2) as u32;
+      let per_turn_timeout = args
+        .get("per_turn_timeout_secs")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(120);
+      let attachment_paths: Vec<String> = args
+        .get("attachment_paths")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+          arr
+            .iter()
+            .filter_map(|x| x.as_str().map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string))
+            .collect()
+        })
+        .unwrap_or_default();
+      let wait_until_done = args
+        .get("wait_until_done")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+      let initial = crate::muse_relay::start_muse_relay(
+        app.clone(),
+        Arc::clone(mgr),
+        topic,
+        participants,
+        max_rounds,
+        per_turn_timeout,
+        attachment_paths,
+      )
+      .await?;
+
+      if !wait_until_done {
+        return serde_json::to_value(&initial).map_err(|e| format!("序列化失败: {e}"));
+      }
+
+      let deadline = tokio::time::Instant::now() + Duration::from_secs(600);
+      loop {
+        if let Some(cur) = crate::muse_relay::MuseRelayManager::global().get(&initial.run_id) {
+          if !cur.running || tokio::time::Instant::now() >= deadline {
+            return serde_json::to_value(&cur).map_err(|e| format!("序列化失败: {e}"));
+          }
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+      }
+    }
+    "diehao_get_relay_status" => {
+      let relay_mgr = crate::muse_relay::MuseRelayManager::global();
+      if let Some(run_id) = args
+        .get("run_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      {
+        let status = relay_mgr
+          .get(run_id)
+          .ok_or_else(|| format!("未找到接力会话: {run_id}"))?;
+        serde_json::to_value(&status).map_err(|e| format!("序列化失败: {e}"))
+      } else {
+        let list = relay_mgr.list();
+        Ok(json!({ "count": list.len(), "relays": list }))
+      }
     }
     "diehao_list_groups" => {
       let snap = mgr.get_snapshot().await;
@@ -2158,12 +2635,16 @@ mod tests {
   #[test]
   fn diehao_mcp_tools_list_and_account_sanitization() {
     let tools = diehao_tools_to_mcp_list();
-    assert_eq!(tools.len(), 12);
+    assert_eq!(tools.len(), 16);
     for expected in [
       "diehao_list_accounts",
       "diehao_ask_account",
       "diehao_start_task",
       "diehao_get_task",
+      "diehao_broadcast_muse",
+      "diehao_wait_tasks",
+      "diehao_relay_chat",
+      "diehao_get_relay_status",
       "diehao_list_groups",
       "diehao_send_group",
       "diehao_list_notes",

@@ -30,6 +30,14 @@ export interface MuseAutoReloginStatus {
   recent: MuseReloginAttempt[];
 }
 
+export interface MuseMailTestResult {
+  ok: boolean;
+  message: string;
+  adminMailboxes: number;
+  remoteTotpAccounts: number;
+  elapsedMs: number;
+}
+
 const STORAGE_KEY = "maam.museAutoRelogin.v1";
 
 let cachedStatus: MuseAutoReloginStatus = {
@@ -38,6 +46,10 @@ let cachedStatus: MuseAutoReloginStatus = {
   inFlightUuids: [],
   recent: [],
 };
+
+let mailTestFeedback = "";
+let mailTestBusy = false;
+let batchReloginBusy = false;
 
 const manualInFlight = new Set<string>();
 
@@ -242,10 +254,43 @@ export function renderMuseAutoReloginSettingsSection(escapeHtml: (s: string) => 
       </div>
       <div class="muse-relogin-actions">
         <button id="muse-relogin-save-btn" class="wx-pill-btn primary" type="button">保存自动重登配置</button>
+        <button id="muse-relogin-test-btn" class="wx-pill-btn" type="button" ${mailTestBusy ? "disabled" : ""}>${mailTestBusy ? "测试中..." : "测试邮局连接"}</button>
+        <button id="muse-relogin-batch-btn" class="wx-pill-btn" type="button" ${batchReloginBusy ? "disabled" : ""}>${batchReloginBusy ? "排队中..." : "一键重登全部失效 Muse"}</button>
+        <button id="muse-relogin-refresh-btn" class="wx-pill-btn" type="button">刷新日志${cachedStatus.inFlightUuids.length > 0 ? ` (${cachedStatus.inFlightUuids.length} 进行中)` : ""}</button>
       </div>
+      ${mailTestFeedback ? `<div class="field-hint">${escapeHtml(mailTestFeedback)}</div>` : ""}
       ${recentHtml}
     </div>
   `;
+}
+
+function readFormConfig(): MuseAutoReloginConfig {
+  const enabled = Boolean(document.querySelector<HTMLInputElement>("#muse-relogin-enabled")?.checked);
+  const mailApiBaseUrl = document.querySelector<HTMLInputElement>("#muse-relogin-api-url")?.value.trim() || "https://blog.ulife.vip/api";
+  const mailApiEmail = document.querySelector<HTMLInputElement>("#muse-relogin-api-email")?.value.trim() || "";
+  const mailApiPassword = document.querySelector<HTMLInputElement>("#muse-relogin-api-pass")?.value || "";
+  const mailApiToken = document.querySelector<HTMLInputElement>("#muse-relogin-api-token")?.value.trim() || "";
+  const sshHost = document.querySelector<HTMLInputElement>("#muse-relogin-ssh-host")?.value.trim() || "";
+  const otpTimeoutSecs = Math.max(
+    15,
+    Math.min(120, Number(document.querySelector<HTMLInputElement>("#muse-relogin-otp-timeout")?.value) || 50)
+  );
+  const cooldownSecs = Math.max(
+    60,
+    Math.min(86400, Number(document.querySelector<HTMLInputElement>("#muse-relogin-cooldown")?.value) || 1800)
+  );
+  const totpRaw = document.querySelector<HTMLTextAreaElement>("#muse-relogin-totp-secrets")?.value || "";
+  return {
+    enabled,
+    mailApiBaseUrl,
+    mailApiEmail,
+    mailApiPassword,
+    mailApiToken,
+    sshHost,
+    otpTimeoutSecs,
+    cooldownSecs,
+    totpSecrets: parseTotpSecretsText(totpRaw),
+  };
 }
 
 export function bindMuseAutoReloginSettingsEvents(
@@ -253,40 +298,62 @@ export function bindMuseAutoReloginSettingsEvents(
   onRerender: () => void
 ): void {
   document.querySelector("#muse-relogin-save-btn")?.addEventListener("click", async () => {
-    const enabled = Boolean(document.querySelector<HTMLInputElement>("#muse-relogin-enabled")?.checked);
-    const mailApiBaseUrl = document.querySelector<HTMLInputElement>("#muse-relogin-api-url")?.value.trim() || "https://blog.ulife.vip/api";
-    const mailApiEmail = document.querySelector<HTMLInputElement>("#muse-relogin-api-email")?.value.trim() || "";
-    const mailApiPassword = document.querySelector<HTMLInputElement>("#muse-relogin-api-pass")?.value || "";
-    const mailApiToken = document.querySelector<HTMLInputElement>("#muse-relogin-api-token")?.value.trim() || "";
-    const sshHost = document.querySelector<HTMLInputElement>("#muse-relogin-ssh-host")?.value.trim() || "";
-    const otpTimeoutSecs = Math.max(
-      15,
-      Math.min(120, Number(document.querySelector<HTMLInputElement>("#muse-relogin-otp-timeout")?.value) || 50)
-    );
-    const cooldownSecs = Math.max(
-      60,
-      Math.min(86400, Number(document.querySelector<HTMLInputElement>("#muse-relogin-cooldown")?.value) || 1800)
-    );
-    const totpRaw = document.querySelector<HTMLTextAreaElement>("#muse-relogin-totp-secrets")?.value || "";
-    const cfg: MuseAutoReloginConfig = {
-      enabled,
-      mailApiBaseUrl,
-      mailApiEmail,
-      mailApiPassword,
-      mailApiToken,
-      sshHost,
-      otpTimeoutSecs,
-      cooldownSecs,
-      totpSecrets: parseTotpSecretsText(totpRaw),
-    };
+    const cfg = readFormConfig();
     saveMuseAutoReloginConfig(cfg);
     await syncMuseAutoReloginConfigToBackend(cfg);
     const totpCount = Object.keys(cfg.totpSecrets).length;
     onNotice(
       cfg.enabled
-        ? `Muse 自动重登已启用（已配置 ${totpCount} 个 2FA 密钥）`
+        ? `Muse 自动重登已启用（已配置 ${totpCount} 个本地 2FA 密钥）`
         : "Muse 自动重登配置已保存（当前未启用）"
     );
+    onRerender();
+  });
+
+  document.querySelector("#muse-relogin-test-btn")?.addEventListener("click", async () => {
+    if (mailTestBusy) return;
+    const cfg = readFormConfig();
+    mailTestBusy = true;
+    mailTestFeedback = "正在测试邮局 API / 2FA 连通性...";
+    onRerender();
+    try {
+      const res = await invoke<MuseMailTestResult>("test_muse_mail_connection", { config: cfg });
+      mailTestFeedback = `${res.ok ? "✅" : "❌"} ${res.message}（${res.elapsedMs}ms）`;
+      onNotice(mailTestFeedback);
+    } catch (err) {
+      mailTestFeedback = `❌ 测试失败：${String(err)}`;
+      onNotice(mailTestFeedback);
+    } finally {
+      mailTestBusy = false;
+      onRerender();
+    }
+  });
+
+  document.querySelector("#muse-relogin-batch-btn")?.addEventListener("click", async () => {
+    if (batchReloginBusy) return;
+    const cfg = readFormConfig();
+    saveMuseAutoReloginConfig(cfg);
+    await syncMuseAutoReloginConfigToBackend(cfg);
+    batchReloginBusy = true;
+    onRerender();
+    try {
+      const queued = await invoke<number>("relogin_all_expired_muse_accounts");
+      await refreshMuseAutoReloginStatus();
+      onNotice(
+        queued > 0
+          ? `已将 ${queued} 个已失效 Muse 账号加入自动重登队列（最大并发 2，后台排队执行）`
+          : "当前没有需要重登的已失效 Muse 账号（需已绑定邮箱）"
+      );
+    } catch (err) {
+      onNotice(`批量重登启动失败：${String(err)}`);
+    } finally {
+      batchReloginBusy = false;
+      onRerender();
+    }
+  });
+
+  document.querySelector("#muse-relogin-refresh-btn")?.addEventListener("click", async () => {
+    await refreshMuseAutoReloginStatus();
     onRerender();
   });
 }

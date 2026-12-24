@@ -22,7 +22,39 @@ use uuid::Uuid;
 
 const MUSE_ORIGIN: &str = "https://muse.ai";
 const AUTH_META_BOOTSTRAP: &str = "https://auth.meta.com/hatch/session/bootstrap/";
-const DEFAULT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const MAX_CONCURRENT_RELOGINS: usize = 2;
+
+#[derive(Debug, Clone, Copy)]
+struct BrowserProfile {
+  ua: &'static str,
+  sec_ch_ua: &'static str,
+}
+
+const BROWSER_PROFILES: &[BrowserProfile] = &[
+  BrowserProfile {
+    ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
+    sec_ch_ua: "\"Not(A:Brand\";v=\"99\", \"Google Chrome\";v=\"133\", \"Chromium\";v=\"133\"",
+  },
+  BrowserProfile {
+    ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+    sec_ch_ua: "\"Chromium\";v=\"134\", \"Not:A-Brand\";v=\"24\", \"Google Chrome\";v=\"134\"",
+  },
+  BrowserProfile {
+    ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
+    sec_ch_ua: "\"Google Chrome\";v=\"135\", \"Not-A.Brand\";v=\"8\", \"Chromium\";v=\"135\"",
+  },
+  BrowserProfile {
+    ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+    sec_ch_ua: "\"Chromium\";v=\"136\", \"Google Chrome\";v=\"136\", \"Not.A/Brand\";v=\"99\"",
+  },
+];
+
+fn select_browser_profile(account_uuid: &str) -> BrowserProfile {
+  let hash = account_uuid
+    .bytes()
+    .fold(0usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
+  BROWSER_PROFILES[hash % BROWSER_PROFILES.len()]
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -142,10 +174,13 @@ struct ReloginRuntimeState {
   in_flight: HashSet<String>,
   last_attempt_at: HashMap<String, Instant>,
   recent: Vec<MuseReloginAttempt>,
+  cached_mail_token: String,
+  cached_mail_channels: Option<(Instant, HashMap<String, String>)>,
 }
 
 pub struct MuseAutoReloginManager {
   inner: Mutex<ReloginRuntimeState>,
+  semaphore: Arc<tokio::sync::Semaphore>,
 }
 
 impl MuseAutoReloginManager {
@@ -158,15 +193,45 @@ impl MuseAutoReloginManager {
           in_flight: HashSet::new(),
           last_attempt_at: HashMap::new(),
           recent: Vec::new(),
+          cached_mail_token: String::new(),
+          cached_mail_channels: None,
         }),
+        semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_RELOGINS)),
       })
     })
+  }
+
+  pub fn semaphore(&self) -> Arc<tokio::sync::Semaphore> {
+    Arc::clone(&self.semaphore)
   }
 
   pub fn set_config(&self, cfg: MuseAutoReloginConfig) -> MuseAutoReloginStatus {
     let mut locked = self.inner.lock().unwrap();
     locked.config = cfg.sanitized();
+    locked.cached_mail_token = locked.config.mail_api_token.clone();
+    locked.cached_mail_channels = None;
     Self::status_from_locked(&locked)
+  }
+
+  fn get_cached_token(&self) -> String {
+    self.inner.lock().unwrap().cached_mail_token.clone()
+  }
+
+  fn set_cached_token(&self, token: String) {
+    self.inner.lock().unwrap().cached_mail_token = token;
+  }
+
+  fn get_cached_mail_channel(&self, email_low: &str) -> Option<String> {
+    let locked = self.inner.lock().unwrap();
+    let (ts, map) = locked.cached_mail_channels.as_ref()?;
+    if ts.elapsed() > Duration::from_secs(600) {
+      return None;
+    }
+    map.get(email_low).cloned()
+  }
+
+  fn set_cached_mail_channels(&self, map: HashMap<String, String>) {
+    self.inner.lock().unwrap().cached_mail_channels = Some((Instant::now(), map));
   }
 
   pub fn get_config(&self) -> MuseAutoReloginConfig {
@@ -230,6 +295,63 @@ fn now_unix_secs() -> u64 {
     .duration_since(UNIX_EPOCH)
     .map(|d| d.as_secs())
     .unwrap_or(0)
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+  let y = year - if month <= 2 { 1 } else { 0 };
+  let era = if y >= 0 { y } else { y - 399 } / 400;
+  let yoe = (y - era * 400) as u32;
+  let m = month;
+  let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  era * 146097 + doe as i64 - 719468
+}
+
+/// Parse RFC 1123 / RFC 850 HTTP `Expires` date string (e.g. `Wed, 21 Oct 2027 07:28:00 GMT`) into Unix seconds.
+pub fn parse_http_date_to_unix(raw: &str) -> Option<i64> {
+  let cleaned = raw
+    .split_once(',')
+    .map(|(_, rest)| rest.trim())
+    .unwrap_or_else(|| raw.trim());
+  let tokens: Vec<&str> = cleaned
+    .split(|c: char| c.is_whitespace() || c == '-')
+    .filter(|s| !s.is_empty())
+    .collect();
+  if tokens.len() < 4 {
+    return None;
+  }
+  let day: u32 = tokens[0].parse().ok()?;
+  let month: u32 = match tokens[1].to_ascii_lowercase().as_str() {
+    "jan" => 1,
+    "feb" => 2,
+    "mar" => 3,
+    "apr" => 4,
+    "may" => 5,
+    "jun" => 6,
+    "jul" => 7,
+    "aug" => 8,
+    "sep" => 9,
+    "oct" => 10,
+    "nov" => 11,
+    "dec" => 12,
+    _ => return None,
+  };
+  let mut year: i64 = tokens[2].parse().ok()?;
+  if year < 100 {
+    year += 2000;
+  }
+  let time_parts: Vec<&str> = tokens[3].split(':').collect();
+  if time_parts.len() != 3 {
+    return None;
+  }
+  let hour: i64 = time_parts[0].parse().ok()?;
+  let min: i64 = time_parts[1].parse().ok()?;
+  let sec: i64 = time_parts[2].parse().ok()?;
+  if !(1..=31).contains(&day) || !(0..=23).contains(&hour) || !(0..=59).contains(&min) || !(0..=60).contains(&sec) {
+    return None;
+  }
+  let days = days_from_civil(year, month, day);
+  Some(days * 86_400 + hour * 3600 + min * 60 + sec)
 }
 
 #[derive(Debug, Clone)]
@@ -308,6 +430,17 @@ impl SimpleCookieJar {
               }
             }
           }
+          "expires" => {
+            if expires.is_none() {
+              if let Some(ts) = parse_http_date_to_unix(av) {
+                if ts <= now_unix_secs() as i64 {
+                  delete = true;
+                } else {
+                  expires = Some(ts);
+                }
+              }
+            }
+          }
           _ => {}
         }
       } else {
@@ -351,8 +484,14 @@ impl SimpleCookieJar {
     let host = url.host_str()?;
     let req_path = url.path();
     let is_https = url.scheme() == "https";
+    let now = now_unix_secs() as i64;
     let mut pairs: Vec<String> = Vec::new();
     for entry in self.entries.values() {
+      if let Some(exp) = entry.expires {
+        if exp <= now {
+          continue;
+        }
+      }
       if entry.secure && !is_https {
         continue;
       }
@@ -633,7 +772,6 @@ impl MailboxChannel {
 struct UlifeMailClient {
   http: reqwest::Client,
   cfg: MuseAutoReloginConfig,
-  token: Mutex<String>,
 }
 
 impl UlifeMailClient {
@@ -643,12 +781,7 @@ impl UlifeMailClient {
       .timeout(Duration::from_secs(15))
       .build()
       .map_err(|e| format!("初始化邮局 HTTP 客户端失败: {e}"))?;
-    let initial = cfg.mail_api_token.clone();
-    Ok(Self {
-      http,
-      cfg,
-      token: Mutex::new(initial),
-    })
+    Ok(Self { http, cfg })
   }
 
   async fn fetch_token_via_ssh(&self) -> Result<String, String> {
@@ -720,10 +853,15 @@ impl UlifeMailClient {
   }
 
   async fn ensure_token(&self, force_refresh: bool) -> Result<String, String> {
+    let mgr = MuseAutoReloginManager::global();
     if !force_refresh {
-      let existing = self.token.lock().unwrap().clone();
+      let existing = mgr.get_cached_token();
       if !existing.is_empty() {
         return Ok(existing);
+      }
+      if !self.cfg.mail_api_token.is_empty() {
+        mgr.set_cached_token(self.cfg.mail_api_token.clone());
+        return Ok(self.cfg.mail_api_token.clone());
       }
     }
     let next = if !self.cfg.mail_api_email.is_empty() && !self.cfg.mail_api_password.is_empty() {
@@ -753,13 +891,15 @@ impl UlifeMailClient {
         .to_string()
     } else if !self.cfg.ssh_host.is_empty() {
       self.fetch_token_via_ssh().await?
+    } else if !self.cfg.mail_api_token.is_empty() {
+      self.cfg.mail_api_token.clone()
     } else {
       return Err("未配置邮局 API 凭据或 SSH 主机".to_string());
     };
     if next.is_empty() {
       return Err("邮局 API 未返回 accessToken".to_string());
     }
-    *self.token.lock().unwrap() = next.clone();
+    mgr.set_cached_token(next.clone());
     Ok(next)
   }
 
@@ -794,6 +934,10 @@ impl UlifeMailClient {
 
   async fn resolve_channel(&self, email: &str) -> MailboxChannel {
     let target_low = email.trim().to_ascii_lowercase();
+    let mgr = MuseAutoReloginManager::global();
+    if let Some(id) = mgr.get_cached_mail_channel(&target_low) {
+      return MailboxChannel::AdminMailAccount { mailbox_id: id };
+    }
     if let Ok(data) = self.get_json("/mail/groups").await {
       let groups = data
         .as_array()
@@ -801,6 +945,7 @@ impl UlifeMailClient {
         .or_else(|| data.get("items").and_then(|v| v.as_array()))
         .or_else(|| data.get("data").and_then(|v| v.as_array()));
       if let Some(groups_arr) = groups {
+        let mut map = HashMap::new();
         for g in groups_arr {
           if let Some(mbs) = g.get("mailboxes").and_then(|v| v.as_array()) {
             for mb in mbs {
@@ -810,15 +955,18 @@ impl UlifeMailClient {
                 .unwrap_or("")
                 .trim()
                 .to_ascii_lowercase();
-              if mb_email == target_low {
+              if !mb_email.is_empty() {
                 if let Some(id) = mb.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-                  return MailboxChannel::AdminMailAccount {
-                    mailbox_id: id.to_string(),
-                  };
+                  map.insert(mb_email, id.to_string());
                 }
               }
             }
           }
+        }
+        let matched = map.get(&target_low).cloned();
+        mgr.set_cached_mail_channels(map);
+        if let Some(id) = matched {
+          return MailboxChannel::AdminMailAccount { mailbox_id: id };
         }
       }
     }
@@ -860,38 +1008,47 @@ impl UlifeMailClient {
   async fn snapshot_uids(&self, channel: &MailboxChannel) -> HashSet<String> {
     let mut out = HashSet::new();
     let path = channel.list_path();
-    if let Ok(data) = self.get_json(&path).await {
-      let items = data
-        .get("messages")
-        .or_else(|| data.get("items"))
-        .or_else(|| data.get("data"))
-        .and_then(|v| v.as_array())
-        .or_else(|| data.as_array());
-      if let Some(arr) = items {
-        for it in arr {
-          if let Some(uid) = it
-            .get("uid")
-            .or_else(|| it.get("id"))
-            .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string())))
-          {
-            if !uid.is_empty() {
-              out.insert(uid);
+    for attempt in 0..2 {
+      if let Ok(data) = self.get_json(&path).await {
+        let items = data
+          .get("messages")
+          .or_else(|| data.get("items"))
+          .or_else(|| data.get("data"))
+          .and_then(|v| v.as_array())
+          .or_else(|| data.as_array());
+        if let Some(arr) = items {
+          for it in arr {
+            if let Some(uid) = it
+              .get("uid")
+              .or_else(|| it.get("id"))
+              .and_then(|v| {
+                v.as_str()
+                  .map(str::to_string)
+                  .or_else(|| v.as_i64().map(|n| n.to_string()))
+              })
+            {
+              if !uid.is_empty() {
+                out.insert(uid);
+              }
             }
           }
+          break;
         }
+      }
+      if attempt == 0 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
       }
     }
     out
   }
 
+  /// Wait for a new 6-digit OTP email not in `checked`, returning `(otp_code, matched_uid)`.
   async fn wait_for_otp(
     &self,
     channel: &MailboxChannel,
-    ignore_uids: &HashSet<String>,
-    timeout_secs: u64,
-  ) -> Option<String> {
-    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
-    let mut checked = ignore_uids.clone();
+    checked: &mut HashSet<String>,
+    deadline: Instant,
+  ) -> Option<(String, String)> {
     let list_path = channel.list_path();
 
     while Instant::now() < deadline {
@@ -907,7 +1064,11 @@ impl UlifeMailClient {
             let Some(uid) = it
               .get("uid")
               .or_else(|| it.get("id"))
-              .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string())))
+              .and_then(|v| {
+                v.as_str()
+                  .map(str::to_string)
+                  .or_else(|| v.as_i64().map(|n| n.to_string()))
+              })
             else {
               continue;
             };
@@ -926,7 +1087,8 @@ impl UlifeMailClient {
               continue;
             }
             if let Some(code) = extract_otp(subj) {
-              return Some(code);
+              checked.insert(uid.clone());
+              return Some((code, uid));
             }
             let detail_path = channel.detail_path(&uid);
             if let Ok(detail) = self.get_json(&detail_path).await {
@@ -939,7 +1101,8 @@ impl UlifeMailClient {
               }
               let plain = strip_html_tags(&joined);
               if let Some(code) = extract_otp(&plain) {
-                return Some(code);
+                checked.insert(uid.clone());
+                return Some((code, uid));
               }
             }
             checked.insert(uid);
@@ -949,6 +1112,98 @@ impl UlifeMailClient {
       tokio::time::sleep(Duration::from_millis(1500)).await;
     }
     None
+  }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MuseMailTestResult {
+  pub ok: bool,
+  pub message: String,
+  pub admin_mailboxes: usize,
+  pub remote_totp_accounts: usize,
+  pub elapsed_ms: u64,
+}
+
+pub async fn test_mail_connection(cfg: &MuseAutoReloginConfig) -> MuseMailTestResult {
+  let started = Instant::now();
+  let clean = cfg.clone().sanitized();
+  if !clean.has_mail_credentials() {
+    return MuseMailTestResult {
+      ok: false,
+      message: "未配置邮局凭据（请填写管理员邮箱+密码、Bearer Token 或 SSH 主机）".to_string(),
+      admin_mailboxes: 0,
+      remote_totp_accounts: 0,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+    };
+  }
+  let mail = match UlifeMailClient::new(clean) {
+    Ok(m) => m,
+    Err(e) => {
+      return MuseMailTestResult {
+        ok: false,
+        message: e,
+        admin_mailboxes: 0,
+        remote_totp_accounts: 0,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+      };
+    }
+  };
+  if let Err(e) = mail.ensure_token(true).await {
+    return MuseMailTestResult {
+      ok: false,
+      message: e,
+      admin_mailboxes: 0,
+      remote_totp_accounts: 0,
+      elapsed_ms: started.elapsed().as_millis() as u64,
+    };
+  }
+
+  let mut admin_mailboxes = 0usize;
+  if let Ok(data) = mail.get_json("/mail/groups").await {
+    let groups = data
+      .as_array()
+      .or_else(|| data.get("groups").and_then(|v| v.as_array()))
+      .or_else(|| data.get("items").and_then(|v| v.as_array()))
+      .or_else(|| data.get("data").and_then(|v| v.as_array()));
+    if let Some(arr) = groups {
+      for g in arr {
+        if let Some(mbs) = g.get("mailboxes").and_then(|v| v.as_array()) {
+          admin_mailboxes += mbs.len();
+        }
+      }
+    }
+  }
+
+  let mut remote_totp_accounts = 0usize;
+  if let Ok(data) = mail.get_json("/muse-accounts").await {
+    let arr = data
+      .as_array()
+      .or_else(|| data.get("accounts").and_then(|v| v.as_array()))
+      .or_else(|| data.get("items").and_then(|v| v.as_array()))
+      .or_else(|| data.get("data").and_then(|v| v.as_array()));
+    if let Some(list) = arr {
+      remote_totp_accounts = list
+        .iter()
+        .filter(|acc| {
+          acc
+            .get("totpCode")
+            .or_else(|| acc.get("totp_code"))
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| s.trim().len() == 6)
+        })
+        .count();
+    }
+  }
+
+  MuseMailTestResult {
+    ok: true,
+    message: format!(
+      "邮局连接成功（识别到 {admin_mailboxes} 个第三方托管邮箱，{remote_totp_accounts} 个云端 2FA 账号）"
+    ),
+    admin_mailboxes,
+    remote_totp_accounts,
+    elapsed_ms: started.elapsed().as_millis() as u64,
   }
 }
 
@@ -966,13 +1221,36 @@ fn build_relogin_http_client(proxy_url: Option<&str>) -> Result<reqwest::Client,
     .map_err(|e| format!("初始化重登 HTTP 客户端失败: {e}"))
 }
 
-fn base_muse_headers() -> HeaderMap {
+fn base_muse_headers(profile: BrowserProfile) -> HeaderMap {
   let mut h = HeaderMap::new();
-  h.insert(USER_AGENT, HeaderValue::from_static(DEFAULT_UA));
+  h.insert(USER_AGENT, HeaderValue::from_static(profile.ua));
   h.insert("Accept", HeaderValue::from_static("application/json, text/plain, */*"));
   h.insert("Accept-Language", HeaderValue::from_static("en-US,en;q=0.9"));
   h.insert("Origin", HeaderValue::from_static(MUSE_ORIGIN));
   h.insert("Referer", HeaderValue::from_static("https://muse.ai/"));
+  h.insert("sec-ch-ua", HeaderValue::from_static(profile.sec_ch_ua));
+  h.insert("sec-ch-ua-mobile", HeaderValue::from_static("?0"));
+  h.insert("sec-ch-ua-platform", HeaderValue::from_static("\"Windows\""));
+  h.insert("Sec-Fetch-Site", HeaderValue::from_static("same-origin"));
+  h.insert("Sec-Fetch-Mode", HeaderValue::from_static("cors"));
+  h.insert("Sec-Fetch-Dest", HeaderValue::from_static("empty"));
+  h
+}
+
+fn nav_headers(profile: BrowserProfile, sec_fetch_site: &'static str) -> HeaderMap {
+  let mut h = HeaderMap::new();
+  h.insert(USER_AGENT, HeaderValue::from_static(profile.ua));
+  h.insert(
+    "Accept",
+    HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+  );
+  h.insert("Accept-Language", HeaderValue::from_static("en-US,en;q=0.9"));
+  h.insert("sec-ch-ua", HeaderValue::from_static(profile.sec_ch_ua));
+  h.insert("sec-ch-ua-mobile", HeaderValue::from_static("?0"));
+  h.insert("sec-ch-ua-platform", HeaderValue::from_static("\"Windows\""));
+  h.insert("Sec-Fetch-Site", HeaderValue::from_static(sec_fetch_site));
+  h.insert("Sec-Fetch-Mode", HeaderValue::from_static("navigate"));
+  h.insert("Sec-Fetch-Dest", HeaderValue::from_static("document"));
   h
 }
 
@@ -1018,19 +1296,17 @@ pub async fn relogin_muse_via_protocol(
   let mail = UlifeMailClient::new(cfg.clone())
     .map_err(|e| ("mail_client_error".to_string(), e))?;
   let mut jar = SimpleCookieJar::default();
+  let profile = select_browser_profile(account_uuid);
   let waterfall_id = Uuid::new_v4().to_string();
   let region = region_from_hint(proxy_node_hint);
 
   // 1. Warm up base cookies
-  let mut home_headers = HeaderMap::new();
-  home_headers.insert(USER_AGENT, HeaderValue::from_static(DEFAULT_UA));
-  home_headers.insert("Accept", HeaderValue::from_static("text/html,application/xhtml+xml,*/*;q=0.8"));
   let _ = send_with_jar(
     &client,
     &mut jar,
     reqwest::Method::GET,
     &format!("{MUSE_ORIGIN}/"),
-    home_headers,
+    nav_headers(profile, "none"),
     None,
   )
   .await;
@@ -1039,13 +1315,13 @@ pub async fn relogin_muse_via_protocol(
     &mut jar,
     reqwest::Method::GET,
     &format!("{MUSE_ORIGIN}/api/consent/status"),
-    base_muse_headers(),
+    base_muse_headers(profile),
     None,
   )
   .await;
 
   // 2. Restart to acquire csrf_token
-  let mut restart_headers = base_muse_headers();
+  let mut restart_headers = base_muse_headers(profile);
   restart_headers.insert("Content-Type", HeaderValue::from_static("application/json"));
   if let Ok(hv) = HeaderValue::from_str(&waterfall_id) {
     restart_headers.insert("X-Hatch-Waterfall-Id", hv);
@@ -1080,7 +1356,7 @@ pub async fn relogin_muse_via_protocol(
     ));
   }
 
-  let mut native_headers = base_muse_headers();
+  let mut native_headers = base_muse_headers(profile);
   native_headers.insert("Content-Type", HeaderValue::from_static("application/json"));
   if let Ok(hv) = HeaderValue::from_str(&csrf_token) {
     native_headers.insert("X-Hatch-CSRF-Token", hv);
@@ -1095,7 +1371,7 @@ pub async fn relogin_muse_via_protocol(
 
   // 3. Resolve mailbox channel (/admin/mail for QQ/163/etc., or /admin/mailboxes for ulife.vip), snapshot UIDs, then send OTP
   let mail_channel = mail.resolve_channel(email).await;
-  let ignore_uids = mail.snapshot_uids(&mail_channel).await;
+  let mut checked_uids = mail.snapshot_uids(&mail_channel).await;
   let send_body = serde_json::to_vec(&json!({
     "contact_point": email,
     "region": region,
@@ -1122,51 +1398,63 @@ pub async fn relogin_muse_via_protocol(
     ));
   }
 
-  // 4. Poll mail API for 6-digit OTP
-  let Some(otp_code) = mail
-    .wait_for_otp(&mail_channel, &ignore_uids, cfg.otp_timeout_secs)
+  // 4 & 5. Poll mail API for 6-digit OTP & confirm (if invalid_code on stale mail, retry once for a newer mail)
+  let otp_deadline = Instant::now() + Duration::from_secs(cfg.otp_timeout_secs);
+  let mut conf_json = Value::Null;
+  let mut confirmed = false;
+  for confirm_try in 0..2 {
+    let Some((otp_code, _matched_uid)) = mail
+      .wait_for_otp(&mail_channel, &mut checked_uids, otp_deadline)
+      .await
+    else {
+      return Err((
+        "otp_timeout".to_string(),
+        format!("{}s 内未收到验证码邮件", cfg.otp_timeout_secs),
+      ));
+    };
+
+    let confirm_body = serde_json::to_vec(&json!({
+      "otp_code": otp_code,
+      "security_key_related_origins": false,
+      "remember_device": true,
+      "return_to": "/",
+      "supports_muse_link_transparency": true,
+    }))
+    .unwrap_or_default();
+    let (st_conf, _, txt_conf, _) = send_with_jar(
+      &client,
+      &mut jar,
+      reqwest::Method::POST,
+      &format!("{MUSE_ORIGIN}/api/auth/native/confirm-otp"),
+      native_headers.clone(),
+      Some(confirm_body),
+    )
     .await
-  else {
-    return Err((
-      "otp_timeout".to_string(),
-      format!("{}s 内未收到验证码邮件", cfg.otp_timeout_secs),
-    ));
-  };
+    .map_err(|e| ("confirm_otp_error".to_string(), e))?;
 
-  // 5. Confirm OTP
-  let confirm_body = serde_json::to_vec(&json!({
-    "otp_code": otp_code,
-    "security_key_related_origins": false,
-    "remember_device": true,
-    "return_to": "/",
-    "supports_muse_link_transparency": true,
-  }))
-  .unwrap_or_default();
-  let (st_conf, _, txt_conf, _) = send_with_jar(
-    &client,
-    &mut jar,
-    reqwest::Method::POST,
-    &format!("{MUSE_ORIGIN}/api/auth/native/confirm-otp"),
-    native_headers.clone(),
-    Some(confirm_body),
-  )
-  .await
-  .map_err(|e| ("confirm_otp_error".to_string(), e))?;
-
-  if st_conf.as_u16() == 400 {
-    return Err(("invalid_code".to_string(), txt_conf.chars().take(240).collect()));
+    if st_conf.as_u16() == 400 {
+      if confirm_try == 0 && Instant::now() + Duration::from_secs(4) < otp_deadline {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        continue;
+      }
+      return Err(("invalid_code".to_string(), txt_conf.chars().take(240).collect()));
+    }
+    if st_conf.as_u16() == 403 {
+      return Err(("checkpoint".to_string(), txt_conf.chars().take(240).collect()));
+    }
+    if !st_conf.is_success() {
+      return Err((
+        format!("confirm_otp_http_{}", st_conf.as_u16()),
+        txt_conf.chars().take(240).collect(),
+      ));
+    }
+    conf_json = serde_json::from_str(&txt_conf).unwrap_or(Value::Null);
+    confirmed = true;
+    break;
   }
-  if st_conf.as_u16() == 403 {
-    return Err(("checkpoint".to_string(), txt_conf.chars().take(240).collect()));
+  if !confirmed {
+    return Err(("invalid_code".to_string(), "验证码校验未通过".to_string()));
   }
-  if !st_conf.is_success() {
-    return Err((
-      format!("confirm_otp_http_{}", st_conf.as_u16()),
-      txt_conf.chars().take(240).collect(),
-    ));
-  }
-
-  let mut conf_json: Value = serde_json::from_str(&txt_conf).unwrap_or(Value::Null);
   let reg_state = conf_json
     .get("registration_state")
     .and_then(|v| v.as_str())
@@ -1267,12 +1555,7 @@ pub async fn relogin_muse_via_protocol(
       "frl_access_token={}",
       url::form_urlencoded::byte_serialize(frl_token.as_bytes()).collect::<String>()
     );
-    let mut boot_headers = HeaderMap::new();
-    boot_headers.insert(USER_AGENT, HeaderValue::from_static(DEFAULT_UA));
-    boot_headers.insert(
-      "Accept",
-      HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
-    );
+    let mut boot_headers = nav_headers(profile, "cross-site");
     boot_headers.insert(
       "Content-Type",
       HeaderValue::from_static("application/x-www-form-urlencoded"),
@@ -1301,18 +1584,12 @@ pub async fn relogin_muse_via_protocol(
       let next_url = cur_url
         .join(loc)
         .map_err(|e| ("bootstrap_redirect_error".to_string(), format!("{e}")))?;
-      let mut hop_headers = HeaderMap::new();
-      hop_headers.insert(USER_AGENT, HeaderValue::from_static(DEFAULT_UA));
-      hop_headers.insert(
-        "Accept",
-        HeaderValue::from_static("text/html,application/xhtml+xml,*/*;q=0.8"),
-      );
       let (ns, nh, nt, nu) = send_with_jar(
         &client,
         &mut jar,
         reqwest::Method::GET,
         next_url.as_str(),
-        hop_headers,
+        nav_headers(profile, "cross-site"),
         None,
       )
       .await
@@ -1332,7 +1609,7 @@ pub async fn relogin_muse_via_protocol(
   }
 
   // 7. Verify POST /api/auth/check
-  let mut chk_headers = base_muse_headers();
+  let mut chk_headers = base_muse_headers(profile);
   chk_headers.insert("Content-Type", HeaderValue::from_static("application/json"));
   let (st_chk, _, txt_chk, _) = send_with_jar(
     &client,
@@ -1412,5 +1689,34 @@ mod tests {
     )
     .unwrap();
     assert_eq!(from_uri, "287082");
+  }
+
+  #[test]
+  fn http_date_expires_parsing_and_profile_selection() {
+    let ts = parse_http_date_to_unix("Wed, 21 Oct 2027 07:28:00 GMT").unwrap();
+    assert_eq!(ts, 1_824_103_680);
+
+    let mut jar = SimpleCookieJar::default();
+    let url = Url::parse("https://muse.ai/").unwrap();
+    let mut hdrs = HeaderMap::new();
+    hdrs.append(
+      SET_COOKIE,
+      HeaderValue::from_static("hatch_sess=live123; Domain=.muse.ai; Path=/; Expires=Wed, 21 Oct 2027 07:28:00 GMT; Secure; HttpOnly"),
+    );
+    hdrs.append(
+      SET_COOKIE,
+      HeaderValue::from_static("stale=old; Domain=.muse.ai; Path=/; Expires=Wed, 21 Oct 2020 07:28:00 GMT"),
+    );
+    jar.absorb_headers(&url, &hdrs);
+    let cookie_hdr = jar.cookie_header_for(&url).unwrap();
+    assert!(cookie_hdr.contains("hatch_sess=live123"));
+    assert!(!cookie_hdr.contains("stale=old"));
+    let exported: Value = serde_json::from_str(&jar.to_import_json()).unwrap();
+    assert_eq!(exported.as_array().unwrap()[0]["expires"], 1_824_103_680);
+
+    let p1 = select_browser_profile("acct-a");
+    let p2 = select_browser_profile("acct-a");
+    assert_eq!(p1.ua, p2.ua);
+    assert!(base_muse_headers(p1).contains_key("sec-fetch-site"));
   }
 }

@@ -2915,6 +2915,9 @@ impl SessionManager {
             }
             crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
               mgr.invalidate_windows_protocol_cookie_cache(&base_account_key(&target_key));
+              if key.provider_id.is_muse() {
+                mgr.maybe_spawn_muse_auto_relogin(app_handle.clone(), key.uuid.clone());
+              }
               mgr
                 .update_direct_reply(
                   &app_handle,
