@@ -28048,6 +28048,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const headers = [
       t("平台"),
       t("账号名称"),
+      t("账号邮箱"),
       t("登录状态"),
       t("模式"),
       t("已用百分比"),
@@ -28058,6 +28059,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     ];
     const rows = accounts.map((acc) => {
       const providerLabel = providerMap.get(acc.providerId) || acc.providerId;
+      const accountEmail = resolveAccountEmail(acc);
       const authLabel =
         acc.authState === "authenticated"
           ? t("已登录")
@@ -28078,6 +28080,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       return [
         providerLabel,
         acc.alias,
+        accountEmail,
         authLabel,
         modeLabel,
         usedPct,

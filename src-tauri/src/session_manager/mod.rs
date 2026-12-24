@@ -556,6 +556,7 @@ pub(crate) struct InnerState {
   self_hosted_sync_status: crate::self_hosted_sync::SelfHostedSyncStatus,
   pub(crate) remote_hosts: HashMap<String, crate::storage::RemoteHostPresence>,
   last_direct_stream_push_ms: HashMap<String, u64>,
+  group_auto_retry_counts: HashMap<String, u8>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1411,6 +1412,7 @@ impl SessionManager {
         self_hosted_sync_status: Default::default(),
         remote_hosts: HashMap::new(),
         last_direct_stream_push_ms: HashMap::new(),
+        group_auto_retry_counts: HashMap::new(),
       }),
     }
   }

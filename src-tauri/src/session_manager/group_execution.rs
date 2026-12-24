@@ -345,7 +345,8 @@ impl SessionManager {
       ))
     };
     let mut initial_outcome = crate::protocol_client::ProtocolOutcome::FallbackWebView(String::new());
-    for proto_attempt in 0..2usize {
+    const MAX_PRE_SEND_RETRIES: usize = 3;
+    for proto_attempt in 0..=MAX_PRE_SEND_RETRIES {
       if proto_attempt > 0 {
         cue_followup_meta = None;
         dot_followup_meta = None;
@@ -479,12 +480,16 @@ impl SessionManager {
         ))
         .await
       };
-      let should_retry_pre_send = proto_attempt == 0
-        && matches!(
-          &attempt_outcome,
-          crate::protocol_client::ProtocolOutcome::FallbackWebView(reason)
-            if crate::protocol_client::is_transient_pre_send_error_message(reason)
-        )
+      let transient_reason = match &attempt_outcome {
+        crate::protocol_client::ProtocolOutcome::FallbackWebView(reason)
+          if crate::protocol_client::is_transient_pre_send_error_message(reason) =>
+        {
+          Some(reason.as_str())
+        }
+        _ => None,
+      };
+      let should_retry_pre_send = proto_attempt < MAX_PRE_SEND_RETRIES
+        && transient_reason.is_some()
         && {
           let locked = self.inner.lock().await;
           locked
@@ -504,8 +509,29 @@ impl SessionManager {
             })
         };
       if should_retry_pre_send {
-        crate::protocol_client::evict_protocol_http_client(proxy_url.as_ref());
-        tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+        let reason_str = transient_reason.unwrap_or("");
+        let is_429 = crate::protocol_client::is_rate_limit_error_message(reason_str);
+        if !is_429 {
+          crate::protocol_client::evict_protocol_http_client(proxy_url.as_ref());
+        }
+        let jitter_ms = (base_key
+          .uuid
+          .bytes()
+          .fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64))
+          % 1500)
+          + 200;
+        let base_ms = if is_429 {
+          [3_000u64, 7_000, 14_000][proto_attempt.min(2)]
+        } else {
+          [1_200u64, 3_000, 6_000][proto_attempt.min(2)]
+        };
+        let _ = prog_tx.send(format!(
+          "{} ({}/{})...",
+          if is_429 { "触发限流，退避重试中" } else { "连接异常，自动重试中" },
+          proto_attempt + 1,
+          MAX_PRE_SEND_RETRIES
+        ));
+        tokio::time::sleep(std::time::Duration::from_millis(base_ms + jitter_ms)).await;
         continue;
       }
       initial_outcome = attempt_outcome;
@@ -714,6 +740,10 @@ impl SessionManager {
             true,
           )
           .await;
+        if member_key.provider_id.is_muse() {
+          self.maybe_spawn_muse_auto_relogin(app.clone(), base_key.uuid.clone());
+          self.maybe_spawn_group_auto_retry(app, group_id, msg_id, "needs_auth_relogin", true);
+        }
         Some(None)
       }
       crate::protocol_client::ProtocolOutcome::NeedsApproval {
@@ -792,10 +822,11 @@ impl SessionManager {
               msg_id,
               GroupReplyStatus::Error,
               None,
-              Some(Some(reason)),
+              Some(Some(reason.clone())),
               true,
             )
             .await;
+          self.maybe_spawn_group_auto_retry(app, group_id, msg_id, &reason, false);
           return Some(None);
         }
         self
@@ -3901,5 +3932,89 @@ impl SessionManager {
       pending_plan =
         crate::group_orchestrator::parse_commander_plan(&synth_reply, &workers, &actual_cmd_key);
     }
+  }
+
+  pub(super) fn maybe_spawn_group_auto_retry(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    group_id: &str,
+    msg_id: &str,
+    reason: &str,
+    wait_for_relogin: bool,
+  ) {
+    const MAX_GROUP_BG_AUTO_RETRIES: u8 = 2;
+    if wait_for_relogin {
+      let cfg = crate::muse_auto_relogin::MuseAutoReloginManager::global().get_config();
+      if !cfg.enabled || !cfg.has_mail_credentials() {
+        return;
+      }
+    } else if !crate::protocol_client::is_transient_pre_send_error_message(reason) {
+      return;
+    }
+
+    let this = Arc::clone(self);
+    let app_bg = app.clone();
+    let gid = group_id.to_string();
+    let mid = msg_id.to_string();
+    let stop_ver = self.group_stop_version(&gid);
+
+    tauri::async_runtime::spawn(async move {
+      let attempt = {
+        let mut locked = this.inner.lock().await;
+        if locked.group_auto_retry_counts.len() > 500 {
+          locked.group_auto_retry_counts.clear();
+        }
+        let cnt = locked.group_auto_retry_counts.entry(mid.clone()).or_insert(0);
+        if *cnt >= MAX_GROUP_BG_AUTO_RETRIES {
+          return;
+        }
+        *cnt += 1;
+        *cnt
+      };
+
+      let jitter_ms = mid
+        .bytes()
+        .fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64))
+        % 4000;
+      let delay_ms = if attempt <= 1 { 15_000 } else { 35_000 } + jitter_ms;
+      tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+
+      if this.group_stop_version(&gid) != stop_ver {
+        return;
+      }
+
+      let should_retry = {
+        let locked = this.inner.lock().await;
+        let Some(group) = locked.store.group_chats.iter().find(|g| g.id == gid) else {
+          return;
+        };
+        let Some(msg) = group.messages.iter().find(|m| m.id == mid) else {
+          return;
+        };
+        if msg.error.as_deref() == Some("已手动停止接力") {
+          return;
+        }
+        if wait_for_relogin {
+          if msg.status != GroupReplyStatus::NeedsAuth {
+            return;
+          }
+          let Some(sender) = msg.sender.as_ref() else {
+            return;
+          };
+          Self::find_group_member_account_locked(&locked, sender)
+            .is_some_and(|acc| acc.auth_state != AuthState::LoggedOut)
+        } else {
+          msg.status == GroupReplyStatus::Error
+        }
+      };
+
+      if !should_retry {
+        return;
+      }
+
+      let _ = this
+        .retry_group_message(&app_bg, gid, mid, false, false)
+        .await;
+    });
   }
 }
