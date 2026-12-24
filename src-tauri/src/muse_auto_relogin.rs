@@ -288,6 +288,29 @@ impl MuseAutoReloginManager {
       locked.recent.truncate(20);
     }
   }
+
+  pub fn release_in_flight(&self, account_uuid: &str) {
+    let mut locked = self.inner.lock().unwrap();
+    locked.in_flight.remove(account_uuid);
+  }
+
+  pub fn in_flight_guard(self: &Arc<Self>, account_uuid: String) -> ReloginInFlightGuard {
+    ReloginInFlightGuard {
+      mgr: Arc::clone(self),
+      account_uuid,
+    }
+  }
+}
+
+pub struct ReloginInFlightGuard {
+  mgr: Arc<MuseAutoReloginManager>,
+  account_uuid: String,
+}
+
+impl Drop for ReloginInFlightGuard {
+  fn drop(&mut self) {
+    self.mgr.release_in_flight(&self.account_uuid);
+  }
 }
 
 fn now_unix_secs() -> u64 {

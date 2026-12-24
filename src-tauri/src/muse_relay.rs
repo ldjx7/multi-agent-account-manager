@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::protocol_client::DirectUploadAttachment;
 use crate::session_manager::SessionManager;
-use crate::storage::{GroupMediaAttachment, GroupReplyStatus};
+use crate::storage::{AuthState, GroupMediaAttachment, GroupReplyStatus};
 
 const MAX_RELAY_HISTORY: usize = 16;
 const MAX_FORWARDED_MEDIA_BYTES: u64 = 20 * 1024 * 1024;
@@ -129,10 +129,15 @@ impl MuseRelayManager {
     locked.runs.insert(id.clone(), status);
     locked.order.push(id);
     while locked.order.len() > MAX_RELAY_HISTORY {
-      let oldest = locked.order.remove(0);
-      if locked.runs.get(&oldest).is_some_and(|r| !r.running) {
-        locked.runs.remove(&oldest);
-      }
+      let evict_idx = locked
+        .order
+        .iter()
+        .position(|rid| locked.runs.get(rid).is_some_and(|r| !r.running));
+      let Some(idx) = evict_idx else {
+        break;
+      };
+      let oldest = locked.order.remove(idx);
+      locked.runs.remove(&oldest);
     }
   }
 
@@ -307,6 +312,9 @@ pub async fn start_muse_relay(
       .iter()
       .find(|a| a.uuid == target_uuid)
       .ok_or_else(|| format!("未找到参与接力的账号: {target_uuid}"))?;
+    if acc.auth_state == AuthState::LoggedOut {
+      return Err(format!("参与接力的账号「{}」已掉线，请先重新登录", acc.alias));
+    }
     let role = inp
       .role
       .as_deref()

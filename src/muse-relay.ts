@@ -144,12 +144,12 @@ export function renderMuseRelaySection(
         })
         .join("");
       return `
-        <div class="field-row-2" style="align-items:center;gap:6px;margin-bottom:6px;">
-          <select class="modal-input" data-relay-acc="${idx}" style="flex:1.2;">
+        <div class="muse-relay-row">
+          <select class="modal-input muse-relay-acc" data-relay-acc="${idx}">
             ${opts || `<option value="">暂无已登录账号</option>`}
           </select>
-          <input class="modal-input" data-relay-role="${idx}" type="text" value="${escapeHtml(row.role)}" placeholder="角色（如：策划/审核/总结）" style="flex:0.8;" />
-          <input class="modal-input" data-relay-hint="${idx}" type="text" value="${escapeHtml(row.systemHint)}" placeholder="角色提示（可选）" style="flex:1.4;" />
+          <input class="modal-input muse-relay-role" data-relay-role="${idx}" type="text" value="${escapeHtml(row.role)}" placeholder="角色（如：策划/审核/总结）" />
+          <input class="modal-input muse-relay-hint" data-relay-hint="${idx}" type="text" value="${escapeHtml(row.systemHint)}" placeholder="角色提示（可选）" />
           ${
             draftRows.length > 2
               ? `<button class="mini-btn" data-relay-del="${idx}" type="button">删</button>`
@@ -162,9 +162,9 @@ export function renderMuseRelaySection(
 
   const turnsHtml = activeRun
     ? `
-      <div style="margin-top:10px;border-top:1px solid var(--border,rgba(255,255,255,0.1));padding-top:8px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
-          <span class="modal-hint" style="margin:0;">
+      <div class="muse-relay-turns-wrap">
+        <div class="muse-relay-turns-head">
+          <span class="modal-hint muse-no-margin">
             ${
               activeRun.running
                 ? `接力进行中：第 ${activeRun.currentRound}/${activeRun.maxRounds} 轮 · 第 ${activeRun.currentStep}/${activeRun.participants.length} 棒`
@@ -173,19 +173,19 @@ export function renderMuseRelaySection(
                   : `接力已完成（共 ${activeRun.turns.length} 棒发言）`
             }
           </span>
-          <span class="modal-hint" style="margin:0;">ID: ${escapeHtml(activeRun.runId)}</span>
+          <span class="modal-hint muse-no-margin">ID: ${escapeHtml(activeRun.runId)}</span>
         </div>
-        <div style="max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:8px;">
+        <div class="muse-relay-turns-list">
           ${activeRun.turns
             .map((t) => {
               const sec = (t.elapsedMs / 1000).toFixed(1);
               return `
-                <div style="padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);">
-                  <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;opacity:0.85;">
+                <div class="muse-relay-turn-card">
+                  <div class="muse-relay-turn-meta">
                     <strong>第 ${t.round} 轮 · ${escapeHtml(t.alias)}（${escapeHtml(t.role)}）</strong>
                     <span>${escapeHtml(t.status)} · ${sec}s${t.mediaPaths.length > 0 ? ` · ${t.mediaPaths.length} 附件` : ""}</span>
                   </div>
-                  <div style="white-space:pre-wrap;font-size:12px;line-height:1.5;max-height:140px;overflow:auto;">${escapeHtml(
+                  <div class="muse-relay-turn-body">${escapeHtml(
                     t.reply || t.error || "(无内容)"
                   )}</div>
                 </div>
@@ -198,22 +198,22 @@ export function renderMuseRelaySection(
     : "";
 
   return `
-    <div class="muse-relogin-card" style="margin-top:16px;">
+    <div class="muse-relogin-card muse-relay-card">
       <div class="muse-relogin-card-head">
         <strong>多 Muse 接力协作对话（A → B → C 纯协议多轮互聊）</strong>
         <span class="field-hint">无需切号，多个 Muse 按顺序自动传递上一棒回复与生成的媒体文件附件，适合方案评审、多视角辩论与接力创作。</span>
       </div>
-      <div style="margin:8px 0;">
+      <div class="muse-relay-rows">
         ${rowsHtml}
-        <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap;">
+        <div class="muse-relay-controls">
           ${
             draftRows.length < 6
               ? `<button id="muse-relay-add-row-btn" class="mini-btn" type="button">+ 添加参与账号</button>`
               : ""
           }
-          <label class="modal-hint" style="margin:0;display:flex;align-items:center;gap:4px;">
+          <label class="modal-hint muse-relay-rounds-label">
             接力轮次：
-            <input id="muse-relay-rounds-input" class="modal-input" type="number" min="1" max="5" value="${draftRounds}" style="width:64px;padding:3px 6px;" />
+            <input id="muse-relay-rounds-input" class="modal-input muse-relay-rounds-input" type="number" min="1" max="5" value="${draftRounds}" />
           </label>
         </div>
       </div>

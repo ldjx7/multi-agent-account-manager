@@ -3509,6 +3509,7 @@ async function runKeepAliveRotation(
       if (res === "stopped") return;
 
       let chitchatSent = false;
+      let chitchatAttempts = 0;
       for (let retry = 0; retry <= KEEPALIVE_MAX_RELOAD_RETRIES; retry++) {
         if (gen !== keepAliveGen) return;
         const curAcc = snapshot?.accounts.find((a) => a.providerId === key.providerId && a.uuid === key.uuid);
@@ -3520,6 +3521,7 @@ async function runKeepAliveRotation(
           if (!needChitchat) {
             break;
           }
+          chitchatAttempts += 1;
           const sent = await invoke<boolean>("send_keep_alive_chitchat", {
             providerId: key.providerId,
             uuid: key.uuid,
@@ -3527,6 +3529,10 @@ async function runKeepAliveRotation(
           if (gen !== keepAliveGen) return;
           if (sent) {
             chitchatSent = true;
+            break;
+          }
+          // Page loaded fine, cap chitchat-only reload retries at 1 to avoid head-of-line starvation
+          if (chitchatAttempts >= 2) {
             break;
           }
         }
@@ -3545,8 +3551,7 @@ async function runKeepAliveRotation(
         if (res === "stopped") return;
       }
 
-      const needChitchat = Boolean(snapshot?.settings.keepAliveChitchatEnabled);
-      if (res === "ok" && (!needChitchat || chitchatSent)) {
+      if (res === "ok" || chitchatSent) {
         recordKeepAliveActive(key);
       }
       { const dwellUntil = Date.now() + getKeepAliveDwellSec() * 1000; while (Date.now() < dwellUntil) { if (gen !== keepAliveGen) return; await keepAliveSleep(500); } }
@@ -14190,7 +14195,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="${tHtml("群聊名称（如：产品头脑风暴）")}" aria-label="${tHtml("群聊名称")}" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
           <div class="group-picker-head-row">
             <div class="modal-desc">${tHtml("选择参与群聊的网页账号或 API / CLI 成员")}</div>
-            <div style="display:flex;align-items:center;gap:6px;">
+            <div class="group-picker-head-actions">
               ${
                 eligibleCount > 0
                   ? `<button id="group-toggle-select-all-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${
@@ -15603,21 +15608,21 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
 
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card" style="width:min(700px,94vw);max-height:86vh;display:flex;flex-direction:column;">
+        <div class="modal-card muse-net-modal-card">
           <div class="modal-head">
             <div class="modal-title">${tHtml("Muse 官方互联中心")}</div>
             <div class="modal-sub">${tHtml("不用来回切浏览器，直接在本机 Muse 账号间批量打开官方 Muse Network 链接并自动触发确认，还能直接发起跨 Muse 协同沟通")}</div>
           </div>
-          <div class="modal-body" style="overflow-y:auto;display:flex;flex-direction:column;gap:12px;">
+          <div class="modal-body muse-net-modal-body">
             ${mNet.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(mNet.error))}</div>` : ""}
             <div class="mcp-section-box">
               <div class="mcp-section-title">${tHtml("1. 外部邀请链接 · 选号确认")}</div>
-              <div style="display:flex;gap:8px;align-items:center;">
-                <input id="muse-net-url-input" class="modal-input" style="flex:1;" placeholder="${tHtml("粘贴 https://muse.ai/... 互联或共享空间链接")}" value="${escapeHtml(mNet.inviteUrl)}" ${mNet.busy || batchRunning ? "disabled" : ""} />
+              <div class="muse-net-row">
+                <input id="muse-net-url-input" class="modal-input muse-net-flex1" placeholder="${tHtml("粘贴 https://muse.ai/... 互联或共享空间链接")}" value="${escapeHtml(mNet.inviteUrl)}" ${mNet.busy || batchRunning ? "disabled" : ""} />
                 <button id="muse-net-paste-btn" class="mini-btn" type="button" ${mNet.busy || batchRunning ? "disabled" : ""}>${tHtml("粘贴")}</button>
               </div>
-              <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">
-                <select id="muse-net-target-select" class="modal-input" style="flex:1;min-width:180px;" ${mNet.busy || batchRunning ? "disabled" : ""}>
+              <div class="muse-net-row muse-net-row-wrap muse-net-mt8">
+                <select id="muse-net-target-select" class="modal-input muse-net-select" ${mNet.busy || batchRunning ? "disabled" : ""}>
                   ${
                     selectableAccs.length === 0
                       ? `<option value="">${tHtml("暂无 Muse 账号")}</option>`
@@ -15631,15 +15636,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 </select>
                 <button id="muse-net-open-target-btn" class="btn primary" type="button" ${mNet.busy || batchRunning || !mNet.targetUuid ? "disabled" : ""}>${mNet.busy ? tHtml("打开中...") : tHtml("用此账号打开并确认")}</button>
               </div>
-              <label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;cursor:pointer;">
+              <label class="muse-net-check-label">
                 <input id="muse-net-auto-confirm" type="checkbox" class="setting-checkbox" ${autoConfirmChecked ? "checked" : ""} ${mNet.busy || batchRunning ? "disabled" : ""} />
                 <span>${tHtml("打开邀请页后自动识别并点击 Accept / 确认连接按钮")}</span>
               </label>
             </div>
 
             <div class="mcp-section-box">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-                <div class="mcp-section-title" style="margin:0;">${tHtml("2. 本机多号批量互连助手")}</div>
+              <div class="muse-net-sec-head">
+                <div class="mcp-section-title muse-no-margin">${tHtml("2. 本机多号批量互连助手")}</div>
                 ${
                   peerPool.length > 0
                     ? `<button id="muse-net-peers-toggle-all-btn" class="mini-btn" type="button" ${mNet.busy || batchRunning ? "disabled" : ""}>${
@@ -15648,9 +15653,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     : ""
                 }
               </div>
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <span class="modal-desc" style="margin:0;">${tHtml("发起号")}</span>
-                <select id="muse-net-host-select" class="modal-input" style="flex:1;min-width:180px;" ${mNet.busy || batchRunning ? "disabled" : ""}>
+              <div class="muse-net-row muse-net-row-wrap">
+                <span class="modal-desc muse-no-margin">${tHtml("发起号")}</span>
+                <select id="muse-net-host-select" class="modal-input muse-net-select" ${mNet.busy || batchRunning ? "disabled" : ""}>
                   ${
                     selectableAccs.length === 0
                       ? `<option value="">${tHtml("暂无 Muse 账号")}</option>`
@@ -15664,15 +15669,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 </select>
                 <button id="muse-net-open-host-btn" class="mini-btn" type="button" ${mNet.busy || batchRunning || !mNet.hostUuid ? "disabled" : ""}>${tHtml("打开发起号 Network 生成链接")}</button>
               </div>
-              <div class="modal-hint" style="margin-top:6px;">${tHtml("先在发起号里生成官方互联链接并粘贴到上方输入框，再勾选接收号一键批量确认（多号互连建议独立住宅代理并间隔数秒）。")}</div>
-              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+              <div class="modal-hint muse-net-mt6">${tHtml("先在发起号里生成官方互联链接并粘贴到上方输入框，再勾选接收号一键批量确认（多号互连建议独立住宅代理并间隔数秒）。")}</div>
+              <div class="muse-net-peer-chips">
                 ${
                   peerPool.length === 0
                     ? `<span class="modal-hint">${tHtml("至少需要 2 个 Muse 账号才能互连")}</span>`
                     : peerPool
                         .map((p) => {
                           const checked = activePeers.includes(p.uuid);
-                          return `<label class="preset-chip" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                          return `<label class="preset-chip muse-net-peer-chip">
                             <input type="checkbox" class="setting-checkbox" data-muse-net-peer-uuid="${escapeHtml(p.uuid)}" ${checked ? "checked" : ""} ${mNet.busy || batchRunning ? "disabled" : ""} />
                             <span>${escapeHtml(accLabel(p.uuid))}</span>
                           </label>`;
@@ -15680,7 +15685,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         .join("")
                 }
               </div>
-              <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+              <div class="muse-net-row muse-net-row-wrap muse-net-mt8">
                 <button id="muse-net-batch-run-btn" class="btn primary" type="button" ${mNet.busy || batchRunning || activePeers.length === 0 || !mNet.inviteUrl.trim() ? "disabled" : ""}>${
                   batchRunning
                     ? tHtml("批量确认中...")
@@ -15695,44 +15700,44 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         String(activePeers.length)
                       )}</button>`
                 }
-                <label class="modal-hint" style="margin:0;display:inline-flex;align-items:center;gap:4px;">
+                <label class="modal-hint muse-net-interval-label">
                   <span>${tHtml("间隔(秒)")}</span>
-                  <input id="muse-net-batch-interval" class="modal-input" type="number" min="2" max="15" value="${batchIntervalSec}" style="width:54px;padding:3px 6px;" ${mNet.busy || batchRunning ? "disabled" : ""} />
+                  <input id="muse-net-batch-interval" class="modal-input muse-net-interval-input" type="number" min="2" max="15" value="${batchIntervalSec}" ${mNet.busy || batchRunning ? "disabled" : ""} />
                 </label>
               </div>
-              ${mNet.batchProgressText ? `<div class="modal-hint" style="margin-top:6px;color:var(--accent,#60a5fa);">${escapeHtml(mNet.batchProgressText)}</div>` : ""}
+              ${mNet.batchProgressText ? `<div class="modal-hint muse-net-progress">${escapeHtml(mNet.batchProgressText)}</div>` : ""}
             </div>
 
             <div class="mcp-section-box">
               <div class="mcp-section-title">${tHtml("3. 通过官方互连发起 Muse 沟通")}</div>
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <select id="muse-net-comm-host" class="modal-input" style="flex:1;min-width:150px;" ${mNet.busy || batchRunning ? "disabled" : ""}>
+              <div class="muse-net-row muse-net-row-wrap">
+                <select id="muse-net-comm-host" class="modal-input muse-net-select-sm" ${mNet.busy || batchRunning ? "disabled" : ""}>
                   ${selectableAccs.map((a) => `<option value="${escapeHtml(a.uuid)}" ${commHostUuid === a.uuid ? "selected" : ""}>${escapeHtml(accLabel(a.uuid))}</option>`).join("")}
                 </select>
-                <span style="font-size:12px;opacity:0.7;">→</span>
-                <select id="muse-net-comm-peer" class="modal-input" style="flex:1;min-width:150px;" ${mNet.busy || batchRunning ? "disabled" : ""}>
+                <span class="muse-net-arrow">→</span>
+                <select id="muse-net-comm-peer" class="modal-input muse-net-select-sm" ${mNet.busy || batchRunning ? "disabled" : ""}>
                   ${selectableAccs
                     .filter((a) => a.uuid !== commHostUuid)
                     .map((a) => `<option value="${escapeHtml(a.uuid)}" ${commPeerUuid === a.uuid ? "selected" : ""}>${escapeHtml(accLabel(a.uuid))}</option>`)
                     .join("")}
                 </select>
               </div>
-              <div style="display:flex;gap:8px;align-items:center;margin-top:8px;">
-                <input id="muse-net-comm-task" class="modal-input" style="flex:1;" placeholder="${tHtml("输入要让发起 Muse 与对端 Muse 沟通协调的任务，如：请对方确认明天评审时间并汇总反馈")}" value="${escapeHtml(mNet.commTask ?? "")}" ${mNet.busy || batchRunning ? "disabled" : ""} />
+              <div class="muse-net-row muse-net-mt8">
+                <input id="muse-net-comm-task" class="modal-input muse-net-flex1" placeholder="${tHtml("输入要让发起 Muse 与对端 Muse 沟通协调的任务，如：请对方确认明天评审时间并汇总反馈")}" value="${escapeHtml(mNet.commTask ?? "")}" ${mNet.busy || batchRunning ? "disabled" : ""} />
                 <button id="muse-net-comm-send-btn" class="btn primary" type="button" ${mNet.busy || batchRunning || selectableAccs.length < 2 ? "disabled" : ""}>${tHtml("发起互连沟通")}</button>
               </div>
             </div>
 
             <div class="mcp-section-box">
               <div class="mcp-section-title">${tHtml("4. 本机 Muse 账号直达")}</div>
-              <div style="display:flex;flex-direction:column;gap:6px;">
+              <div class="muse-net-col-list">
                 ${
                   selectableAccs.length === 0
                     ? `<div class="modal-hint">${tHtml("尚未添加 Muse 账号")}</div>`
                     : selectableAccs
                         .map(
-                          (a) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--wx-border-subtle,rgba(128,128,128,0.14));">
-                            <span style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(accLabel(a.uuid))}</span>
+                          (a) => `<div class="muse-net-direct-row">
+                            <span class="muse-net-ellipsis muse-net-direct-name">${escapeHtml(accLabel(a.uuid))}</span>
                             <button class="mini-btn" data-muse-net-direct-uuid="${escapeHtml(a.uuid)}" type="button" ${mNet.busy || batchRunning ? "disabled" : ""}>${tHtml("打开 Network")}</button>
                           </div>`
                         )
@@ -15743,18 +15748,18 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
 
             <div class="mcp-section-box">
               <div class="mcp-section-title">${tHtml("已记录互联 ({0})", String(links.length))}</div>
-              <div style="display:flex;flex-direction:column;gap:6px;">
+              <div class="muse-net-col-list">
                 ${
                   links.length === 0
                     ? `<div class="modal-hint">${tHtml("暂无本地记录，打开确认后会自动记录在这里")}</div>`
                     : links
                         .map(
-                          (item) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;font-size:12px;">
-                            <div style="min-width:0;flex:1;">
-                              <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.hostLabel || t("外部邀请"))} → ${escapeHtml(item.targetLabel)}</div>
-                              <div class="modal-hint" style="margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(item.url)}</div>
+                          (item) => `<div class="muse-net-link-row">
+                            <div class="muse-net-link-info">
+                              <div class="muse-net-ellipsis">${escapeHtml(item.hostLabel || t("外部邀请"))} → ${escapeHtml(item.targetLabel)}</div>
+                              <div class="modal-hint muse-no-margin muse-net-ellipsis">${escapeHtml(item.url)}</div>
                             </div>
-                            <div style="display:flex;align-items:center;gap:6px;">
+                            <div class="muse-net-link-actions">
                               ${
                                 item.hostUuid && item.targetUuid
                                   ? `<button class="mini-btn" data-muse-net-comm-host="${escapeHtml(item.hostUuid)}" data-muse-net-comm-peer="${escapeHtml(item.targetUuid)}" type="button">${tHtml("去沟通")}</button>`

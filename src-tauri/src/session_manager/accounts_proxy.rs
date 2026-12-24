@@ -3175,6 +3175,7 @@ impl SessionManager {
 
     let mgr = crate::muse_auto_relogin::MuseAutoReloginManager::global();
     let cfg = mgr.try_begin(&uuid, manual)?;
+    let _in_flight_guard = mgr.in_flight_guard(uuid.clone());
     let _permit = mgr
       .semaphore()
       .acquire_owned()

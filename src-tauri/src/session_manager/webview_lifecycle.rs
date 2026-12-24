@@ -682,7 +682,7 @@ impl SessionManager {
       let key_bg = key.clone();
       tokio::spawn(async move {
         const AUTO_CONFIRM_JS: &str = r#"(function(){
-          if (window.__maamMuseNetConfirmRunning) return;
+          if (window.__maamMuseNetConfirmDone || window.__maamMuseNetConfirmRunning) return;
           window.__maamMuseNetConfirmRunning = true;
           var tries = 0;
           var maxTries = 26;
@@ -706,6 +706,7 @@ impl SessionManager {
               if (!rect || rect.width < 12 || rect.height < 12) continue;
               var txt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
               if (txt && re.test(txt)) {
+                window.__maamMuseNetConfirmDone = true;
                 b.click();
                 clearInterval(timer);
                 window.__maamMuseNetConfirmRunning = false;
