@@ -11192,9 +11192,9 @@ function formatGroupPickerHint(
     return t("暂无可用成员，请先登录网页账号或添加 API / CLI 成员。");
   }
   if (ineligibleCount > 0) {
-    return t("已自动过滤 {0} 个未登录或登录失效网页账号（已选 {1}/30）。", ineligibleCount, selectedCount);
+    return t("已自动过滤 {0} 个未登录或登录失效网页账号（已选 {1} 人）。", ineligibleCount, selectedCount);
   }
-  return t("支持网页账号与 API / CLI 混合协同（已选 {0}/30）。", selectedCount);
+  return t("支持网页账号与 API / CLI 混合协同（已选 {0} 人）。", selectedCount);
 }
 
 function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
@@ -14138,7 +14138,18 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="${tHtml("群聊名称（如：产品头脑风暴）")}" aria-label="${tHtml("群聊名称")}" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
           <div class="group-picker-head-row">
             <div class="modal-desc">${tHtml("选择参与群聊的网页账号或 API / CLI 成员")}</div>
-            <button id="open-external-agents-from-group-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("+ 管理 API/CLI")}</button>
+            <div style="display:flex;align-items:center;gap:6px;">
+              ${
+                eligibleCount > 0
+                  ? `<button id="group-toggle-select-all-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${
+                      gModal.selectedMembers.filter((m) => !m.uuid.includes(":")).length >= eligibleCount
+                        ? tHtml("取消全选")
+                        : tHtml("全选")
+                    }</button>`
+                  : ""
+              }
+              <button id="open-external-agents-from-group-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("+ 管理 API/CLI")}</button>
+            </div>
           </div>
           <div class="group-member-picker">
             ${pickerContent || `<div class="group-picker-empty">${tHtml("当前没有可用成员，可登录网页或点击右上角添加 API / CLI")}</div>`}
@@ -30687,6 +30698,37 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (imported && modal === currentModal) {
       await setModal({ kind: "none" });
     }
+  });
+
+  document.querySelector("#group-toggle-select-all-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "group" || modal.saving) return;
+    const optionBtns = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".group-member-option[data-toggle-group-member]")
+    );
+    const allPrimary = optionBtns
+      .map((b) => ({
+        providerId: b.dataset.memberProvider ?? "",
+        uuid: b.dataset.memberUuid ?? "",
+      }))
+      .filter((m) => m.providerId && m.uuid);
+    if (allPrimary.length === 0) return;
+    const isAllSelected = allPrimary.every((pm) =>
+      modal.kind === "group" &&
+      modal.selectedMembers.some((m) => m.providerId === pm.providerId && m.uuid === pm.uuid)
+    );
+    if (isAllSelected) {
+      modal.selectedMembers = modal.selectedMembers.filter(
+        (m) => !allPrimary.some((pm) => pm.providerId === m.providerId && pm.uuid === m.uuid)
+      );
+    } else {
+      for (const pm of allPrimary) {
+        if (!modal.selectedMembers.some((m) => m.providerId === pm.providerId && m.uuid === pm.uuid)) {
+          modal.selectedMembers.push(pm);
+        }
+      }
+    }
+    modal.error = undefined;
+    rerenderPreservingScroll();
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-toggle-group-member]").forEach((btn) => {
