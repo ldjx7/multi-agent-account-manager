@@ -1412,6 +1412,34 @@ impl SessionManager {
               });
               self.active_view_id.store(vid, Ordering::SeqCst);
               Self::apply_desktop_layout_locked(app, &locked);
+              if key.provider_id.is_muse() {
+                let peers: Vec<serde_json::Value> = locked
+                  .store
+                  .accounts
+                  .iter()
+                  .filter(|a| a.provider_id.is_muse() && a.uuid != key.uuid)
+                  .map(|a| {
+                    serde_json::json!({
+                      "alias": a.alias,
+                      "email": a.account_email,
+                      "userId": a.remote_user_id,
+                    })
+                  })
+                  .collect();
+                if let Ok(peers_json) = serde_json::to_string(&peers) {
+                  let lbl = locked
+                    .warm_pool
+                    .get(&key)
+                    .map(|e| e.webview_label.clone());
+                  if let Some(label) = lbl {
+                    if let Some(wv) = app.get_webview(&label) {
+                      let _ = wv.eval(&format!(
+                        "if(typeof window.__maamSetMusePeers==='function'){{window.__maamSetMusePeers({peers_json});}}else{{window.__maamMusePeers={peers_json};}}"
+                      ));
+                    }
+                  }
+                }
+              }
               DesktopSwitchPlan::AwaitWarmLoading {
                 view_instance_id: vid,
                 load_gen,
@@ -2289,6 +2317,30 @@ impl SessionManager {
     .initialization_script(PROTOCOL_CAPTURE_INIT_JS)
     .initialization_script(desktop_bridge_js.to_string())
     .initialization_script(external_links_script);
+
+    if key_for_load.provider_id.is_muse() {
+      let peers_json = if let Ok(locked) = self.inner.try_lock() {
+        let peers: Vec<serde_json::Value> = locked
+          .store
+          .accounts
+          .iter()
+          .filter(|a| a.provider_id.is_muse() && a.uuid != key_for_load.uuid)
+          .map(|a| {
+            serde_json::json!({
+              "alias": a.alias,
+              "email": a.account_email,
+              "userId": a.remote_user_id,
+            })
+          })
+          .collect();
+        serde_json::to_string(&peers).unwrap_or_else(|_| "[]".to_string())
+      } else {
+        "[]".to_string()
+      };
+      builder = builder
+        .initialization_script(&format!("window.__maamMusePeers = {peers_json};"))
+        .initialization_script(MUSE_PEER_MENTION_INIT_JS);
+    }
 
     if key_for_load.provider_id.is_hark() {
       builder = builder

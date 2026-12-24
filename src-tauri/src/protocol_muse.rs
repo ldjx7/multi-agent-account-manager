@@ -11034,6 +11034,351 @@ pub(crate) async fn read_muse_space_html(
   Err("未找到该空间的静态 HTML 入口（交互型 TS 空间请点击「在账号中打开」）".to_string())
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusePeerContact {
+  pub muse_id: String,
+  pub display_name: String,
+  pub agent_name: String,
+  pub status: String,
+  pub trust_preset: String,
+  pub sas_confirmed_local: bool,
+  pub attested: bool,
+  pub chat_session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusePeerInviteCreated {
+  pub invite_id: String,
+  pub short_link: Option<String>,
+  pub fragment: String,
+}
+
+fn extract_invite_fragment(raw: &str) -> String {
+  let trimmed = raw.trim();
+  if let Some((_, frag)) = trimmed.split_once('#') {
+    let f = frag.trim();
+    if !f.is_empty() {
+      return f.to_string();
+    }
+  }
+  trimmed.to_string()
+}
+
+async fn daemon_json_with_retry(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  verb: &str,
+  path: &str,
+  body: Option<&Value>,
+  timeout: Duration,
+) -> Result<(u64, Value), String> {
+  let client = build_protocol_http_client(proxy_url, 25)?;
+  let body_bytes = match body {
+    Some(v) => serde_json::to_vec(v).map_err(|e| format!("序列化请求体失败: {e}"))?,
+    None => Vec::new(),
+  };
+  let mut last_err = String::new();
+  for attempt in 0..3u32 {
+    if attempt > 0 {
+      tokio::time::sleep(Duration::from_secs(2u64.saturating_mul(attempt as u64))).await;
+    }
+    let mut conn = match connect_muse_noise(&client, proxy_url, cookie_header).await {
+      ProtocolOutcome::Ok(c) => c,
+      ProtocolOutcome::NeedsAuth(msg) | ProtocolOutcome::FallbackWebView(msg) => {
+        last_err = msg;
+        continue;
+      }
+      ProtocolOutcome::NeedsApproval { .. } => {
+        last_err = "Muse 需要安全审批".to_string();
+        continue;
+      }
+    };
+    match conn
+      .unary_json(SERVICE_DAEMON, verb, path, &body_bytes, timeout)
+      .await
+    {
+      Ok((st, val)) if st == 429 || st == 503 => {
+        last_err = format!("Muse daemon HTTP {st}: {val}");
+        continue;
+      }
+      Ok((st, val)) => return Ok((st, val)),
+      Err(e) => {
+        last_err = e;
+        continue;
+      }
+    }
+  }
+  Err(if last_err.is_empty() {
+    "Muse daemon 请求失败".to_string()
+  } else {
+    last_err
+  })
+}
+
+pub(crate) async fn fetch_muse_peers_list(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+) -> Result<Vec<MusePeerContact>, String> {
+  let (st, val) = daemon_json_with_retry(
+    proxy_url,
+    cookie_header,
+    "GET",
+    "/peers",
+    None,
+    Duration::from_secs(15),
+  )
+  .await?;
+  if !(200..300).contains(&st) {
+    return Err(format!("获取 Muse Network 联系人失败 (HTTP {st}): {val}"));
+  }
+  let root = unwrap_muse_api_result(&val)?;
+  let items = root
+    .get("items")
+    .and_then(|v| v.as_array())
+    .or_else(|| root.as_array())
+    .cloned()
+    .unwrap_or_default();
+  let mut peers = Vec::with_capacity(items.len());
+  for item in items {
+    let muse_id = item
+      .get("muse_id")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_string();
+    if muse_id.is_empty() {
+      continue;
+    }
+    let display_name = item
+      .get("display_name")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_string();
+    let agent_name = item
+      .get("agent_name")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_string();
+    let status = item
+      .get("status")
+      .and_then(|v| v.as_str())
+      .unwrap_or("unknown")
+      .trim()
+      .to_string();
+    let trust_preset = item
+      .get("trust_preset")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_string();
+    let sas_confirmed_local = item
+      .get("sas_confirmed_local")
+      .and_then(|v| v.as_bool())
+      .unwrap_or(false);
+    let attested = item
+      .get("attested")
+      .and_then(|v| v.as_bool())
+      .unwrap_or(false);
+    let chat_session_id = item
+      .get("chat_session_id")
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(ToString::to_string);
+    peers.push(MusePeerContact {
+      muse_id,
+      display_name,
+      agent_name,
+      status,
+      trust_preset,
+      sas_confirmed_local,
+      attested,
+      chat_session_id,
+    });
+  }
+  Ok(peers)
+}
+
+pub(crate) async fn create_muse_peer_invite(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+) -> Result<MusePeerInviteCreated, String> {
+  let req_body = serde_json::json!({
+    "create_request_id": Uuid::new_v4().to_string(),
+    "offered_preset": "restricted",
+    "short_link": true
+  });
+  let (st, val) = daemon_json_with_retry(
+    proxy_url,
+    cookie_header,
+    "POST",
+    "/peers/invites",
+    Some(&req_body),
+    Duration::from_secs(20),
+  )
+  .await?;
+  if !(200..300).contains(&st) {
+    return Err(format!("创建 Muse 互连邀请失败 (HTTP {st}): {val}"));
+  }
+  let root = unwrap_muse_api_result(&val)?;
+  let invite_id = root
+    .get("invite_id_b64")
+    .or_else(|| root.get("invite_id"))
+    .and_then(|v| v.as_str())
+    .unwrap_or("")
+    .trim()
+    .to_string();
+  let mut short_link = root
+    .get("short_link")
+    .or_else(|| root.get("url"))
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToString::to_string);
+  let mut fragment = root
+    .get("fragment")
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToString::to_string)
+    .unwrap_or_default();
+
+  if short_link.is_none() && !invite_id.is_empty() {
+    let encoded_id = percent_encode_path_segment(&invite_id);
+    let link_path = format!("/peers/invites/{encoded_id}/link?short_link=true");
+    if let Ok((lst, lval)) = daemon_json_with_retry(
+      proxy_url,
+      cookie_header,
+      "GET",
+      &link_path,
+      None,
+      Duration::from_secs(12),
+    )
+    .await
+    {
+      if (200..300).contains(&lst) {
+        if let Ok(lroot) = unwrap_muse_api_result(&lval) {
+          if let Some(link) = lroot
+            .get("short_link")
+            .or_else(|| lroot.get("url"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+          {
+            short_link = Some(link.to_string());
+          }
+          if fragment.is_empty() {
+            if let Some(frag) = lroot
+              .get("fragment")
+              .and_then(|v| v.as_str())
+              .map(str::trim)
+              .filter(|s| !s.is_empty())
+            {
+              fragment = frag.to_string();
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if fragment.is_empty() {
+    if let Some(ref link) = short_link {
+      fragment = extract_invite_fragment(link);
+    }
+  }
+  if fragment.is_empty() && short_link.is_none() {
+    return Err("已创建邀请但未返回有效链接或 fragment".to_string());
+  }
+
+  Ok(MusePeerInviteCreated {
+    invite_id,
+    short_link,
+    fragment,
+  })
+}
+
+pub(crate) async fn accept_muse_peer_invite(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  invite_url_or_fragment: &str,
+) -> Result<Value, String> {
+  let fragment = extract_invite_fragment(invite_url_or_fragment);
+  if fragment.is_empty() {
+    return Err("邀请链接或 fragment 不能为空".to_string());
+  }
+  let body = serde_json::json!({ "fragment": fragment });
+  let (st, val) = daemon_json_with_retry(
+    proxy_url,
+    cookie_header,
+    "POST",
+    "/peers/invites/accept",
+    Some(&body),
+    Duration::from_secs(25),
+  )
+  .await?;
+  if !(200..300).contains(&st) {
+    return Err(format!("接受 Muse 互连邀请失败 (HTTP {st}): {val}"));
+  }
+  Ok(val)
+}
+
+pub(crate) async fn confirm_muse_pending_requests(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+) -> Result<usize, String> {
+  let (st, val) = daemon_json_with_retry(
+    proxy_url,
+    cookie_header,
+    "GET",
+    "/peers/requests",
+    None,
+    Duration::from_secs(12),
+  )
+  .await?;
+  if !(200..300).contains(&st) {
+    return Ok(0);
+  }
+  let root = unwrap_muse_api_result(&val)?;
+  let items = root
+    .get("items")
+    .and_then(|v| v.as_array())
+    .or_else(|| root.as_array())
+    .cloned()
+    .unwrap_or_default();
+  let mut confirmed = 0usize;
+  for item in items {
+    let Some(gen_id) = item
+      .get("relationship_generation_id")
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    else {
+      continue;
+    };
+    let path = format!("/peers/requests/{}/confirm", percent_encode_path_segment(gen_id));
+    if let Ok((cst, _)) = daemon_json_with_retry(
+      proxy_url,
+      cookie_header,
+      "POST",
+      &path,
+      None,
+      Duration::from_secs(15),
+    )
+    .await
+    {
+      if (200..300).contains(&cst) {
+        confirmed += 1;
+      }
+    }
+  }
+  Ok(confirmed)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

@@ -25,6 +25,7 @@ import {
   ensureMuseRelayPolling,
   renderMuseRelaySection,
 } from "./muse-relay";
+import type { MuseNetworkCommResult, MusePeerContact } from "./types";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
   const raw = prov?.name ?? "";
@@ -1035,6 +1036,10 @@ type ModalMode =
       commHostUuid?: string;
       commPeerUuid?: string;
       commTask?: string;
+      commMode?: "auto" | "official_only" | "protocol_relay";
+      commResultText?: string;
+      officialPeers?: MusePeerContact[];
+      peersLoading?: boolean;
       busy?: boolean;
       error?: string;
     }
@@ -16916,7 +16921,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const accLabel = (uuid: string): string => {
       const a = museAccs.find((x) => x.uuid === uuid);
       if (!a) return uuid.slice(0, 8);
-      return `${localizeAccountAlias(a.alias)}${a.authState === "authenticated" ? "" : ` (${t("未登录")})`}`;
+      const uidBadge = a.remoteUserId?.trim() ? ` [${a.remoteUserId.trim().slice(-6)}]` : "";
+      return `${localizeAccountAlias(a.alias)}${uidBadge}${a.authState === "authenticated" ? "" : ` (${t("未登录")})`}`;
     };
     const peerPool = selectableAccs.filter((a) => a.uuid !== mNet.hostUuid);
     const activePeers = mNet.peerUuids.filter((u) => peerPool.some((p) => p.uuid === u));
@@ -17013,10 +17019,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 }
               </div>
               <div class="muse-net-row muse-net-row-wrap muse-net-mt8">
-                <button id="muse-net-batch-run-btn" class="btn primary" type="button" ${mNet.busy || batchRunning || activePeers.length === 0 || !mNet.inviteUrl.trim() ? "disabled" : ""}>${
+                <button id="muse-net-proto-pair-btn" class="btn primary" type="button" ${mNet.busy || batchRunning || activePeers.length === 0 || !mNet.hostUuid ? "disabled" : ""}>${tHtml("一键纯协议互连 ({0} 个号)", String(activePeers.length))}</button>
+                <button id="muse-net-batch-run-btn" class="btn" type="button" ${mNet.busy || batchRunning || activePeers.length === 0 || !mNet.inviteUrl.trim() ? "disabled" : ""}>${
                   batchRunning
                     ? tHtml("批量确认中...")
-                    : tHtml("一键批量互连 ({0} 个号)", String(activePeers.length))
+                    : tHtml("WebView 批量打开 ({0} 个号)", String(activePeers.length))
                 }</button>
                 ${
                   batchRunning
@@ -17036,7 +17043,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </div>
 
             <div class="mcp-section-box">
-              <div class="mcp-section-title">${tHtml("3. 通过官方互连发起 Muse 沟通")}</div>
+              <div class="muse-net-sec-head">
+                <div class="mcp-section-title muse-no-margin">${tHtml("3. 通过官方互连 / 协议容错发起 Muse 沟通")}</div>
+                <button id="muse-net-refresh-peers-btn" class="mini-btn" type="button" ${mNet.busy || mNet.peersLoading || !commHostUuid ? "disabled" : ""}>${mNet.peersLoading ? tHtml("查询中...") : tHtml("刷新官方互连状态")}</button>
+              </div>
               <div class="muse-net-row muse-net-row-wrap">
                 <select id="muse-net-comm-host" class="modal-input muse-net-select-sm" ${mNet.busy || batchRunning ? "disabled" : ""}>
                   ${selectableAccs.map((a) => `<option value="${escapeHtml(a.uuid)}" ${commHostUuid === a.uuid ? "selected" : ""}>${escapeHtml(accLabel(a.uuid))}</option>`).join("")}
@@ -17048,11 +17058,33 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     .map((a) => `<option value="${escapeHtml(a.uuid)}" ${commPeerUuid === a.uuid ? "selected" : ""}>${escapeHtml(accLabel(a.uuid))}</option>`)
                     .join("")}
                 </select>
+                <select id="muse-net-comm-mode" class="modal-input muse-net-select-sm" ${mNet.busy || batchRunning ? "disabled" : ""}>
+                  <option value="auto" ${(mNet.commMode ?? "auto") === "auto" ? "selected" : ""}>${tHtml("智能容错（官方优先+协议兜底）")}</option>
+                  <option value="official_only" ${mNet.commMode === "official_only" ? "selected" : ""}>${tHtml("仅官方 Muse Network")}</option>
+                  <option value="protocol_relay" ${mNet.commMode === "protocol_relay" ? "selected" : ""}>${tHtml("纯协议点对点直通")}</option>
+                </select>
               </div>
+              ${
+                Array.isArray(mNet.officialPeers)
+                  ? `<div class="modal-hint muse-net-mt6">${
+                      mNet.officialPeers.length === 0
+                        ? tHtml("当前发起号在官方 Muse Network 暂无已互连对端")
+                        : tHtml(
+                            "官方已互连对端 ({0})：{1}",
+                            String(mNet.officialPeers.length),
+                            mNet.officialPeers
+                              .slice(0, 8)
+                              .map((p) => `${p.agentName || p.displayName || p.museId.slice(0, 8)}(${p.status})`)
+                              .join("、")
+                          )
+                    }</div>`
+                  : ""
+              }
               <div class="muse-net-row muse-net-mt8">
                 <input id="muse-net-comm-task" class="modal-input muse-net-flex1" placeholder="${tHtml("输入要让发起 Muse 与对端 Muse 沟通协调的任务，如：请对方确认明天评审时间并汇总反馈")}" value="${escapeHtml(mNet.commTask ?? "")}" ${mNet.busy || batchRunning ? "disabled" : ""} />
-                <button id="muse-net-comm-send-btn" class="btn primary" type="button" ${mNet.busy || batchRunning || selectableAccs.length < 2 ? "disabled" : ""}>${tHtml("发起互连沟通")}</button>
+                <button id="muse-net-comm-send-btn" class="btn primary" type="button" ${mNet.busy || batchRunning || selectableAccs.length < 2 ? "disabled" : ""}>${mNet.busy ? tHtml("沟通执行中...") : tHtml("发起互连沟通")}</button>
               </div>
+              ${mNet.commResultText ? `<div class="modal-hint muse-net-progress" style="white-space:pre-wrap;">${escapeHtml(mNet.commResultText)}</div>` : ""}
             </div>
 
             <div class="mcp-section-box">
@@ -36984,12 +37016,75 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.commTask = (ev.currentTarget as HTMLInputElement).value;
     museNetDraftState.commTask = modal.commTask;
   });
+  document.querySelector("#muse-net-proto-pair-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "muse-network" || cur.batchRunning || cur.busy) return;
+    const hostUuid = cur.hostUuid;
+    const validPeers = cur.peerUuids.filter((u) => u !== hostUuid);
+    if (!hostUuid || validPeers.length === 0) return;
+    cur.batchRunning = true;
+    cur.batchStopRequested = false;
+    cur.error = undefined;
+    let okCount = 0;
+    let failCount = 0;
+    for (let i = 0; i < validPeers.length; i++) {
+      if (modal !== cur || cur.batchStopRequested) break;
+      const uid = validPeers[i];
+      const acc = state.accounts.find((a) => a.providerId === "muse" && a.uuid === uid);
+      const label = acc ? localizeAccountAlias(acc.alias) : uid.slice(0, 8);
+      cur.batchProgressText = t("正在纯协议互连「{0}」 ({1}/{2})...", label, String(i + 1), String(validPeers.length));
+      render();
+      try {
+        await invoke("connect_muse_network_pair", { hostUuid, peerUuid: uid });
+        okCount++;
+      } catch {
+        failCount++;
+      }
+    }
+    if (modal === cur) {
+      cur.batchRunning = false;
+      cur.batchProgressText = t("纯协议互连完成：成功 {0} 个，失败 {1} 个", String(okCount), String(failCount));
+      cur.batchStopRequested = false;
+      render();
+    }
+  });
+  document.querySelector("#muse-net-refresh-peers-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "muse-network" || cur.peersLoading) return;
+    const hostUuid = cur.commHostUuid || cur.hostUuid;
+    if (!hostUuid) return;
+    cur.peersLoading = true;
+    cur.error = undefined;
+    render();
+    try {
+      const peers = await invoke<MusePeerContact[]>("get_muse_network_peers", { uuid: hostUuid });
+      if (modal === cur) {
+        cur.officialPeers = peers;
+      }
+    } catch (err) {
+      if (modal === cur) {
+        cur.error = String(err);
+      }
+    } finally {
+      if (modal === cur) {
+        cur.peersLoading = false;
+        render();
+      }
+    }
+  });
+  document.querySelector<HTMLSelectElement>("#muse-net-comm-mode")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "muse-network") return;
+    const val = (ev.currentTarget as HTMLSelectElement).value;
+    modal.commMode =
+      val === "official_only" || val === "protocol_relay" ? val : "auto";
+  });
   document.querySelector("#muse-net-comm-send-btn")?.addEventListener("click", async () => {
     const cur = modal;
     if (cur.kind !== "muse-network") return;
     const hostUuid = cur.commHostUuid || cur.hostUuid;
     const peerUuid = cur.commPeerUuid || "";
     const task = (cur.commTask || "").trim();
+    const mode = cur.commMode ?? "auto";
     if (!hostUuid || !peerUuid || hostUuid === peerUuid) {
       cur.error = t("请选择两个不同的 Muse 账号");
       render();
@@ -37001,34 +37096,36 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       return;
     }
     const peerAcc = state.accounts.find((a) => a.providerId === "muse" && a.uuid === peerUuid);
-    const peerLabel = peerAcc
-      ? peerAcc.accountEmail?.trim()
-        ? `${localizeAccountAlias(peerAcc.alias)}（${peerAcc.accountEmail.trim()}）`
-        : localizeAccountAlias(peerAcc.alias)
-      : peerUuid.slice(0, 8);
-    const prompt = `请通过你的 Muse Network（官方互连）功能直接联系「${peerLabel}」的 Muse，完成以下沟通与协调任务，并向我汇报对方的回复内容与最终结论：\n\n${task}`;
+    const peerIdentifier = peerAcc?.remoteUserId?.trim() || peerUuid;
     cur.busy = true;
     cur.error = undefined;
+    cur.commResultText = t("正在通过 {0} 模式执行沟通协调...", mode);
     render();
     try {
-      await setModal({ kind: "none" });
-      snapshot = await invoke<ManagerSnapshot>("switch_account", {
-        providerId: "muse",
-        uuid: hostUuid,
+      const res = await invoke<MuseNetworkCommResult>("send_muse_network_message", {
+        hostUuid,
+        peerIdentifier,
+        task,
+        mode,
       });
-      desktopTab = "chats";
-      viewMode = "provider";
-      clearUnreadForTarget(unreadKeyForAccount("muse", hostUuid));
-      snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
-        providerId: "muse",
-        accountUuid: hostUuid,
-        content: prompt,
-        attachments: [],
-      });
-      render();
-      showInlineNotice(t("已下发 Muse Network 互连沟通任务，可在直聊中查看实时协同进展"));
+      if (modal === cur) {
+        const chTag = res.fallbackUsed
+          ? t("协议自动兜底（官方异常：{0}）", res.officialError || "")
+          : res.channelUsed === "protocol_relay"
+            ? t("纯协议点对点直通")
+            : t("官方 Muse Network");
+        cur.commResultText = `[${chTag}]\n${res.reply}`;
+        cur.busy = false;
+        render();
+      }
+      showInlineNotice(t("Muse 互连沟通已完成"));
     } catch (err) {
-      showInlineNotice(t("发起互连沟通失败：{0}", String(err)));
+      if (modal === cur) {
+        cur.busy = false;
+        cur.error = String(err);
+        cur.commResultText = undefined;
+        render();
+      }
     }
   });
   document.querySelectorAll<HTMLElement>("[data-muse-net-comm-host]").forEach((btn) => {

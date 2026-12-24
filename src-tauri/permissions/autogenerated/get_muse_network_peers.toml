@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-muse-network-peers"
+description = "Enables the get_muse_network_peers command without any pre-configured scope."
+commands.allow = ["get_muse_network_peers"]
+
+[[permission]]
+identifier = "deny-get-muse-network-peers"
+description = "Denies the get_muse_network_peers command without any pre-configured scope."
+commands.deny = ["get_muse_network_peers"]

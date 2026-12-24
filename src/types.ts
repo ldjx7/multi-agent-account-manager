@@ -446,6 +446,29 @@ export interface CueAgentProfile {
   rolePrompt?: string | null;
 }
 
+export interface MusePeerContact {
+  museId: string;
+  displayName: string;
+  agentName: string;
+  status: string;
+  trustPreset: string;
+  sasConfirmedLocal: boolean;
+  attested: boolean;
+  chatSessionId?: string | null;
+}
+
+export interface MuseNetworkCommResult {
+  channelUsed: string;
+  fallbackUsed: boolean;
+  officialError?: string | null;
+  status: string;
+  messageId?: string | null;
+  hostAccountUuid: string;
+  peerAccountUuid?: string | null;
+  peerRemoteUserId?: string | null;
+  reply: string;
+}
+
 export interface AccountRecord {
   providerId: ProviderId;
   uuid: string;

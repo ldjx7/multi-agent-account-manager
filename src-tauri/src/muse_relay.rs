@@ -25,7 +25,10 @@ const MAX_FORWARDED_MEDIA_COUNT: usize = 3;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RelayParticipantInput {
+  #[serde(default)]
   pub account_uuid: String,
+  #[serde(default)]
+  pub remote_user_id: Option<String>,
   #[serde(default)]
   pub role: Option<String>,
   #[serde(default)]
@@ -36,6 +39,7 @@ pub struct RelayParticipantInput {
 #[serde(rename_all = "camelCase")]
 pub struct RelayParticipant {
   pub account_uuid: String,
+  pub remote_user_id: Option<String>,
   pub alias: String,
   pub provider_id: String,
   pub role: String,
@@ -307,11 +311,33 @@ pub async fn start_muse_relay(
   let mut participants = Vec::with_capacity(participant_inputs.len());
   for (idx, inp) in participant_inputs.into_iter().enumerate() {
     let target_uuid = inp.account_uuid.trim();
+    let target_uid = inp
+      .remote_user_id
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty());
     let acc = snap
       .accounts
       .iter()
-      .find(|a| a.uuid == target_uuid)
-      .ok_or_else(|| format!("未找到参与接力的账号: {target_uuid}"))?;
+      .find(|a| {
+        (!target_uuid.is_empty() && a.uuid == target_uuid)
+          || target_uid.is_some_and(|uid| {
+            a.remote_user_id
+              .as_deref()
+              .map(str::trim)
+              .is_some_and(|u| u == uid)
+          })
+      })
+      .ok_or_else(|| {
+        format!(
+          "未找到参与接力的账号: {}",
+          if !target_uuid.is_empty() {
+            target_uuid
+          } else {
+            target_uid.unwrap_or("")
+          }
+        )
+      })?;
     if acc.auth_state == AuthState::LoggedOut {
       return Err(format!("参与接力的账号「{}」已掉线，请先重新登录", acc.alias));
     }
@@ -329,6 +355,7 @@ pub async fn start_muse_relay(
       .to_string();
     participants.push(RelayParticipant {
       account_uuid: acc.uuid.clone(),
+      remote_user_id: acc.remote_user_id.clone(),
       alias: if acc.alias.trim().is_empty() {
         acc.uuid.chars().take(8).collect()
       } else {
@@ -404,9 +431,50 @@ pub async fn start_muse_relay(
           .unwrap_or_default();
 
         let send_attachments = carry_attachments.take();
-        let send_res = mgr
-          .send_direct_message(&app, &p.provider_id, &p.account_uuid, &prompt, send_attachments)
-          .await;
+        let retry_delays_secs = [0u64, 3, 8, 15];
+        let mut send_res: Result<crate::ManagerSnapshot, String> =
+          Err("未执行发送".to_string());
+        for (attempt, delay) in retry_delays_secs.iter().enumerate() {
+          if *delay > 0 {
+            if relay_mgr.is_stop_requested(&run_id_bg) {
+              break;
+            }
+            tokio::time::sleep(Duration::from_secs(*delay)).await;
+          }
+          let res = mgr
+            .send_direct_message(
+              &app,
+              &p.provider_id,
+              &p.account_uuid,
+              &prompt,
+              if attempt == 0 {
+                send_attachments.clone()
+              } else {
+                send_attachments.clone()
+              },
+            )
+            .await;
+          match res {
+            Ok(snap_after) => {
+              send_res = Ok(snap_after);
+              break;
+            }
+            Err(err) => {
+              let lower = err.to_ascii_lowercase();
+              let is_transient = lower.contains("429")
+                || lower.contains("503")
+                || lower.contains("too many requests")
+                || lower.contains("noise")
+                || lower.contains("timeout")
+                || lower.contains("连接失败")
+                || lower.contains("reset");
+              send_res = Err(err);
+              if !is_transient || attempt + 1 >= retry_delays_secs.len() {
+                break;
+              }
+            }
+          }
+        }
 
         let assistant_msg_id = match send_res {
           Ok(snap_after) => snap_after
@@ -553,6 +621,7 @@ mod tests {
     let participants = vec![
       RelayParticipant {
         account_uuid: "u1".to_string(),
+        remote_user_id: None,
         alias: "云路".to_string(),
         provider_id: "muse".to_string(),
         role: "策划".to_string(),
@@ -560,6 +629,7 @@ mod tests {
       },
       RelayParticipant {
         account_uuid: "u2".to_string(),
+        remote_user_id: None,
         alias: "云镜".to_string(),
         provider_id: "muse".to_string(),
         role: "审核".to_string(),

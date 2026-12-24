@@ -5774,3 +5774,302 @@ pub(super) fn build_group_sync_latest_js(
     .replace("__MATCH_ORIGINAL__", if match_original { "true" } else { "false" })
 }
 
+pub(super) const MUSE_PEER_MENTION_INIT_JS: &str = r#"(() => {
+  if (window.__maamMuseMentionInstalled) return;
+  window.__maamMuseMentionInstalled = true;
+  window.__maamMusePeers = Array.isArray(window.__maamMusePeers) ? window.__maamMusePeers : [];
+  window.__maamSetMusePeers = (list) => {
+    window.__maamMusePeers = Array.isArray(list) ? list : [];
+  };
+
+  const isMuseHost = () => {
+    const h = (location.hostname || '').toLowerCase();
+    return h === 'muse.ai' || h.endsWith('.muse.ai') || h === 'meta.ai' || h.endsWith('.meta.ai');
+  };
+
+  const getComposerValue = (el) => {
+    if (!el) return '';
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') return el.value || '';
+    return el.innerText || el.textContent || '';
+  };
+
+  const setComposerValue = (el, val) => {
+    if (!el) return;
+    if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+      if (desc && typeof desc.set === 'function') {
+        desc.set.call(el, val);
+      } else {
+        el.value = val;
+      }
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return;
+    }
+    el.focus();
+    el.textContent = val;
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: val }));
+  };
+
+  const sortedPeers = () => {
+    return (window.__maamMusePeers || [])
+      .filter((p) => p && typeof p.alias === 'string' && p.alias.trim())
+      .slice()
+      .sort((a, b) => b.alias.trim().length - a.alias.trim().length);
+  };
+
+  const formatPeerTag = (peer) => {
+    const parts = [`Muse Network 目标: ${peer.alias.trim()}`];
+    if (peer.userId && String(peer.userId).trim()) {
+      parts.push(`user_id: ${String(peer.userId).trim()}`);
+    }
+    if (peer.email && String(peer.email).trim()) {
+      parts.push(`email: ${String(peer.email).trim()}`);
+    }
+    return `[${parts.join(' | ')}]（请通过 Muse Network 精准联系该目标 Muse 并向我汇报对方回复）`;
+  };
+
+  const findMentionedPeer = (text) => {
+    const raw = String(text || '').trim();
+    if (!raw) return null;
+    if (/user_id\s*:|Muse Network 目标\s*:/.test(raw)) return null;
+    const peers = sortedPeers();
+    for (const p of peers) {
+      const alias = p.alias.trim();
+      if (!alias) continue;
+      if (raw.includes(`@${alias}`)) return p;
+      const prefixes = [
+        `找${alias}`,
+        `联系${alias}`,
+        `问${alias}`,
+        `告诉${alias}`,
+        `${alias}，`,
+        `${alias},`,
+        `${alias}：`,
+        `${alias}:`,
+        `${alias} `,
+      ];
+      if (prefixes.some((pre) => raw.startsWith(pre))) return p;
+    }
+    return null;
+  };
+
+  let popup = null;
+  let popupTarget = null;
+  let popupItems = [];
+  let popupIdx = 0;
+
+  const closePopup = () => {
+    if (popup && popup.parentNode) popup.parentNode.removeChild(popup);
+    popup = null;
+    popupTarget = null;
+    popupItems = [];
+    popupIdx = 0;
+  };
+
+  const applyPeerSelection = (el, peer) => {
+    const cur = getComposerValue(el);
+    const atIdx = cur.lastIndexOf('@');
+    const tagParts = [`@${peer.alias.trim()}`];
+    if (peer.userId && String(peer.userId).trim()) {
+      tagParts.push(`[user_id:${String(peer.userId).trim()}]`);
+    } else if (peer.email && String(peer.email).trim()) {
+      tagParts.push(`[email:${String(peer.email).trim()}]`);
+    }
+    const replacement = `${tagParts.join('')} `;
+    const next = atIdx >= 0 ? cur.slice(0, atIdx) + replacement : cur + replacement;
+    setComposerValue(el, next);
+    closePopup();
+    el.focus();
+  };
+
+  const renderPopup = (el, query) => {
+    const q = String(query || '').trim().toLowerCase();
+    const matches = sortedPeers()
+      .filter((p) => {
+        if (!q) return true;
+        return (
+          p.alias.toLowerCase().includes(q) ||
+          (p.email && p.email.toLowerCase().includes(q)) ||
+          (p.userId && String(p.userId).toLowerCase().includes(q))
+        );
+      })
+      .slice(0, 8);
+    if (matches.length === 0) {
+      closePopup();
+      return;
+    }
+    popupTarget = el;
+    popupItems = matches;
+    if (popupIdx >= matches.length) popupIdx = 0;
+
+    if (!popup) {
+      popup = document.createElement('div');
+      popup.id = '__maam-muse-mention-popup';
+      popup.style.cssText = [
+        'position:fixed',
+        'z-index:2147483647',
+        'min-width:260px',
+        'max-width:380px',
+        'max-height:240px',
+        'overflow-y:auto',
+        'background:#1c1e24',
+        'color:#f3f4f6',
+        'border:1px solid rgba(255,255,255,0.14)',
+        'border-radius:10px',
+        'box-shadow:0 10px 30px rgba(0,0,0,0.45)',
+        'padding:4px',
+        'font-size:12px',
+        'font-family:system-ui,-apple-system,sans-serif',
+      ].join(';');
+      document.body.appendChild(popup);
+    }
+
+    const rect = el.getBoundingClientRect();
+    popup.style.left = `${Math.max(8, Math.min(window.innerWidth - 390, rect.left))}px`;
+    popup.style.bottom = `${Math.max(8, window.innerHeight - rect.top + 8)}px`;
+    popup.innerHTML = '';
+
+    matches.forEach((p, idx) => {
+      const row = document.createElement('div');
+      row.style.cssText = [
+        'display:flex',
+        'align-items:center',
+        'justify-content:space-between',
+        'gap:8px',
+        'padding:6px 10px',
+        'border-radius:6px',
+        'cursor:pointer',
+        idx === popupIdx ? 'background:#2b5cff;color:#fff;' : 'background:transparent;',
+      ].join(';');
+      const left = document.createElement('span');
+      left.style.fontWeight = '600';
+      left.textContent = p.alias;
+      const right = document.createElement('span');
+      right.style.cssText = 'opacity:0.75;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+      right.textContent = p.userId ? `uid:${String(p.userId).slice(-8)}` : (p.email || '');
+      row.appendChild(left);
+      row.appendChild(right);
+      row.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        applyPeerSelection(el, p);
+      });
+      popup.appendChild(row);
+    });
+  };
+
+  document.addEventListener('input', (ev) => {
+    if (!isMuseHost()) return;
+    const el = ev.target;
+    if (!el || !(el.matches && el.matches('textarea, [contenteditable="true"]'))) return;
+    const val = getComposerValue(el);
+    const atIdx = val.lastIndexOf('@');
+    if (atIdx >= 0) {
+      const afterAt = val.slice(atIdx + 1);
+      if (!/\s/.test(afterAt) && afterAt.length <= 24) {
+        renderPopup(el, afterAt);
+        return;
+      }
+    }
+    closePopup();
+  }, true);
+
+  let bypassClick = false;
+  let bypassEnter = false;
+
+  const findSendButton = (composer) => {
+    const form = composer && composer.closest ? composer.closest('form') : null;
+    const scope = form || (composer && composer.parentElement && composer.parentElement.parentElement) || document;
+    const btns = Array.from(scope.querySelectorAll('button'));
+    return (
+      btns.find((b) => !b.disabled && (b.type === 'submit' || /send|发送/i.test((b.getAttribute('aria-label') || '') + (b.innerText || '')))) ||
+      btns.filter((b) => !b.disabled && b.getBoundingClientRect().width > 16).pop() ||
+      null
+    );
+  };
+
+  document.addEventListener('keydown', (ev) => {
+    if (!isMuseHost()) return;
+    const el = ev.target;
+    if (!el || !(el.matches && el.matches('textarea, [contenteditable="true"]'))) return;
+
+    if (popup && popupTarget === el && popupItems.length > 0) {
+      if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        popupIdx = (popupIdx + 1) % popupItems.length;
+        renderPopup(el, '');
+        return;
+      }
+      if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        popupIdx = (popupIdx - 1 + popupItems.length) % popupItems.length;
+        renderPopup(el, '');
+        return;
+      }
+      if (ev.key === 'Escape') {
+        closePopup();
+        return;
+      }
+      if ((ev.key === 'Enter' || ev.key === 'Tab') && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        applyPeerSelection(el, popupItems[popupIdx]);
+        return;
+      }
+    }
+
+    if (bypassEnter) return;
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.isComposing) {
+      const val = getComposerValue(el);
+      const peer = findMentionedPeer(val);
+      if (!peer) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      const enriched = `${val.trim()}\n${formatPeerTag(peer)}`;
+      setComposerValue(el, enriched);
+      requestAnimationFrame(() => {
+        const sendBtn = findSendButton(el);
+        if (sendBtn) {
+          bypassClick = true;
+          sendBtn.click();
+          setTimeout(() => { bypassClick = false; }, 120);
+        } else {
+          bypassEnter = true;
+          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+          setTimeout(() => { bypassEnter = false; }, 120);
+        }
+      });
+    }
+  }, true);
+
+  document.addEventListener('click', (ev) => {
+    if (!isMuseHost() || bypassClick) return;
+    const target = ev.target;
+    const btn = target && target.closest ? target.closest('button') : null;
+    if (!btn || btn.disabled) return;
+    const label = ((btn.getAttribute('aria-label') || '') + ' ' + (btn.innerText || '')).trim();
+    const isSend = btn.type === 'submit' || /send|发送/i.test(label) || (btn.closest('form') && btn === findSendButton(btn.closest('form').querySelector('textarea, [contenteditable="true"]')));
+    if (!isSend) return;
+    const scope = btn.closest('form') || document;
+    const composer = scope.querySelector('textarea, [contenteditable="true"]');
+    if (!composer) return;
+    const val = getComposerValue(composer);
+    const peer = findMentionedPeer(val);
+    if (!peer) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    const enriched = `${val.trim()}\n${formatPeerTag(peer)}`;
+    setComposerValue(composer, enriched);
+    requestAnimationFrame(() => {
+      bypassClick = true;
+      btn.click();
+      setTimeout(() => { bypassClick = false; }, 120);
+    });
+  }, true);
+})();"#;
+
+

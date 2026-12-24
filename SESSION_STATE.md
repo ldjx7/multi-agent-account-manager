@@ -1,76 +1,48 @@
 # 当前会话状态与断点记录 (SESSION_STATE.md)
 
-> 最后更新：2026-12-24 10:58 (+08:00)。
-> 当前仓库：`E:\project\github\power-detect\multi-agent-account-manager`（fork: `git@github.com:xusofty-cyber/multi-agent-account-manager.git`）
-> 当前分支：`local-custom`（跟踪 `origin/codex/local-custom`，同步分支 `origin/develop`），HEAD `c5a2202`（工作区有已验证但尚未提交的新增改动）。
+> 最后更新：2026-12-25 07:38 (+08:00)。
+> 当前仓库：`e:\projects\github\multi-agent-account-manager\原作者\multi-agent-account-manager`（fork remote: `myfork` -> `git@github.com:xusofty-cyber/multi-agent-account-manager.git`，upstream: `origin`）
+> 当前分支：`codex/local-custom`（基线 `0.9.14`，前序提交 `a4fd8a2` 已推送 `myfork`）。
 
 ---
 
 ## 一、当前任务概览
 
-- **主线目标**：在自有 fork 分支 `local-custom` 上增强 Muse 批量运维、原生 Windows 电脑控制（Route A）、失效自动重登与多 Muse 协同对话能力，并保持可随时打包 Windows Release 安装包。
+- **主线目标**：完成 Muse 不可变 `user_id`（`remoteUserId`）接入、基于官方 `Facebook.Muse_7.17.0.0` 逆向分析实现纯协议 Muse Network（`peers.*`）容错互通、Muse WebView 会话内 `@Muse` 自动附带 `user_id` 发送增强，并提交推送 `myfork` 与构建 Windows Release 安装包。
 
 ---
 
-## 二、已提交里程碑（最近 8 笔）
+## 二、本轮已完成工作
 
-- `7e257db`：新增 `tools/muse_batch_login/` 独立网页批量登录工具与 `docs/local-custom-features.md`。
-- `335e720`：定时保活单轮精确执行（每时段每号一次、不中断收尾、轮次结束自动瘦身静态缓存）。
-- `ae1f30d`：移植官方 Muse Windows 原生 PC Node RPC（`src-tauri/src/muse_node.rs` + UIA 控件树 + Set-of-Marks 标注 + `docs/muse-native-pc-node.md`）。
-- `b9bb537` / `6cd967b` / `03201aa` / `13bf7fc`：多账号 PC 节点控制、`files.write`/`edit`/`shell.exec`、多宫格工作区与单格 PC 控制、Release CSP CSSOM 修复。
-- `c5a2202`：纯 Rust 原生 Muse 登录失效自动重登（支持 `ulife.vip` / QQ / 163 邮箱 + 2FA TOTP，`src-tauri/src/muse_auto_relogin.rs`、`src/muse-auto-relogin.ts`）。
+1. **不可变用户 ID (`remoteUserId`) 全链路接入（提交 `a4fd8a2`）**
+   - `storage.rs` / `cloud_sync.rs` / `types.ts`：`AccountRecord` 新增 `remoteUserId`，支持序列化与云同步合并。
+   - `webview_scripts.rs` / `webview_lifecycle.rs`：提取 Muse 服务端不可变 `user_id` 并落库通知前端。
+   - `src/main.ts`：额度 CSV 导出新增“用户ID”列。
 
----
+2. **官方 Muse 7.17.0.0 逆向与纯协议 Muse Network 互通**
+   - 通过 REA 分析 `C:\Program Files\WindowsApps\Facebook.Muse_7.17.0.0_x64__8xx8rvfyw5nnt`（`Muse.Core.dll` / `Muse.Root.dll` / `Embed\hatch\index.html`），确认 Muse Network（`trusted-network`）全部通过 `SERVICE_DAEMON` Noise WebSocket RPC（`GET /peers`、`POST /peers/invites`、`POST /peers/invites/accept`、`GET /peers/requests`、`POST /peers/requests/{id}/confirm`）执行。
+   - **`src-tauri/src/protocol_muse.rs`**：新增 `fetch_muse_peers_list`、`create_muse_peer_invite`、`accept_muse_peer_invite`、`confirm_muse_pending_requests` 及 `429`/`503` 退避重试。
+   - **`src-tauri/src/session_manager/accounts_proxy.rs` & `lib.rs` & `build.rs` & `capabilities/manager.json`**：新增 `get_muse_network_peers`、`connect_muse_network_pair`、`send_muse_network_message`（支持 `auto` 官方优先+自动互连+协议兜底 / `official_only` / `protocol_relay`）。
+   - **`src-tauri/src/muse_relay.rs` & `mcp_bridge.rs`**：`RelayParticipant` 支持 `remote_user_id` 与单轮 `429`/WS 指数退避重试；`diehao_muse_network_ask` 支持 `peer_user_id` 与 `mode`。
+   - **`src/types.ts` & `src/main.ts`**：升级「Muse 官方互联中心」，支持显示 `remoteUserId`、一键纯协议互连、刷新官方互连状态与多模式容错沟通。
 
-## 三、当前工作区未提交改动（已验证通过）
+3. **Muse WebView 聊天框 `@Muse` 自动附带 `user_id` 增强**
+   - **`src-tauri/src/session_manager/webview_scripts.rs` & `webview_lifecycle.rs`**：注入 `MUSE_PEER_MENTION_INIT_JS`，在 `muse.ai` 输入框支持 `@` 选人浮层，以及在发送 `云歌，...` / `找云歌...` / `@云歌...` 时自动附带 `user_id` 与邮箱标签，切号时通过 `window.__maamSetMusePeers` 同步最新列表。
 
-### 1. Muse 登录失效自动重登优化（针对 `c5a2202`）
-- **`src-tauri/src/muse_auto_relogin.rs`**：
-  - 补齐 `Sec-Fetch-Site` / `Sec-Fetch-Mode` / `Sec-Fetch-Dest` 请求头，按 `account_uuid` 确定性分配 Chrome 133–136 指纹。
-  - 新增 `parse_http_date_to_unix` 解析 `Expires=` 日期并过滤已过期 Cookie，防止重启丢登录态。
-  - 全局缓存邮局 Token 与 `/mail/groups` 路由（10 分钟 TTL，401 自动刷新）；`snapshot_uids` 失败重试；`confirm-otp` 遇 `invalid_code` 且未超时时继续等待更新邮件重确认。
-  - 新增 `test_mail_connection` 测试邮局 API 与云端 2FA 连通性；全局 `Semaphore` 限制最大并发重登数为 `2`。
-- **`src-tauri/src/session_manager/direct_chat.rs`**：协议直聊遇到 `ProtocolOutcome::NeedsAuth` 时补挂 `maybe_spawn_muse_auto_relogin`。
-- **`src-tauri/src/session_manager/accounts_proxy.rs` & `lib.rs` & `build.rs` & `capabilities/manager.json`**：新增 `test_muse_mail_connection`、`relogin_all_expired_muse_accounts` 命令。
-- **`src/muse-auto-relogin.ts`**：设置卡片新增「测试邮局连接」「一键重登全部失效 Muse」「刷新日志」按钮。
-
-### 2. 多 Muse 并发调度与接力对话（借鉴 `muse-cockpit` 方案 1 & 2）
-- **`src-tauri/src/mcp_bridge.rs`**：
-  - 新增 `diehao_broadcast_muse`（并发向多个 Muse 账号派发任务，支持 `wait_mode: "async" | "any" | "all"`）。
-  - 新增 `diehao_wait_tasks`（多 `task_id` 零轮询事件汇聚，`mode: "any"` 在任一完成或触发 `waiting_approval`/`needs_auth` 时立即唤醒并返回 `pending_task_ids`）。
-  - 新增 `diehao_relay_chat`、`diehao_get_relay_status`（`diehao_*` MCP 工具共 16 个）。
-- **`src-tauri/src/muse_relay.rs`（新增）**：
-  - 多 Muse 纯协议接力协作引擎（支持 2–6 个账号、1–5 轮、自定义角色与提示词，自动转发上一棒回复文本与生成的本地媒体附件）。
-- **`src-tauri/src/session_manager/accounts_proxy.rs` & `lib.rs` & `build.rs` & `capabilities/manager.json`**：新增 `start_muse_relay`、`stop_muse_relay`、`get_muse_relay_status`、`list_muse_relays`。
-- **`src/muse-relay.ts`（新增） & `src/main.ts`**：在「设置 → 一键群发」下方接入「多 Muse 接力协作对话」可视化面板（含 1.5s 实时轮询与停止按钮）。
+4. **开源方案调研**
+   - 完成 `Aenvo/MuseLink`（Tailscale/Cloudflare 隧道 + 本地编码 Agent 编排）与 `SFDW-Cloud/muse-cockpit`（进程级多实例隔离 + 零轮询事件等待与审批卡拦截）调研对比。
 
 ---
 
-## 四、验证证据
+## 三、验证证据
 
-- **前端构建**：`npm run build` (`tsc && vite build`) → 通过（3.87s）。
-- **Rust 单元测试**：
-  - `cargo test --manifest-path src-tauri/Cargo.toml muse_auto_relogin::tests` → 4 passed, 0 failed。
-  - `cargo test --manifest-path src-tauri/Cargo.toml muse_relay::tests` → 1 passed, 0 failed。
-  - `cargo test --manifest-path src-tauri/Cargo.toml mcp_bridge::tests::diehao_mcp_tools` → 1 passed, 0 failed。
-- **Windows Release 打包**（在自动重登优化完成后、多 Muse 接力改动前执行）：
-  - `npm run tauri build` → exited 0（11m 12s），产物：
-    - `src-tauri/target/release/bundle/nsis/叠号_0.9.13_x64-setup.exe`（10.28 MiB）
-    - `src-tauri/target/release/multi-agent-account-manager.exe`（34.7 MB）
-  - **注意**：如需把「多 Muse 并发群发/零轮询/接力对话」也打进安装包，需要重新执行 `npm run tauri build`。
+- `npx tsc --noEmit && npm run build`：通过（`vite build` 正常生成产物）。
+- `cargo check --manifest-path src-tauri/Cargo.toml --all-targets`：通过（0 错误）。
+- `cargo test --manifest-path src-tauri/Cargo.toml --lib`：通过（`231 passed; 0 failed; 1 ignored`）。
 
 ---
 
-## 五、断点与待办（新会话可直接接续）
+## 四、待执行收尾
 
-- [ ] 实机验收「测试邮局连接」「自动重登」及「多 Muse 接力协作对话」面板。
-- [ ] 如需包含最新 `muse_relay` / `diehao_broadcast_muse` / `diehao_wait_tasks` 改动：重新运行 `npm run tauri build` 生成新安装包。
-- [ ] 将当前工作区 11 个修改/新增文件精准提交并推送到 `origin/codex/local-custom` 与 `origin/develop`（推送需使用：`GIT_SSH_COMMAND="ssh -i ~/.ssh/id_ed25519_xusofty -o IdentitiesOnly=yes"`）。
-
----
-
-## 六、现场注意与环境约束
-
-- `src-tauri/permissions/autogenerated/*.toml` 存在 `tauri-build` 自动生成导致的大量换行符/空白变更，提交前务必 `git checkout -- src-tauri/permissions/autogenerated/`，只保留真正新增的权限 `.toml`（如有）。
-- 本机参考仓库：`E:\project\github\power-detect\muse-cockpit`（供灵感参考）、`E:\project\github\power-detect\tools\muse_batch_login\output\`（本地已登录测试 Cookie）。
-- 工具约束：命令行统一通过 `fastsh` MCP 执行（`run_command` 被前置钩子拦截）。
+- [ ] 提交本次改动（含 `PROJECT_CONTEXT.md`、`SESSION_STATE.md` 及新增权限 `.toml`）并推送到 `myfork codex/local-custom`。
+- [ ] 执行 `npm run tauri -- build` 生成 `0.9.14` Windows Release 安装包。

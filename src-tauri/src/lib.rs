@@ -1678,6 +1678,59 @@ async fn open_muse_network_url(
 }
 
 #[tauri::command]
+async fn get_muse_network_peers(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<Vec<crate::protocol_muse::MusePeerContact>, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以查询 Muse 互联列表".to_string());
+  }
+  mgr.get_muse_network_peers(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn connect_muse_network_pair(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  host_uuid: String,
+  peer_uuid: String,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以建立 Muse 互联".to_string());
+  }
+  mgr
+    .connect_muse_network_pair(&app, &host_uuid, &peer_uuid)
+    .await
+}
+
+#[tauri::command]
+async fn send_muse_network_message(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  host_uuid: String,
+  peer_identifier: String,
+  task: String,
+  mode: Option<String>,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以发起 Muse 互联沟通".to_string());
+  }
+  mgr
+    .send_muse_network_message(
+      &app,
+      &host_uuid,
+      &peer_identifier,
+      &task,
+      mode.as_deref().unwrap_or("auto"),
+    )
+    .await
+}
+
+#[tauri::command]
 async fn set_ui_zoom(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -4983,6 +5036,9 @@ pub fn run() {
       get_window_last_input_tick,
       focus_manager_webview,
       open_muse_network_url,
+      get_muse_network_peers,
+      connect_muse_network_pair,
+      send_muse_network_message,
       set_ui_zoom,
       set_desktop_drawer_open,
       set_desktop_left_pane_width,

@@ -1,6 +1,6 @@
 # 项目上下文与长期事实 (PROJECT_CONTEXT.md)
 
-> 记录 `multi-agent-account-manager` 本地个性化分支的长期事实与约束。会话断点见 `SESSION_STATE.md`。最后核实：2026-12-15。
+> 记录 `multi-agent-account-manager` 本地个性化分支的长期事实与约束。会话断点见 `SESSION_STATE.md`。最后核实：2026-12-25（基线版本 `0.9.14`）。
 
 ---
 
@@ -19,7 +19,8 @@
 ## 二、代码仓库与技术栈
 
 - **上游仓库**：`https://github.com/ldjx7/multi-agent-account-manager`（remote `origin`，分支 `main`）
-- **本地开发分支**：`codex/cue-local-customizations`（只在本地提交，不推送）。本地 `main` 不使用，可落后于 `origin/main`。
+- **个人 Fork 仓库**：`git@github.com:xusofty-cyber/multi-agent-account-manager.git`（remote `myfork`）
+- **本地开发分支**：`codex/local-custom`（合并上游 `origin/main` 并只推送到 `myfork`，禁止推送到上游 `origin`）。
 - **运行环境**：Windows 桌面为主；Android / iOS 壳随上游。
 
 | 层级 | 技术栈 | 说明 |
@@ -70,6 +71,12 @@
 | 轮换保活 | 导航栏「保活」开关，逐个切换全部账号，确认加载并稳定 2 秒后停留 N 秒（设置 5–30 秒，默认 15）；失败/90 秒超时跳过，每轮间隔 60 秒 | `src/main.ts`（`runKeepAliveRotation`、`KEEPALIVE_*`） |
 | 锁定 | 导航栏「锁定」手动锁屏；无操作 N 分钟自动锁（0–240，0 关闭）；错 5 次冷却 30 秒 | `src/main.ts`（`lockApp`、`LOCK_*`） |
 | Release 优化 | `[profile.release]` strip / lto / codegen-units=1 / opt-level="s" | `src-tauri/Cargo.toml` |
+| 定时保活与全屏锁屏 | 多时段定时保活（添加/删除时段，锁屏下继续执行，可手动结束当前任务）+ 全屏锁屏 | `src/main.ts` |
+| 账号额度 CSV 导出 | 导出所有账号名称、邮箱、`remoteUserId`（用户ID）、额度、重置时间等 | `src/main.ts` |
+| 多账号 PC Node 与多宫格 | 原生 Windows PC 控制（`muse_node.rs`）+ 多账号同时控电脑 + 自适应多宫格 | `src-tauri/src/muse_node.rs`、`src/multi-grid.ts` |
+| Muse 自动重登 | 失效自动邮箱验证码 + 2FA TOTP 重登（`ulife.vip`/QQ/163） | `src-tauri/src/muse_auto_relogin.rs`、`src/muse-auto-relogin.ts` |
+| Muse 唯一用户 ID (`remoteUserId`) | 从 Muse WebView/API 提取不可变 `user_id` 持久化、云同步并在导出表输出 | `storage.rs`、`webview_scripts.rs`、`webview_lifecycle.rs`、`cloud_sync.rs`、`types.ts`、`main.ts` |
+| Muse Network 纯协议互通与会话 `@` 增强 | 基于 `SERVICE_DAEMON` `peers.*` RPC 实现一键纯协议互连、状态查询、`auto` 容错兜底沟通（429/503 重试 + 协议直连兜底）、`muse_relay` 退避重试，以及 Muse WebView 内 `@` 选人与发送前自动附带 `user_id` | `protocol_muse.rs`、`accounts_proxy.rs`、`muse_relay.rs`、`mcp_bridge.rs`、`webview_scripts.rs`、`webview_lifecycle.rs`、`main.ts` |
 | 移动端小改 | Cue 相关 WebView 调整 | `AccountWebActivity.kt`、`AccountWebViewController.swift` |
 | 其他 | `build.rs` 命令清单、`capabilities/manager.json`、`storage.rs`、`tauri.conf.json`、`package.json` | — |
 

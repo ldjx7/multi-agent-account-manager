@@ -3979,6 +3979,417 @@ impl SessionManager {
     crate::muse_relay::MuseRelayManager::global().list()
   }
 
+  async fn resolve_muse_proxy_and_cookie(
+    &self,
+    app: &AppHandle,
+    raw_uuid: &str,
+  ) -> Result<(AccountKey, Option<url::Url>, String), String> {
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的 Muse 账号 UUID".to_string())?;
+    let key = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid,
+    };
+    let proxy_url = {
+      let locked = self.inner.lock().await;
+      let acc = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+        .ok_or_else(|| "未找到对应的 Muse 账号".to_string())?;
+      Self::resolve_account_effective_proxy(&locked.store, acc)?
+    };
+    let cookie_header = self.read_protocol_cookie_header_for_key(app, &key).await?;
+    Ok((key, proxy_url, cookie_header))
+  }
+
+  pub async fn get_muse_network_peers(
+    &self,
+    app: &AppHandle,
+    raw_uuid: &str,
+  ) -> Result<Vec<crate::protocol_muse::MusePeerContact>, String> {
+    let (_key, proxy_url, cookie_header) =
+      self.resolve_muse_proxy_and_cookie(app, raw_uuid).await?;
+    crate::protocol_muse::fetch_muse_peers_list(proxy_url.as_ref(), &cookie_header).await
+  }
+
+  pub async fn connect_muse_network_pair(
+    &self,
+    app: &AppHandle,
+    raw_host_uuid: &str,
+    raw_peer_uuid: &str,
+  ) -> Result<serde_json::Value, String> {
+    let (host_key, host_proxy, host_cookie) =
+      self.resolve_muse_proxy_and_cookie(app, raw_host_uuid).await?;
+    let (peer_key, peer_proxy, peer_cookie) =
+      self.resolve_muse_proxy_and_cookie(app, raw_peer_uuid).await?;
+    if host_key.uuid == peer_key.uuid {
+      return Err("发起号与接收号不能是同一个 Muse 账号".to_string());
+    }
+
+    let (host_uid, peer_uid, peer_alias) = {
+      let locked = self.inner.lock().await;
+      let h = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == host_key.provider_id && a.uuid == host_key.uuid);
+      let p = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == peer_key.provider_id && a.uuid == peer_key.uuid);
+      (
+        h.and_then(|a| a.remote_user_id.clone()),
+        p.and_then(|a| a.remote_user_id.clone()),
+        p.map(|a| a.alias.clone()).unwrap_or_default(),
+      )
+    };
+
+    let existing_peers =
+      crate::protocol_muse::fetch_muse_peers_list(host_proxy.as_ref(), &host_cookie)
+        .await
+        .unwrap_or_default();
+    let already_matched = existing_peers.iter().find(|c| {
+      let active = c.status == "verified" || c.status == "confirmed_local";
+      if !active {
+        return false;
+      }
+      if let Some(ref uid) = peer_uid {
+        if c.muse_id == *uid {
+          return true;
+        }
+      }
+      !peer_alias.trim().is_empty() && c.agent_name.trim().eq_ignore_ascii_case(peer_alias.trim())
+    });
+    if let Some(matched) = already_matched {
+      return Ok(serde_json::json!({
+        "status": "already_connected",
+        "peerStatus": matched.status,
+        "peerMuseId": matched.muse_id,
+        "hostRemoteUserId": host_uid,
+        "peerRemoteUserId": peer_uid,
+        "peers": existing_peers,
+      }));
+    }
+
+    let invite =
+      crate::protocol_muse::create_muse_peer_invite(host_proxy.as_ref(), &host_cookie).await?;
+    let accept_target = if !invite.fragment.trim().is_empty() {
+      invite.fragment.clone()
+    } else {
+      invite.short_link.clone().unwrap_or_default()
+    };
+    let accept_res =
+      crate::protocol_muse::accept_muse_peer_invite(peer_proxy.as_ref(), &peer_cookie, &accept_target)
+        .await?;
+
+    let host_confirmed =
+      crate::protocol_muse::confirm_muse_pending_requests(host_proxy.as_ref(), &host_cookie)
+        .await
+        .unwrap_or(0);
+    let peer_confirmed =
+      crate::protocol_muse::confirm_muse_pending_requests(peer_proxy.as_ref(), &peer_cookie)
+        .await
+        .unwrap_or(0);
+
+    let updated_peers =
+      crate::protocol_muse::fetch_muse_peers_list(host_proxy.as_ref(), &host_cookie)
+        .await
+        .unwrap_or_default();
+
+    Ok(serde_json::json!({
+      "status": "paired",
+      "inviteUrl": invite.short_link,
+      "inviteId": invite.invite_id,
+      "hostConfirmed": host_confirmed,
+      "peerConfirmed": peer_confirmed,
+      "acceptResult": accept_res,
+      "hostRemoteUserId": host_uid,
+      "peerRemoteUserId": peer_uid,
+      "peers": updated_peers,
+    }))
+  }
+
+  async fn send_direct_and_wait_reply(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    provider_id: &str,
+    account_uuid: &str,
+    prompt: &str,
+    timeout_secs: u64,
+  ) -> Result<(String, String, String), String> {
+    let retry_delays_secs = [0u64, 3, 8];
+    let mut last_err = String::new();
+    let mut assistant_msg_id: Option<String> = None;
+
+    for delay in retry_delays_secs {
+      if delay > 0 {
+        tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+      }
+      let snap_before = self.get_snapshot().await;
+      let prev_ids: std::collections::HashSet<String> = snap_before
+        .cue_direct_chats
+        .iter()
+        .find(|c| {
+          c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == provider_id
+            && c.account_uuid == account_uuid
+        })
+        .map(|c| c.messages.iter().map(|m| m.id.clone()).collect())
+        .unwrap_or_default();
+
+      match self
+        .send_direct_message(app, provider_id, account_uuid, prompt, None)
+        .await
+      {
+        Ok(snap_after) => {
+          assistant_msg_id = snap_after
+            .cue_direct_chats
+            .iter()
+            .find(|c| {
+              c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == provider_id
+                && c.account_uuid == account_uuid
+            })
+            .and_then(|c| {
+              c.messages
+                .iter()
+                .rev()
+                .find(|m| m.role != "user" && !prev_ids.contains(&m.id))
+                .or_else(|| c.messages.iter().rev().find(|m| m.role != "user"))
+                .map(|m| m.id.clone())
+            });
+          if assistant_msg_id.is_some() {
+            break;
+          }
+          last_err = "未找到对应的回复消息记录".to_string();
+        }
+        Err(err) => {
+          let lower = err.to_ascii_lowercase();
+          let transient = lower.contains("429")
+            || lower.contains("503")
+            || lower.contains("too many requests")
+            || lower.contains("noise")
+            || lower.contains("timeout")
+            || lower.contains("连接失败");
+          last_err = err;
+          if !transient {
+            break;
+          }
+        }
+      }
+    }
+
+    let Some(msg_id) = assistant_msg_id else {
+      return Err(if last_err.is_empty() {
+        "发送失败".to_string()
+      } else {
+        last_err
+      });
+    };
+
+    let deadline =
+      tokio::time::Instant::now() + std::time::Duration::from_secs(timeout_secs.clamp(15, 300));
+    loop {
+      let cur_snap = self.get_snapshot().await;
+      if let Some(m) = cur_snap
+        .cue_direct_chats
+        .iter()
+        .find(|c| {
+          c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == provider_id
+            && c.account_uuid == account_uuid
+        })
+        .and_then(|c| c.messages.iter().find(|m| m.id == msg_id))
+      {
+        if !matches!(
+          m.status,
+          crate::storage::GroupReplyStatus::Queued
+            | crate::storage::GroupReplyStatus::Sending
+            | crate::storage::GroupReplyStatus::Streaming
+        ) {
+          let status_str = match m.status {
+            crate::storage::GroupReplyStatus::Done => "done",
+            crate::storage::GroupReplyStatus::Error => "error",
+            crate::storage::GroupReplyStatus::NeedsAuth => "needs_auth",
+            crate::storage::GroupReplyStatus::WaitingApproval => "waiting_approval",
+            _ => "other",
+          };
+          if status_str == "done" {
+            return Ok((m.content.clone(), status_str.to_string(), msg_id));
+          }
+          return Err(
+            m.error
+              .clone()
+              .filter(|s| !s.trim().is_empty())
+              .unwrap_or_else(|| format!("回复状态异常: {status_str}")),
+          );
+        }
+      }
+      if tokio::time::Instant::now() >= deadline {
+        return Err("等待 Muse 回复超时".to_string());
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+    }
+  }
+
+  pub async fn send_muse_network_message(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_host_uuid: &str,
+    raw_peer_identifier: &str,
+    task: &str,
+    mode: &str,
+  ) -> Result<serde_json::Value, String> {
+    let clean_task = task.trim();
+    if clean_task.is_empty() {
+      return Err("沟通任务内容不能为空".to_string());
+    }
+    let host_uuid =
+      normalize_uuid(raw_host_uuid).ok_or_else(|| "无效的发起 Muse 账号 UUID".to_string())?;
+    let peer_ident = raw_peer_identifier.trim();
+    if peer_ident.is_empty() {
+      return Err("目标 Muse 标识不能为空".to_string());
+    }
+
+    let snap = self.get_snapshot().await;
+    let host_acc = snap
+      .accounts
+      .iter()
+      .find(|a| a.provider_id.is_muse() && a.uuid == host_uuid)
+      .cloned()
+      .ok_or_else(|| "未找到发起 Muse 账号".to_string())?;
+
+    let peer_norm_uuid = normalize_uuid(peer_ident);
+    let peer_acc_opt = snap
+      .accounts
+      .iter()
+      .find(|a| {
+        a.provider_id.is_muse()
+          && (peer_norm_uuid.as_deref() == Some(a.uuid.as_str())
+            || a.remote_user_id
+              .as_deref()
+              .map(str::trim)
+              .is_some_and(|u| u == peer_ident)
+            || a.alias.trim().eq_ignore_ascii_case(peer_ident)
+            || a.account_email
+              .as_deref()
+              .map(str::trim)
+              .is_some_and(|e| e.eq_ignore_ascii_case(peer_ident)))
+      })
+      .cloned();
+
+    let clean_mode = mode.trim();
+    let peer_is_local_auth = peer_acc_opt
+      .as_ref()
+      .is_some_and(|a| a.auth_state != AuthState::LoggedOut);
+
+    if clean_mode == "protocol_relay" {
+      let peer_acc = peer_acc_opt.ok_or_else(|| {
+        format!("纯协议直通模式要求目标账号「{peer_ident}」在本地已添加")
+      })?;
+      if peer_acc.auth_state == AuthState::LoggedOut {
+        return Err(format!("目标账号「{}」未登录，无法协议直通", peer_acc.alias));
+      }
+      let host_uid_tag = host_acc
+        .remote_user_id
+        .as_deref()
+        .map(|u| format!(" / user_id: {u}"))
+        .unwrap_or_default();
+      let relay_prompt = format!(
+        "【Muse 协同请求 · 来自「{}」{}】\n\n{}",
+        host_acc.alias, host_uid_tag, clean_task
+      );
+      let (reply, status, msg_id) = self
+        .send_direct_and_wait_reply(app, "muse", &peer_acc.uuid, &relay_prompt, 120)
+        .await?;
+      return Ok(serde_json::json!({
+        "channelUsed": "protocol_relay",
+        "fallbackUsed": false,
+        "status": status,
+        "messageId": msg_id,
+        "hostAccountUuid": host_acc.uuid,
+        "peerAccountUuid": peer_acc.uuid,
+        "peerRemoteUserId": peer_acc.remote_user_id,
+        "reply": reply,
+      }));
+    }
+
+    if clean_mode != "official_only" {
+      if let Some(ref peer_acc) = peer_acc_opt {
+        if host_acc.auth_state != AuthState::LoggedOut && peer_acc.auth_state != AuthState::LoggedOut
+        {
+          let _ = self
+            .connect_muse_network_pair(app, &host_acc.uuid, &peer_acc.uuid)
+            .await;
+        }
+      }
+    }
+
+    let peer_hint = match peer_acc_opt {
+      Some(ref a) => {
+        let mut parts = vec![a.alias.clone()];
+        if let Some(email) = a.account_email.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          parts.push(format!("邮箱: {email}"));
+        }
+        if let Some(uid) = a.remote_user_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          parts.push(format!("用户ID: {uid}"));
+        }
+        parts.join("，")
+      }
+      None => peer_ident.to_string(),
+    };
+    let official_prompt = format!(
+      "请通过你的 Muse Network（官方互连）功能直接联系「{peer_hint}」的 Muse，完成以下沟通与协调任务，并向我汇报对方的回复内容与最终结论：\n\n{clean_task}"
+    );
+
+    match self
+      .send_direct_and_wait_reply(app, "muse", &host_acc.uuid, &official_prompt, 120)
+      .await
+    {
+      Ok((reply, status, msg_id)) => Ok(serde_json::json!({
+        "channelUsed": "official_muse_network",
+        "fallbackUsed": false,
+        "status": status,
+        "messageId": msg_id,
+        "hostAccountUuid": host_acc.uuid,
+        "peerAccountUuid": peer_acc_opt.as_ref().map(|a| a.uuid.clone()),
+        "peerRemoteUserId": peer_acc_opt.as_ref().and_then(|a| a.remote_user_id.clone()),
+        "reply": reply,
+      })),
+      Err(official_err) => {
+        if clean_mode == "official_only" || !peer_is_local_auth {
+          return Err(official_err);
+        }
+        let peer_acc = peer_acc_opt.unwrap();
+        let host_uid_tag = host_acc
+          .remote_user_id
+          .as_deref()
+          .map(|u| format!(" / user_id: {u}"))
+          .unwrap_or_default();
+        let fallback_prompt = format!(
+          "【Muse 协同请求（自动协议兜底）· 来自「{}」{}】\n\n{}",
+          host_acc.alias, host_uid_tag, clean_task
+        );
+        let (reply, status, msg_id) = self
+          .send_direct_and_wait_reply(app, "muse", &peer_acc.uuid, &fallback_prompt, 120)
+          .await
+          .map_err(|fb_err| {
+            format!("官方 Muse Network 失败({official_err})，协议兜底亦失败({fb_err})")
+          })?;
+        Ok(serde_json::json!({
+          "channelUsed": "protocol_fallback",
+          "fallbackUsed": true,
+          "officialError": official_err,
+          "status": status,
+          "messageId": msg_id,
+          "hostAccountUuid": host_acc.uuid,
+          "peerAccountUuid": peer_acc.uuid,
+          "peerRemoteUserId": peer_acc.remote_user_id,
+          "reply": reply,
+        }))
+      }
+    }
+  }
+
   pub fn maybe_spawn_muse_auto_relogin(self: &Arc<Self>, app: AppHandle, uuid: String) {
     let cfg = crate::muse_auto_relogin::MuseAutoReloginManager::global().get_config();
     if !cfg.enabled || !cfg.has_mail_credentials() {
