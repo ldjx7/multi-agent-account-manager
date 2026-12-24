@@ -1065,6 +1065,21 @@ pub fn diehao_tools_to_mcp_list() -> Vec<Value> {
       }
     }),
     json!({
+      "name": "diehao_muse_network_ask",
+      "description": "通过官方 Muse Network 互连能力，让发起 Muse 账号直接联系已互连的目标 Muse 账号（按别名或邮箱提示）进行跨 Agent 沟通协调并返回结果。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "host_account_uuid": { "type": "string", "description": "可选，发起沟通的 Muse 账号 UUID。" },
+          "host_alias": { "type": "string", "description": "可选，发起沟通的 Muse 账号别名。" },
+          "peer_name": { "type": "string", "description": "目标已互连 Muse 账号的名称或别名（或邮箱/标识）。" },
+          "task": { "type": "string", "description": "需要发起号通过 Muse Network 与目标 Muse 沟通协调的具体任务。" },
+          "wait_timeout_secs": { "type": "number", "description": "可选，等待回复的超时秒数（默认 120，0 表示立即异步返回 task_id）。" }
+        },
+        "required": ["peer_name", "task"]
+      }
+    }),
+    json!({
       "name": "diehao_list_groups",
       "description": "列出叠号中的多 Agent 群聊及其脱敏成员信息。",
       "inputSchema": {
@@ -1966,6 +1981,100 @@ async fn execute_diehao_mcp_tool(
         Ok(json!({ "count": list.len(), "relays": list }))
       }
     }
+    "diehao_muse_network_ask" => {
+      let peer_name = args
+        .get("peer_name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "缺少必填参数 peer_name".to_string())?;
+      let task = args
+        .get("task")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "缺少必填参数 task".to_string())?;
+      let snap_before = mgr.get_snapshot().await;
+      let host_acc = resolve_target_account(
+        &snap_before.accounts,
+        args.get("host_account_uuid").and_then(|v| v.as_str()),
+        args.get("host_alias").and_then(|v| v.as_str()),
+        Some("muse"),
+      )?;
+      let peer_hint = snap_before
+        .accounts
+        .iter()
+        .find(|a| {
+          a.provider_id.is_muse()
+            && (a.alias.trim().eq_ignore_ascii_case(peer_name)
+              || a
+                .account_email
+                .as_deref()
+                .map(|e| e.trim().eq_ignore_ascii_case(peer_name))
+                .unwrap_or(false))
+        })
+        .map(|a| match a.account_email.as_deref().map(str::trim).filter(|e| !e.is_empty()) {
+          Some(email) => format!("{}（{}）", a.alias, email),
+          None => a.alias.clone(),
+        })
+        .unwrap_or_else(|| peer_name.to_string());
+      let prompt = format!(
+        "请通过你的 Muse Network（官方互连）功能直接联系「{peer_hint}」的 Muse，完成以下沟通与协调任务，并向我汇报对方的回复内容与最终结论：\n\n{task}"
+      );
+      let pid = host_acc.provider_id.as_str().to_string();
+      let prev_ids: std::collections::HashSet<String> = snap_before
+        .cue_direct_chats
+        .iter()
+        .find(|c| {
+          c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == pid
+            && c.account_uuid == host_acc.uuid
+        })
+        .map(|c| c.messages.iter().map(|m| m.id.clone()).collect())
+        .unwrap_or_default();
+      let snap_after = mgr
+        .send_direct_message(app, &pid, &host_acc.uuid, &prompt, None)
+        .await?;
+      let assistant_msg_id = snap_after
+        .cue_direct_chats
+        .iter()
+        .find(|c| {
+          c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == pid
+            && c.account_uuid == host_acc.uuid
+        })
+        .and_then(|c| {
+          c.messages
+            .iter()
+            .rev()
+            .find(|m| m.role != "user" && !prev_ids.contains(&m.id))
+            .or_else(|| c.messages.iter().rev().find(|m| m.role != "user"))
+            .map(|m| m.id.clone())
+        })
+        .ok_or_else(|| "已发送互连沟通消息，但未找到对应的回复消息记录".to_string())?;
+      let rec = LocalMcpTaskRecord {
+        task_id: format!("mcp_{}", uuid::Uuid::new_v4().simple()),
+        kind: "direct".to_string(),
+        provider_id: pid,
+        account_uuid: host_acc.uuid.clone(),
+        account_alias: host_acc.alias.clone(),
+        group_id: String::new(),
+        user_msg_id: String::new(),
+        assistant_msg_id,
+        created_at_ms: now_epoch_ms(),
+      };
+      store_mcp_task(tasks, rec.clone()).await;
+      let wait_secs = args.get("wait_timeout_secs").and_then(|v| v.as_u64()).unwrap_or(120);
+      if wait_secs == 0 {
+        Ok(json!({
+          "ok": true,
+          "status": "pending",
+          "task_id": rec.task_id,
+          "host_alias": rec.account_alias,
+          "peer": peer_hint,
+        }))
+      } else {
+        Ok(wait_for_mcp_tasks(app, mgr, &[rec], "all", wait_secs.clamp(5, 600)).await)
+      }
+    }
     "diehao_list_groups" => {
       let snap = mgr.get_snapshot().await;
       let groups: Vec<Value> = snap
@@ -2635,7 +2744,7 @@ mod tests {
   #[test]
   fn diehao_mcp_tools_list_and_account_sanitization() {
     let tools = diehao_tools_to_mcp_list();
-    assert_eq!(tools.len(), 16);
+    assert_eq!(tools.len(), 17);
     for expected in [
       "diehao_list_accounts",
       "diehao_ask_account",
@@ -2645,6 +2754,7 @@ mod tests {
       "diehao_wait_tasks",
       "diehao_relay_chat",
       "diehao_get_relay_status",
+      "diehao_muse_network_ask",
       "diehao_list_groups",
       "diehao_send_group",
       "diehao_list_notes",

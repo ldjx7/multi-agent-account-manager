@@ -613,6 +613,7 @@ impl SessionManager {
     app: &AppHandle,
     raw_uuid: &str,
     raw_url: Option<String>,
+    auto_confirm: bool,
   ) -> Result<ManagerSnapshot, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的 Muse 账号 UUID".to_string())?;
     let target_raw = raw_url
@@ -673,6 +674,55 @@ impl SessionManager {
           let _ = wv.navigate(parsed.clone());
         }
       }
+    }
+    #[cfg(desktop)]
+    if auto_confirm {
+      let app_bg = app.clone();
+      let mgr_bg = Arc::clone(self);
+      let key_bg = key.clone();
+      tokio::spawn(async move {
+        const AUTO_CONFIRM_JS: &str = r#"(function(){
+          if (window.__maamMuseNetConfirmRunning) return;
+          window.__maamMuseNetConfirmRunning = true;
+          var tries = 0;
+          var maxTries = 26;
+          var timer = setInterval(function(){
+            tries++;
+            if (tries > maxTries) {
+              clearInterval(timer);
+              window.__maamMuseNetConfirmRunning = false;
+              return;
+            }
+            var p = (location.pathname || '').toLowerCase();
+            if (p.indexOf('network') === -1 && p.indexOf('invite') === -1 && p.indexOf('connect') === -1 && p.indexOf('space') === -1) {
+              return;
+            }
+            var btns = Array.from(document.querySelectorAll('button, [role="button"], a[role="button"]'));
+            var re = /^(accept(\s+invite|\s*&\s*connect)?|connect|confirm|join(\s+space)?|接受(邀请)?|同意(互连|互联|连接)?|确认(连接|互连|加入)?|加入(空间)?)$/i;
+            for (var i = 0; i < btns.length; i++) {
+              var b = btns[i];
+              if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
+              var rect = b.getBoundingClientRect();
+              if (!rect || rect.width < 12 || rect.height < 12) continue;
+              var txt = (b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
+              if (txt && re.test(txt)) {
+                b.click();
+                clearInterval(timer);
+                window.__maamMuseNetConfirmRunning = false;
+                return;
+              }
+            }
+          }, 700);
+        })();"#;
+        for delay_ms in [1500u64, 3500u64, 6000u64] {
+          tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+          if let Some(lbl) = mgr_bg.account_webview_label(&key_bg).await {
+            if let Some(wv) = app_bg.get_webview(&lbl) {
+              let _ = wv.eval(AUTO_CONFIRM_JS);
+            }
+          }
+        }
+      });
     }
     Ok(snap)
   }

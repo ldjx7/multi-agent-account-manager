@@ -1631,11 +1631,14 @@ async fn open_muse_network_url(
   webview: tauri::Webview,
   uuid: String,
   url: Option<String>,
+  auto_confirm: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以打开 Muse 互联链接".to_string());
   }
-  mgr.open_muse_network_url(&app, &uuid, url).await
+  mgr
+    .open_muse_network_url(&app, &uuid, url, auto_confirm.unwrap_or(false))
+    .await
 }
 
 #[tauri::command]
