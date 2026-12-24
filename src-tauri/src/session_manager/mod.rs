@@ -40,7 +40,6 @@ use url::Url;
 use uuid::Uuid;
 
 pub const APP_TITLE: &str = "叠号";
-const MAX_GROUP_MEMBERS: usize = 30;
 const BROWSER_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
 const REVIEW_FALLBACK_CHAR_LIMIT: usize = 4500;

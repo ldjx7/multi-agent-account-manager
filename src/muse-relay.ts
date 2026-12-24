@@ -61,6 +61,7 @@ let draftRows: DraftRow[] = [
 let activeRun: RelayRunStatus | null = null;
 let relayBusy = false;
 let relayPollTimer: number | null = null;
+let relayListSynced = false;
 
 function stopPoll(): void {
   if (relayPollTimer !== null) {
@@ -70,7 +71,28 @@ function stopPoll(): void {
 }
 
 export function ensureMuseRelayPolling(isVisible: boolean, onRerender: () => void): void {
-  if (!isVisible || !activeRun?.running) {
+  if (!isVisible) {
+    relayListSynced = false;
+    stopPoll();
+    return;
+  }
+  if (!activeRun && !relayListSynced) {
+    relayListSynced = true;
+    void invoke<RelayRunStatus[]>("list_muse_relays")
+      .then((runs) => {
+        if (!Array.isArray(runs) || runs.length === 0) return;
+        const latest = runs.find((r) => r.running) ?? runs[0];
+        if (latest) {
+          activeRun = latest;
+          if (latest.running) {
+            ensureMuseRelayPolling(true, onRerender);
+          }
+          onRerender();
+        }
+      })
+      .catch(() => {});
+  }
+  if (!activeRun?.running) {
     stopPoll();
     return;
   }

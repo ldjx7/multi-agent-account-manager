@@ -110,9 +110,6 @@ impl SessionManager {
     if members.is_empty() {
       return Err("请至少选择 1 个可用成员".to_string());
     }
-    if members.len() > MAX_GROUP_MEMBERS {
-      return Err(format!("单个群聊最多支持 {} 个成员", MAX_GROUP_MEMBERS));
-    }
     Ok(members)
   }
 

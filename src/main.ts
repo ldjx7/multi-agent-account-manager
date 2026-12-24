@@ -30703,11 +30703,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         modal.selectedMembers.splice(idx, 1);
         nowChecked = false;
       } else {
-        if (modal.selectedMembers.length >= 30) {
-          modal.error = t("单个群聊最多支持 30 个成员");
-          rerenderPreservingScroll();
-          return;
-        }
         modal.selectedMembers.push({ providerId: pid, uuid });
         nowChecked = true;
       }
