@@ -808,7 +808,7 @@ impl SessionManager {
           .collect();
         (cues, lws)
       };
-      let sem = Arc::new(tokio::sync::Semaphore::new(4));
+      let sem = Arc::new(tokio::sync::Semaphore::new(2));
       for uuid in cue_uuids {
         let sem_c = Arc::clone(&sem);
         let mgr_cue = Arc::clone(self);
@@ -822,6 +822,7 @@ impl SessionManager {
             mgr_cue.refresh_cue_account_status(&app_cue, &uuid),
           )
           .await;
+          tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         });
       }
       for key in lw_keys {
@@ -837,6 +838,7 @@ impl SessionManager {
             mgr_lw.refresh_lightweight_account_status(&app_lw, key, false),
           )
           .await;
+          tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         });
       }
       {
@@ -945,7 +947,14 @@ impl SessionManager {
                 tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
                 if let Some(reprobe) = Self::eval_identity_probe(&wv).await {
                   if reprobe.logged_out && !reprobe.is_auth {
-                    mgr.apply_logged_out_state(&app_handle, key.clone(), vid).await;
+                    mgr
+                      .apply_logged_out_state_with_reason(
+                        &app_handle,
+                        key.clone(),
+                        vid,
+                        "webview_warm_reprobe",
+                      )
+                      .await;
                   }
                 }
               } else if !probe.page_error.is_empty() {
@@ -958,7 +967,7 @@ impl SessionManager {
         }
       }
 
-      let sync_sem = Arc::new(tokio::sync::Semaphore::new(4));
+      let sync_sem = Arc::new(tokio::sync::Semaphore::new(2));
       #[cfg(target_os = "macos")]
       {
         let cold_auth_keys: Vec<AccountKey> = {
@@ -1035,6 +1044,7 @@ impl SessionManager {
               mgr_cue.refresh_cue_account_status(&app_cue, &uuid),
             )
             .await;
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
           });
         }
         for key in lw_keys {
@@ -1050,6 +1060,7 @@ impl SessionManager {
               mgr_lw.refresh_lightweight_account_status(&app_lw, key, false),
             )
             .await;
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
           });
         }
         {
@@ -1983,6 +1994,76 @@ impl SessionManager {
     None
   }
 
+  pub(crate) fn is_muse_connector_oauth_url(url: &Url) -> bool {
+    if url.scheme() != "https" {
+      return false;
+    }
+    let Some(host) = url.host_str() else {
+      return false;
+    };
+    let host_lc = host.to_ascii_lowercase();
+    if crate::providers::host_matches(&host_lc, "accounts.google.com") {
+      return false;
+    }
+    let mut has_client_id = false;
+    let mut has_redirect_uri = false;
+    let mut has_response_type = false;
+    let mut has_scope = false;
+    let mut has_state = false;
+    for (k, _) in url.query_pairs() {
+      match k.as_ref() {
+        "client_id" => has_client_id = true,
+        "redirect_uri" => has_redirect_uri = true,
+        "response_type" => has_response_type = true,
+        "scope" => has_scope = true,
+        "state" => has_state = true,
+        _ => {}
+      }
+    }
+    if (has_client_id && (has_redirect_uri || has_response_type || has_scope || has_state))
+      || (has_response_type && has_redirect_uri)
+    {
+      return true;
+    }
+    let path = url.path().to_ascii_lowercase();
+    let oauth_paths = [
+      "/oauth",
+      "/authorize",
+      "/consent",
+      "/connect/",
+      "/connectors/",
+      "/mcp/oauth",
+      "/sso",
+      "/login/oauth",
+      "/dialog/oauth",
+    ];
+    if oauth_paths.iter().any(|kw| path.contains(kw)) {
+      return true;
+    }
+    let broker_and_auth_hosts = [
+      "pipedream.com",
+      "composio.dev",
+      "nango.dev",
+      "merge.dev",
+      "paragon.com",
+      "smithery.ai",
+      "login.microsoftonline.com",
+      "login.live.com",
+      "auth.atlassian.com",
+      "api.notion.com",
+      "accounts.spotify.com",
+      "okta.com",
+      "auth0.com",
+      "duosecurity.com",
+      "open.feishu.cn",
+      "open.larksuite.com",
+      "login.dingtalk.com",
+    ];
+    broker_and_auth_hosts
+      .iter()
+      .any(|domain| crate::providers::host_matches(&host_lc, domain))
+  }
+
   #[cfg(desktop)]
   pub(super) fn is_probable_auth_popup_url(url: &Url) -> bool {
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
@@ -2152,6 +2233,7 @@ impl SessionManager {
           if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return;
           const host = url.hostname.toLowerCase();
           if (matches(host, 'accounts.google.com')) return;
+          if (/[?&](?:client_id|redirect_uri|response_type)=/i.test(url.search) || /\/(?:oauth|authorize|connect|connectors|sso)\b/i.test(url.pathname)) return;
           const captcha = (host === 'google.com' || host === 'www.google.com') && url.pathname.startsWith('/recaptcha');
           if (url.protocol === 'https:' && !shims.includes(host) &&
               (captcha || allowed.some(domain => domain === '*' || matches(host, domain)))) return;
@@ -2242,6 +2324,7 @@ impl SessionManager {
     }
     let popup_timezone_js = timezone_js;
 
+    let muse_connector_nav_active = Arc::new(AtomicBool::new(false));
     let mut builder = builder
     .on_navigation(move |url| {
       if !alive_nav.load(Ordering::SeqCst) {
@@ -2291,7 +2374,10 @@ impl SessionManager {
       let can_blank = allow_blank_nav.load(Ordering::SeqCst);
       match classify_top_level_url(&spec_for_nav, url, can_blank) {
         NavigationDecision::AllowBlank => true,
-        NavigationDecision::AllowHttps => true,
+        NavigationDecision::AllowHttps => {
+          muse_connector_nav_active.store(false, Ordering::SeqCst);
+          true
+        }
         NavigationDecision::ExternalGoogleOAuth => {
           let mgr_ext = Arc::clone(&mgr_for_nav);
           let app_ext = app_for_nav.clone();
@@ -2305,6 +2391,14 @@ impl SessionManager {
           false
         }
         NavigationDecision::Deny => {
+          if key_for_nav.provider_id.is_muse()
+            && url.scheme() == "https"
+            && (muse_connector_nav_active.load(Ordering::SeqCst)
+              || Self::is_muse_connector_oauth_url(url))
+          {
+            muse_connector_nav_active.store(true, Ordering::SeqCst);
+            return true;
+          }
           if Self::is_trusted_storage_or_cdn_host(url)
             && (Self::has_explicit_download_hint(url) || Self::is_probable_download_url(url))
           {
@@ -2340,6 +2434,7 @@ impl SessionManager {
         }
       }
       let decision = classify_top_level_url(&spec_for_popup, &url, true);
+      let is_connector_oauth_popup = Arc::new(AtomicBool::new(false));
       match decision {
         NavigationDecision::ExternalGoogleOAuth => {
           let mgr_ext = Arc::clone(&mgr_for_popup);
@@ -2354,10 +2449,14 @@ impl SessionManager {
           return tauri::webview::NewWindowResponse::Deny;
         }
         NavigationDecision::Deny => {
-          if matches!(url.scheme(), "https" | "http") {
-            let _ = open::that_detached(url.as_str());
+          if key_for_popup.provider_id.is_muse() && Self::is_muse_connector_oauth_url(&url) {
+            is_connector_oauth_popup.store(true, Ordering::SeqCst);
+          } else {
+            if matches!(url.scheme(), "https" | "http") {
+              let _ = open::that_detached(url.as_str());
+            }
+            return tauri::webview::NewWindowResponse::Deny;
           }
-          return tauri::webview::NewWindowResponse::Deny;
         }
         NavigationDecision::AllowBlank | NavigationDecision::AllowHttps => {}
       }
@@ -2507,6 +2606,18 @@ impl SessionManager {
             false
           }
           NavigationDecision::Deny => {
+            if key_popup_nav.provider_id.is_muse()
+              && nav_url.scheme() == "https"
+              && (is_connector_oauth_popup.load(Ordering::SeqCst)
+                || Self::is_muse_connector_oauth_url(nav_url)
+                || Self::is_probable_auth_popup_url(nav_url))
+            {
+              is_connector_oauth_popup.store(true, Ordering::SeqCst);
+              if let Some(pw) = app_popup_nav.get_webview_window(&popup_label_for_close) {
+                let _ = pw.set_title(&Self::format_popup_title(nav_url));
+              }
+              return true;
+            }
             let target = Self::unwrap_link_shim_url(nav_url).unwrap_or_else(|| nav_url.clone());
             if Self::is_probable_download_url(&target) {
               return true;
@@ -4493,13 +4604,14 @@ impl SessionManager {
           return;
         };
         self
-          .apply_logged_out_state(
+          .apply_logged_out_state_with_reason(
             app,
             AccountKey {
               provider_id: pid,
               uuid: norm_uuid,
             },
             view_instance_id,
+            "mobile_session_logged_out",
           )
           .await;
       }
@@ -4966,6 +5078,7 @@ impl SessionManager {
       let mut stale_session_reset_done = false;
       let mut has_confirmed_auth = false;
       let mut meta_center_probed = false;
+      let mut last_video_limit_hit = false;
       let mut next_delay_ms: Option<u64> = None;
       loop {
         if let Some(delay_ms) = next_delay_ms.take() {
@@ -5069,6 +5182,12 @@ impl SessionManager {
             let _ = mgr_hotkey.switch_account_by_index(&app_hotkey, idx).await;
           });
         }
+        if key.provider_id.is_muse() && probe.video_limit_hit && !last_video_limit_hit {
+          if !mgr.is_account_video_cooled(&key.provider_id, &key.uuid).await {
+            mgr.mark_muse_video_quota_cooldown(&app, &key.uuid).await;
+          }
+        }
+        last_video_limit_hit = probe.video_limit_hit;
 
         let (resolved_identity, soft_identity) = {
           let mut locked = mgr.inner.lock().await;
@@ -5202,7 +5321,12 @@ impl SessionManager {
           consecutive_logged_out = consecutive_logged_out.saturating_add(1);
           if consecutive_logged_out >= 2 {
             mgr
-              .apply_logged_out_state(&app, key.clone(), view_instance_id)
+              .apply_logged_out_state_with_reason(
+                &app,
+                key.clone(),
+                view_instance_id,
+                "webview_probe",
+              )
               .await;
             if probe.stale_session
               && !stale_session_reset_done
@@ -5340,6 +5464,10 @@ impl SessionManager {
       .get("pendingHotkey")
       .and_then(|v| v.as_u64())
       .map(|n| n as u8);
+    let video_limit_hit = val
+      .get("videoLimitHit")
+      .and_then(|v| v.as_bool())
+      .unwrap_or(false);
 
     Some(DesktopProbeResult {
       is_auth,
@@ -5355,6 +5483,7 @@ impl SessionManager {
       quota_pct,
       quota_detail,
       pending_hotkey,
+      video_limit_hit,
     })
   }
 
@@ -5471,18 +5600,22 @@ impl SessionManager {
     locked.cookie_identity_hints.remove(key);
     let cleared_err = locked.account_page_errors.remove(key).is_some();
 
+    let is_active = locked
+      .active_slot
+      .as_ref()
+      .is_some_and(|s| s.account_key == *key);
+
     let target = locked
       .store
       .accounts
       .iter_mut()
       .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)?;
 
+    let was_authenticated = target.auth_state == AuthState::Authenticated;
+    let alias = target.alias.clone();
     let revert_placeholder = target.auto_alias && target.alias == "已登录账号";
     let store_changed = revert_placeholder
       || !(target.auth_state == AuthState::LoggedOut
-        && target.quota_detail.is_none()
-        && target.quota_text.is_none()
-        && target.quota_percent.is_none()
         && target.cookie_expires_at_ms.is_none()
         && !target.cookie_session_only);
 
@@ -5498,14 +5631,16 @@ impl SessionManager {
       if revert_placeholder {
         target.alias = "待登录账号".to_string();
       }
-      target.quota_detail = None;
-      target.quota_text = None;
-      target.quota_percent = None;
       target.cookie_expires_at_ms = None;
       target.cookie_session_only = false;
 
       if locked.persist_metadata().is_err() {
         return None;
+      }
+      if was_authenticated && is_active {
+        locked.notice = Some(format!(
+          "当前账号「{alias}」登录态已失效，请检查代理或重新登录"
+        ));
       }
     }
 
@@ -5517,6 +5652,18 @@ impl SessionManager {
     app: &AppHandle,
     key: AccountKey,
     view_instance_id: u64,
+  ) {
+    self
+      .apply_logged_out_state_with_reason(app, key, view_instance_id, "unspecified")
+      .await;
+  }
+
+  pub(super) async fn apply_logged_out_state_with_reason(
+    &self,
+    app: &AppHandle,
+    key: AccountKey,
+    view_instance_id: u64,
+    reason: &str,
   ) {
     self.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
     self.invalidate_sync_cookie_cache(&base_account_key(&key));
@@ -5534,6 +5681,13 @@ impl SessionManager {
     };
 
     if let Some(snap) = snap_opt {
+      crate::observability::log_account_audit(
+        key.provider_id.as_str(),
+        &key.uuid,
+        "auth_state",
+        "logged_out",
+        reason,
+      );
       self.emit_snapshot(app, &snap);
       self.check_and_alert_account_health(app, &key).await;
       if key.provider_id.is_muse() {
