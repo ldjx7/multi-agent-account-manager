@@ -2978,6 +2978,7 @@ function setKeepAliveDwellSec(v: number): number {
   return sec;
 }
 const KEEPALIVE_STABLE_MS = 2_000;
+const KEEPALIVE_MAX_RELOAD_RETRIES = 5;
 // —— 锁定：手动锁定与无操作定时锁定 ——
 const LOCK_HASH_KEY = 'maam_lock_pwd_hash';
 const LOCK_IDLE_KEY = 'maam_lock_idle_min';
@@ -3503,16 +3504,49 @@ async function runKeepAliveRotation(
       const ok = await callCommand("switch_account", { providerId: key.providerId, uuid: key.uuid }, null);
       if (gen !== keepAliveGen) return;
       if (!ok) continue;
-      const res = await waitKeepAliveAccountLoaded(key, gen);
+
+      let res = await waitKeepAliveAccountLoaded(key, gen);
       if (res === "stopped") return;
-      if (res === "ok" && snapshot?.settings.keepAliveChitchatEnabled) {
-        await invoke<boolean>("send_keep_alive_chitchat", {
-          providerId: key.providerId,
-          uuid: key.uuid,
-        }).catch(() => false);
+
+      let chitchatSent = false;
+      for (let retry = 0; retry <= KEEPALIVE_MAX_RELOAD_RETRIES; retry++) {
         if (gen !== keepAliveGen) return;
+        const curAcc = snapshot?.accounts.find((a) => a.providerId === key.providerId && a.uuid === key.uuid);
+        if (curAcc && curAcc.authState === "logged_out") {
+          break;
+        }
+        const needChitchat = Boolean(snapshot?.settings.keepAliveChitchatEnabled);
+        if (res === "ok") {
+          if (!needChitchat) {
+            break;
+          }
+          const sent = await invoke<boolean>("send_keep_alive_chitchat", {
+            providerId: key.providerId,
+            uuid: key.uuid,
+          }).catch(() => false);
+          if (gen !== keepAliveGen) return;
+          if (sent) {
+            chitchatSent = true;
+            break;
+          }
+        }
+
+        if (retry >= KEEPALIVE_MAX_RELOAD_RETRIES) {
+          break;
+        }
+
+        keepAliveProgress = `${i + 1}/${list.length} · ${t("刷新重试")} ${retry + 1}/${KEEPALIVE_MAX_RELOAD_RETRIES}`;
+        rerenderPreservingScroll();
+        await callCommand("reload_account", { providerId: key.providerId, uuid: key.uuid }, null);
+        if (gen !== keepAliveGen) return;
+        await keepAliveSleep(1500);
+        if (gen !== keepAliveGen) return;
+        res = await waitKeepAliveAccountLoaded(key, gen);
+        if (res === "stopped") return;
       }
-      if (res === "ok") {
+
+      const needChitchat = Boolean(snapshot?.settings.keepAliveChitchatEnabled);
+      if (res === "ok" && (!needChitchat || chitchatSent)) {
         recordKeepAliveActive(key);
       }
       { const dwellUntil = Date.now() + getKeepAliveDwellSec() * 1000; while (Date.now() < dwellUntil) { if (gen !== keepAliveGen) return; await keepAliveSleep(500); } }
