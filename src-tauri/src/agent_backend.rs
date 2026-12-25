@@ -189,7 +189,7 @@ impl AgentBackend for CueBackend {
       protocol: true,
       stream: true,
       thinking: true,
-      upload: false,
+      upload: true,
       threads: true,
     }
   }
@@ -219,11 +219,12 @@ impl AgentBackend for CueBackend {
 
   fn send<'a>(&'a self, req: BackendSendRequest<'a>) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
     Box::pin(async move {
-      crate::protocol_cue::send_and_stream_reply(
+      crate::protocol_cue::send_and_stream_reply_with_attachments(
         req.proxy_url,
         req.cookie_header,
         req.timezone,
         req.prompt,
+        req.attachments,
         req.thread_id,
         req.progress_tx,
       )
@@ -238,7 +239,7 @@ impl AgentBackend for XiaodouBackend {
       protocol: true,
       stream: true,
       thinking: true,
-      upload: false,
+      upload: true,
       threads: true,
     }
   }
@@ -268,10 +269,13 @@ impl AgentBackend for XiaodouBackend {
 
   fn send<'a>(&'a self, req: BackendSendRequest<'a>) -> BoxFuture<'a, ProtocolOutcome<ProtocolReply>> {
     Box::pin(async move {
-      crate::protocol_xiaodou::send_and_stream_reply(
+      crate::protocol_xiaodou::send_and_stream_reply_with_attachments_in_channel(
         req.proxy_url,
         req.cookie_header,
         req.prompt,
+        req.attachments,
+        false,
+        req.thread_id,
         false,
         req.progress_tx,
         None,
@@ -287,7 +291,7 @@ impl AgentBackend for DotBackend {
       protocol: true,
       stream: true,
       thinking: true,
-      upload: false,
+      upload: true,
       threads: true,
     }
   }
@@ -320,15 +324,32 @@ impl AgentBackend for DotBackend {
       let Some(profile_dir) = req.dot_profile_dir else {
         return ProtocolOutcome::FallbackWebView("Dot 缺少 profile 目录".to_string());
       };
-      crate::protocol_dot::send_and_stream_reply_with_profile(
+      match crate::protocol_dot::send_and_stream_reply_with_attachments_and_meta(
         profile_dir,
         req.proxy_url,
         req.cookie_header,
         req.prompt,
+        req.attachments,
         req.thread_id,
         req.progress_tx,
+        None,
+        false,
       )
       .await
+      {
+        ProtocolOutcome::Ok(res) => ProtocolOutcome::Ok(res.reply),
+        ProtocolOutcome::NeedsAuth(m) => ProtocolOutcome::NeedsAuth(m),
+        ProtocolOutcome::FallbackWebView(m) => ProtocolOutcome::FallbackWebView(m),
+        ProtocolOutcome::NeedsApproval {
+          partial_text,
+          thread_url,
+          approval,
+        } => ProtocolOutcome::NeedsApproval {
+          partial_text,
+          thread_url,
+          approval,
+        },
+      }
     })
   }
 }
