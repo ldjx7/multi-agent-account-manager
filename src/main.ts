@@ -1119,7 +1119,10 @@ async function renderPdfPagesFromBytes(
           const canvas = document.createElement("canvas");
           canvas.width = Math.max(1, Math.round(viewport.width));
           canvas.height = Math.max(1, Math.round(viewport.height));
-          await page.render({ canvas, viewport }).promise;
+          // pdf.js v4 需要 canvasContext 参数（v6 的 canvas 简写不可用）
+          const ctx2d = canvas.getContext("2d");
+          if (!ctx2d) throw new Error("无法创建画布上下文");
+          await page.render({ canvasContext: ctx2d, viewport }).promise;
           const pageUrl = await new Promise<string>((resolve) => {
             canvas.toBlob(
               (blob) => {

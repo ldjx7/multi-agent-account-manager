@@ -14,7 +14,7 @@
     "@dagrejs/dagre": "^3.1.5",
     "@tauri-apps/api": "2.12.5",
     "@xyflow/react": "^13.1.0",
-    "pdfjs-dist": "^6.5.438",
+    "pdfjs-dist": "4.10.38",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
