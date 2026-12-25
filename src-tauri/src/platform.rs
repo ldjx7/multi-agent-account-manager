@@ -3488,6 +3488,117 @@ pub async fn read_macos_cookie_specs_for_hosts(
   uuid: Uuid,
   allowed_hosts: Vec<String>,
 ) -> Result<Vec<ImportedCookieSpec>, String> {
+  let first = read_macos_cookie_specs_for_hosts_once(app, uuid, allowed_hosts.clone()).await;
+  match &first {
+    Ok(cookies) if !cookies.is_empty() => return first,
+    Err(_) => return first,
+    Ok(_) => {}
+  }
+  // macOS 上没有活跃 WKWebView 的账号（小豆 / Cue 等原生协议模式），
+  // WKHTTPCookieStore.getAllCookies 会直接返回空数组，导致 Cookie 明明已落盘却读不到。
+  // 这里挂一个 1x1 的隐藏 WKWebView 载入该 data store，让 WebKit 把持久化 Cookie 读进内存后再读一次。
+  if let Err(err) = warm_macos_cookie_store(app, uuid).await {
+    crate::observability::log_event(
+      "WARN",
+      "cookie",
+      &format!("warm_cookie_store({uuid}): {err}"),
+    );
+    return first;
+  }
+  for delay_ms in [200u64, 300, 400, 600] {
+    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+    match read_macos_cookie_specs_for_hosts_once(app, uuid, allowed_hosts.clone()).await {
+      Ok(cookies) if !cookies.is_empty() => return Ok(cookies),
+      Ok(_) => {}
+      Err(err) => return Err(err),
+    }
+  }
+  first
+}
+
+#[cfg(target_os = "macos")]
+async fn warm_macos_cookie_store(app: &tauri::AppHandle, uuid: Uuid) -> Result<(), String> {
+  use objc2::rc::Retained;
+  use objc2::{AnyThread, MainThreadMarker, MainThreadOnly};
+  use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL, NSUUID};
+  use objc2_web_kit::{WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+  use std::sync::{Arc, Mutex};
+
+  let (sender, receiver) = tokio::sync::oneshot::channel();
+  let sender_slot = Arc::new(Mutex::new(Some(sender)));
+  app
+    .run_on_main_thread(move || {
+      let finish = |res: Result<(), String>| {
+        if let Some(tx) = sender_slot.lock().unwrap_or_else(|e| e.into_inner()).take() {
+          let _ = tx.send(res);
+        }
+      };
+      let Some(mtm) = MainThreadMarker::new() else {
+        finish(Err("隐藏 Cookie 视图需要主线程".to_string()));
+        return;
+      };
+      if macos_cookie_keepers::contains(&uuid) {
+        finish(Ok(()));
+        return;
+      }
+      let id_str = NSString::from_str(&uuid.to_string());
+      let Some(ns_uuid) = NSUUID::initWithUUIDString(NSUUID::alloc(), &id_str) else {
+        finish(Err("账号资料标识无效".to_string()));
+        return;
+      };
+      let store = unsafe { WKWebsiteDataStore::dataStoreForIdentifier(&ns_uuid, mtm) };
+      let config = unsafe { WKWebViewConfiguration::new(mtm) };
+      unsafe { config.setWebsiteDataStore(&store) };
+      let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
+      let view: Retained<WKWebView> =
+        unsafe { WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, &config) };
+      let base_str = NSString::from_str("https://www.doubao.com/");
+      let base = NSURL::URLWithString(&base_str);
+      let html = NSString::from_str("<html><body></body></html>");
+      unsafe { view.loadHTMLString_baseURL(&html, base.as_deref()) };
+      macos_cookie_keepers::insert(uuid, view);
+      finish(Ok(()));
+    })
+    .map_err(|_| "创建隐藏 Cookie 视图失败".to_string())?;
+  let joined = tokio::time::timeout(std::time::Duration::from_secs(5), receiver)
+    .await
+    .map_err(|_| "创建隐藏 Cookie 视图超时".to_string())?;
+  joined.map_err(|_| "创建隐藏 Cookie 视图中断".to_string())??;
+  Ok(())
+}
+
+/// 常驻的隐藏 WKWebView 池：保持对 data store 的绑定，避免 WebKit 回收后 Cookie 再次读空
+#[cfg(target_os = "macos")]
+mod macos_cookie_keepers {
+  use objc2::rc::Retained;
+  use objc2_web_kit::WKWebView;
+  use std::cell::RefCell;
+  use std::collections::HashMap;
+  use uuid::Uuid;
+
+  thread_local! {
+    static VIEWS: RefCell<HashMap<Uuid, Retained<WKWebView>>> = RefCell::new(HashMap::new());
+  }
+
+  pub fn contains(uuid: &Uuid) -> bool {
+    VIEWS.with(|views| views.borrow().contains_key(uuid))
+  }
+
+  pub fn insert(uuid: Uuid, view: Retained<WKWebView>) {
+    VIEWS.with(|views| {
+      if let Ok(mut guard) = views.try_borrow_mut() {
+        guard.insert(uuid, view);
+      }
+    });
+  }
+}
+
+#[cfg(target_os = "macos")]
+async fn read_macos_cookie_specs_for_hosts_once(
+  app: &tauri::AppHandle,
+  uuid: Uuid,
+  allowed_hosts: Vec<String>,
+) -> Result<Vec<ImportedCookieSpec>, String> {
   use objc2::{AnyThread, MainThreadMarker};
   use objc2_foundation::{NSArray, NSHTTPCookie, NSString, NSUUID};
   use objc2_web_kit::WKWebsiteDataStore;
