@@ -311,7 +311,7 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
         window.__maamAutoApproveWatcher = true;
         const DANGER_RE = /注销(?:账号|账户)|退出登录|退出账户|确认退出|删除账号|删除账户|停用账号|永久封禁|确认支付|确认付款|立即购买|确认订阅|充值|转账|更改邮箱|delete\s+(?:my\s+)?account|logout|log\s+out|sign\s+out|payment\s+checkout|purchase\s+now|transfer\s+money|deactivate\s+account|reset\s+account/i;
         window.__maamIsDangerText = (s) => DANGER_RE.test(String(s || ''));
-        const PROMPT_RE = /授权|审批|权限|批准|请求允许|请求执行|需要你的允许|需要您的允许|需要确认|是否(?:允许|批准|授权|同意)|要允许|你的助手想要|助手想要|仅允许当前|永久允许|始终允许|总是允许|想(?:要|使用|访问|运行|执行|打开|上传|下载|读取|写入|查看|获取|调用|连接|发送)|允许.{0,28}(?:此操作|此次|使用|运行|执行|访问|操作|工具|命令|浏览|上传|下载|读取|写入|修改|打开|连接|发送|调用|查看|获取)|approve|approval|authorize|permission|wants to|would like to|asks? to|needs approval|allow\s+.{0,32}\bto\b|allow\s+.{0,24}(?:this|use|run|execute|access|tool|command|browser|upload|download|read|write|open|connect|send)/i;
+        const PROMPT_RE = /授权|审批|权限|批准|需要审核|请求允许|请求执行|需要你的允许|需要您的允许|需要确认|是否(?:允许|批准|授权|同意)|要允许|你的助手想要|助手想要|仅允许当前|永久允许|始终允许|总是允许|想(?:要|使用|访问|运行|执行|打开|上传|下载|读取|写入|查看|获取|调用|连接|发送)|允许.{0,28}(?:此操作|此次|使用|运行|执行|访问|操作|工具|命令|浏览|上传|下载|读取|写入|修改|打开|连接|发送|调用|查看|获取)|approve|approval|authorize|permission|needs\s+review|wants to|would like to|asks? to|needs approval|allow\s+.{0,32}\bto\b|allow\s+.{0,24}(?:this|use|run|execute|access|tool|command|browser|upload|download|read|write|open|connect|send)/i;
         const AUTH_PAGE_HOST_RE = /(?:^|\.)(?:auth\.meta\.com|facebook\.com|instagram\.com|accounts\.google\.com|appleid\.apple\.com|idmsa\.apple\.com|login\.microsoftonline\.com)$/i;
         const AUTH_PAGE_PATH_RE = /\/(?:login|signin|sign-in|oauth|checkpoint|two_factor|two-factor|2fa|authenticator|verify|sso)\b/i;
         const EMPTY_PANEL_RE = /暂无(?:批准|审批)记录|没有(?:待处理|新的)?(?:批准|审批)|no\s+approvals?|approval\s+history/i;
@@ -5778,8 +5778,72 @@ pub(super) const MUSE_PEER_MENTION_INIT_JS: &str = r#"(() => {
   if (window.__maamMuseMentionInstalled) return;
   window.__maamMuseMentionInstalled = true;
   window.__maamMusePeers = Array.isArray(window.__maamMusePeers) ? window.__maamMusePeers : [];
+  window.__maamMuseBus = window.__maamMuseBus || null;
   window.__maamSetMusePeers = (list) => {
     window.__maamMusePeers = Array.isArray(list) ? list : [];
+  };
+  window.__maamSetMuseBus = (cfg) => {
+    window.__maamMuseBus = cfg || null;
+  };
+
+  let toastEl = null;
+  const showToast = (msg, durationMs = 2400) => {
+    try {
+      if (!toastEl) {
+        toastEl = document.createElement('div');
+        toastEl.style.cssText = 'position:fixed;right:16px;bottom:76px;z-index:2147483647;background:rgba(24,27,36,0.94);color:#e5e7eb;border:1px solid rgba(56,189,248,0.45);border-radius:8px;padding:7px 12px;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,0.4);pointer-events:none;';
+        document.body.appendChild(toastEl);
+      }
+      toastEl.textContent = msg;
+      toastEl.style.display = 'block';
+      clearTimeout(toastEl.__t);
+      if (durationMs > 0) {
+        toastEl.__t = setTimeout(() => { if (toastEl) toastEl.style.display = 'none'; }, durationMs);
+      }
+    } catch {}
+  };
+
+  const pairWaiters = new Map();
+  window.__maamResolveMusePair = (reqId, payload) => {
+    const fn = pairWaiters.get(reqId);
+    if (fn) {
+      pairWaiters.delete(reqId);
+      try { fn(payload); } catch {}
+    }
+  };
+
+  const ensurePeerPairedLazy = async (peer) => {
+    if (!peer || !peer.uuid) return;
+    const reqId = `mp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    showToast(`正在检查/自动互连「${peer.alias}」...`, 0);
+    const result = await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        pairWaiters.delete(reqId);
+        resolve({ ok: false, timeout: true });
+      }, 18000);
+      pairWaiters.set(reqId, (payload) => {
+        clearTimeout(timer);
+        resolve(payload || { ok: false });
+      });
+      try {
+        location.href = `diehao-muse-pair://ensure?id=${encodeURIComponent(reqId)}&peer=${encodeURIComponent(peer.uuid)}`;
+      } catch {
+        clearTimeout(timer);
+        pairWaiters.delete(reqId);
+        resolve({ ok: false });
+      }
+    });
+    if (result && result.ok) {
+      if (result.status === 'cached_connected') {
+        if (toastEl) toastEl.style.display = 'none';
+      } else {
+        showToast(`已自动互连「${peer.alias}」，正在发送...`, 2200);
+      }
+    } else if (result && result.error) {
+      showToast(`自动互连提示：${String(result.error).slice(0, 60)}`, 3000);
+    } else {
+      if (toastEl) toastEl.style.display = 'none';
+    }
   };
 
   const isMuseHost = () => {
@@ -6031,17 +6095,19 @@ pub(super) const MUSE_PEER_MENTION_INIT_JS: &str = r#"(() => {
       ev.stopImmediatePropagation();
       const enriched = `${val.trim()}\n${formatPeerTag(peer)}`;
       setComposerValue(el, enriched);
-      requestAnimationFrame(() => {
-        const sendBtn = findSendButton(el);
-        if (sendBtn) {
-          bypassClick = true;
-          sendBtn.click();
-          setTimeout(() => { bypassClick = false; }, 120);
-        } else {
-          bypassEnter = true;
-          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
-          setTimeout(() => { bypassEnter = false; }, 120);
-        }
+      void ensurePeerPairedLazy(peer).finally(() => {
+        requestAnimationFrame(() => {
+          const sendBtn = findSendButton(el);
+          if (sendBtn) {
+            bypassClick = true;
+            sendBtn.click();
+            setTimeout(() => { bypassClick = false; }, 120);
+          } else {
+            bypassEnter = true;
+            el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true }));
+            setTimeout(() => { bypassEnter = false; }, 120);
+          }
+        });
       });
     }
   }, true);
@@ -6064,10 +6130,12 @@ pub(super) const MUSE_PEER_MENTION_INIT_JS: &str = r#"(() => {
     ev.stopImmediatePropagation();
     const enriched = `${val.trim()}\n${formatPeerTag(peer)}`;
     setComposerValue(composer, enriched);
-    requestAnimationFrame(() => {
-      bypassClick = true;
-      btn.click();
-      setTimeout(() => { bypassClick = false; }, 120);
+    void ensurePeerPairedLazy(peer).finally(() => {
+      requestAnimationFrame(() => {
+        bypassClick = true;
+        btn.click();
+        setTimeout(() => { bypassClick = false; }, 120);
+      });
     });
   }, true);
 })();"#;

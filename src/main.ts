@@ -462,13 +462,16 @@ interface SameIpRiskInfo {
 }
 
 function classifySameIpRiskLevel(count: number): SameIpRiskLevel {
-  if (count >= 8) return "critical";
-  if (count >= 5) return "high";
-  if (count >= 3) return "warn";
+  if (count >= 10) return "critical";
+  if (count >= 7) return "high";
+  if (count >= 4) return "warn";
   return "none";
 }
 
 function computeSameIpRiskMap(snapshot: ManagerSnapshot): Map<string, SameIpRiskInfo> {
+  if (snapshot.settings.sharedIpWarningEnabled === false) {
+    return new Map();
+  }
   const poolMap = new Map((snapshot.proxyPools ?? []).map((p) => [p.id, p]));
   const groups = new Map<
     string,
@@ -808,6 +811,7 @@ type ModalMode =
       isolateSameProxyKeepAlive: boolean;
       keepAliveChitchatEnabled: boolean;
       autoHideAccountList: boolean;
+      sharedIpWarningEnabled: boolean;
       maxWarmDesktopViews: number;
       idleReclaimMins: number;
       silentSyncIntervalMins: number;
@@ -1357,12 +1361,29 @@ async function rebuildAttachmentsFromMessageMedia(
   return out;
 }
 
+let mediaHydrateActive = 0;
+const mediaHydrateQueue: Array<{ el: HTMLElement; cacheFile: string }> = [];
+let mediaHydrateObserver: IntersectionObserver | null = null;
+
+function isMobileRuntimeHint(): boolean {
+  return Boolean(snapshot && isMobilePlatform(snapshot.platform));
+}
+
+function getMaxCachedMediaUrls(): number {
+  return isMobileRuntimeHint() ? 16 : 60;
+}
+
+function getMaxConcurrentMediaHydrates(): number {
+  return isMobileRuntimeHint() ? 2 : 4;
+}
+
 function setMediaObjectUrlCached(cacheFile: string, blobUrl: string): void {
+  const maxEntries = getMaxCachedMediaUrls();
   if (mediaObjectUrlCache.has(cacheFile)) {
     mediaObjectUrlCache.delete(cacheFile);
   }
   mediaObjectUrlCache.set(cacheFile, blobUrl);
-  if (mediaObjectUrlCache.size <= 60) return;
+  if (mediaObjectUrlCache.size <= maxEntries) return;
 
   const activeCacheFiles = new Set<string>();
   document.querySelectorAll<HTMLElement>("[data-cache-file]").forEach((el) => {
@@ -1373,7 +1394,7 @@ function setMediaObjectUrlCached(cacheFile: string, blobUrl: string): void {
     activeCacheFiles.add(modal.localPath);
   }
   for (const [k, url] of mediaObjectUrlCache) {
-    if (mediaObjectUrlCache.size <= 60) break;
+    if (mediaObjectUrlCache.size <= maxEntries) break;
     if (k === cacheFile || activeCacheFiles.has(k)) continue;
     mediaObjectUrlCache.delete(k);
     URL.revokeObjectURL(url);
@@ -1422,7 +1443,74 @@ async function getOrCreateMediaBlobUrl(cacheFile: string): Promise<string> {
   return blobUrl;
 }
 
+function pumpMediaHydrateQueue(): void {
+  const limit = getMaxConcurrentMediaHydrates();
+  while (mediaHydrateActive < limit && mediaHydrateQueue.length > 0) {
+    const task = mediaHydrateQueue.shift()!;
+    const { el, cacheFile } = task;
+    if (
+      !el.isConnected ||
+      !(
+        el instanceof HTMLImageElement ||
+        el instanceof HTMLVideoElement ||
+        el instanceof HTMLAudioElement
+      ) ||
+      el.getAttribute("src")
+    ) {
+      delete el.dataset.cacheLoading;
+      continue;
+    }
+    const readyUrl = mediaObjectUrlCache.get(cacheFile);
+    if (readyUrl) {
+      el.src = readyUrl;
+      delete el.dataset.cacheLoading;
+      continue;
+    }
+    mediaHydrateActive += 1;
+    void getOrCreateMediaBlobUrl(cacheFile)
+      .then((blobUrl) => {
+        if (el.isConnected) {
+          el.src = blobUrl;
+        }
+      })
+      .catch((err) => {
+        console.warn("[media-cache] hydrate failed:", cacheFile, err);
+      })
+      .finally(() => {
+        mediaHydrateActive = Math.max(0, mediaHydrateActive - 1);
+        if (el.isConnected) {
+          delete el.dataset.cacheLoading;
+        }
+        pumpMediaHydrateQueue();
+      });
+  }
+}
+
+function enqueueMediaHydrate(el: HTMLElement, cacheFile: string): void {
+  if (el.dataset.cacheLoading === "1") return;
+  el.dataset.cacheLoading = "1";
+  mediaHydrateQueue.push({ el, cacheFile });
+  pumpMediaHydrateQueue();
+}
+
 function hydrateCachedMediaElements(): void {
+  const useObserver = isMobileRuntimeHint() && typeof IntersectionObserver !== "undefined";
+  if (useObserver && !mediaHydrateObserver) {
+    mediaHydrateObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const target = entry.target as HTMLElement;
+          mediaHydrateObserver?.unobserve(target);
+          const cf = target.dataset.cacheFile;
+          if (cf && target.isConnected) {
+            enqueueMediaHydrate(target, cf);
+          }
+        }
+      },
+      { rootMargin: "240px" }
+    );
+  }
   document.querySelectorAll<HTMLElement>("[data-cache-file]").forEach((el) => {
     const cacheFile = el.dataset.cacheFile;
     if (!cacheFile) return;
@@ -1438,21 +1526,11 @@ function hydrateCachedMediaElements(): void {
         return;
       }
       if (el.dataset.cacheLoading === "1") return;
-      el.dataset.cacheLoading = "1";
-      void getOrCreateMediaBlobUrl(cacheFile)
-        .then((blobUrl) => {
-          if (el.isConnected) {
-            el.src = blobUrl;
-          }
-        })
-        .catch((err) => {
-          console.warn("[media-cache] hydrate failed:", cacheFile, err);
-        })
-        .finally(() => {
-          if (el.isConnected) {
-            delete el.dataset.cacheLoading;
-          }
-        });
+      if (useObserver && mediaHydrateObserver) {
+        mediaHydrateObserver.observe(el);
+      } else {
+        enqueueMediaHydrate(el, cacheFile);
+      }
     }
   });
 }
@@ -5063,6 +5141,9 @@ const MODAL_INNER_SCROLL_SELECTORS = [
   ".tpl-list",
   ".ext-list",
   ".pool-list",
+  ".pool-sub-list",
+  ".pool-account-list",
+  ".pool-test-list",
   ".dashboard-body",
   ".note-preview-box",
   ".group-knowledge-body",
@@ -13877,6 +13958,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <input id="modal-ai-note-access-checkbox" class="setting-checkbox" type="checkbox" data-ai-note-access-toggle="1" ${state.settings.aiNoteAccessEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
       <div class="modal-hint">${tHtml("开启后，所有单聊与群聊成员可自动新建/追加/读取笔记；改写或删除整篇笔记前仍需你点击确认。")}</div>
+      <label class="setting-row" for="modal-shared-ip-warning-checkbox">
+        <span class="setting-label">${tHtml("同 IP 多号风险告警")}</span>
+        <input id="modal-shared-ip-warning-checkbox" class="setting-checkbox" type="checkbox" ${modal.sharedIpWarningEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
+      </label>
+      <div class="modal-hint">${tHtml("开启后，当同一平台有 4 个及以上账号共用同一出口 IP（4–6 轻度 / 7–9 中度 / 10+ 高度）时，在账号列表显示告警提示；关闭后隐藏告警。")}</div>
       ${!isMobile ? `
       <div class='setting-field'>
         <div class='setting-field-head'><label class='modal-desc' for='modal-lock-pwd-input'>${tHtml('锁定密码')}</label></div>
@@ -14178,13 +14264,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </div>
       </div>
       ` : ""}
+      ${state.officialServerUrl?.trim() ? `
       <div class="setting-field">
         <label class="setting-row" for="modal-telemetry-enabled-checkbox">
-          <span class="setting-label">${tHtml("匿名使用统计（帮助改进常用功能与稳定性）")}</span>
+          <span class="setting-label">${tHtml("可选使用统计（默认关闭，帮助改进常用功能与稳定性）")}</span>
           <input id="modal-telemetry-enabled-checkbox" class="setting-checkbox" type="checkbox" ${modal.telemetryEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
         </label>
-        <div class="modal-hint">${tHtml("仅上报功能计数、版本号与平台等匿名指标，不包含账号、Cookie、聊天记录、提示词或代理地址；取消勾选后立即停止统计。")}</div>
+        <div class="modal-hint">${tHtml("默认关闭。开启后仅上报版本号、平台与功能使用计数，使用临时匿名标识且不携带云账号 Token；不包含账号、Cookie、聊天记录、提示词或代理地址，取消勾选后立即停止。")}</div>
       </div>
+      ` : ""}
       <div class="setting-field">
         <div class="setting-field-head">
           <span class="modal-desc">${tHtml("一键收集并上报脱敏日志")}</span>
@@ -14193,7 +14281,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <input id="modal-diag-summary-input" class="modal-input" maxlength="300" placeholder="${tHtml("补充遇到的问题简述（选填，例如：macOS 切号闪退 / 群聊报 TLS 错误）")}" value="${escapeHtml(modal.diagSummary)}" ${saving || modal.diagBusy ? "disabled" : ""} />
         <div class="preset-chips" style="margin-top:8px;">
           <button id="modal-diag-preview-btn" class="btn mini-test-btn" type="button" ${saving || modal.diagBusy ? "disabled" : ""}>${modal.diagBusy ? tHtml("生成中...") : tHtml("预览脱敏日志")}</button>
-          <button id="modal-diag-submit-btn" class="btn primary mini-test-btn" type="button" ${saving || modal.diagBusy ? "disabled" : ""}>${tHtml("一键上报日志")}</button>
+          ${state.officialServerUrl?.trim() ? `<button id="modal-diag-submit-btn" class="btn primary mini-test-btn" type="button" ${saving || modal.diagBusy ? "disabled" : ""}>${tHtml("一键上报日志")}</button>` : ""}
           <button id="modal-diag-export-btn" class="btn mini-test-btn" type="button" ${saving || modal.diagBusy ? "disabled" : ""}>${tHtml("导出本地日志")}</button>
         </div>
         ${modal.diagError ? `<div class="update-error-box" style="margin-top:8px;" role="alert">${escapeHtml(tBackend(modal.diagError))}</div>` : ""}
@@ -16365,10 +16453,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         `
                     }
                   </div>
-                  <label class="pool-bypass-tun-row" style="margin-top:0">
+                  ${state.platform === "ios"
+                    ? `<div class="modal-hint">${tHtml("iOS 沙盒不支持绕过第三方系统 VPN，请在系统代理软件中将叠号设为分流直连。")}</div>`
+                    : `<label class="pool-bypass-tun-row" style="margin-top:0">
                     <input id="relay-bypass-tun-checkbox" type="checkbox" ${ppModal.relayBypassTunDraft ? "checked" : ""} ${relayBusy ? "disabled" : ""} />
                     <span>${tHtml("绕过系统 TUN 直连节点（避免与小火箭/Clash 双层代理）")}</span>
-                  </label>
+                  </label>`}
                   <label class="pool-bypass-tun-row" style="margin-top:0">
                     <input id="relay-enable-ipv6-checkbox" type="checkbox" ${ppModal.relayEnableIpv6Draft ? "checked" : ""} ${relayBusy ? "disabled" : ""} />
                     <span>${tHtml("开启 IPv6 双栈支持（允许节点与 DNS 解析 IPv6）")}</span>
@@ -16482,13 +16572,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     `<button class="preset-chip" data-pool-timezone-preset="${escapeHtml(p.value)}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(t(p.label))}</button>`
                 ).join("")}
               </div>
-              ${isDesktop ? `<label class="pool-bypass-tun-row">
+              ${isDesktop || state.platform === "android" ? `<label class="pool-bypass-tun-row">
                 <input id="pool-bypass-tun-checkbox" type="checkbox" ${ppModal.bypassTunDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
                 <span>${tHtml("绕过系统 TUN 直连节点（避免与小火箭/Clash 双层代理）")}</span>
-              </label>` : `<label class="pool-bypass-tun-row">
+              </label>` : `<div class="modal-hint">${tHtml("iOS 沙盒不支持绕过第三方系统 VPN，请在系统代理软件中将叠号设为分流直连。")}</div>`}
+              ${!isDesktop ? `<label class="pool-bypass-tun-row">
                 <input id="pool-enable-ipv6-checkbox" type="checkbox" ${ppModal.relayEnableIpv6Draft ? "checked" : ""} ${saving ? "disabled" : ""} />
                 <span>${tHtml("开启 IPv6 双栈支持（允许节点与 DNS 解析 IPv6）")}</span>
-              </label>`}
+              </label>` : ""}
               <label class="pool-bypass-tun-row">
                 <input id="pool-dynamic-rotating-checkbox" type="checkbox" ${ppModal.dynamicRotatingDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
                 <span>${tHtml("动态轮换模式（按请求/连接自动换 IP，适配住宅动态代理；同代理保活不冲突）")}</span>
@@ -16578,7 +16669,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                             ? (nodeAssignCounts.get(selectedNodeId) ?? 0)
                             : 0;
                           const assignedRisk =
-                            !ppModal.dynamicRotatingDraft && checked && selectedNodeId
+                            !ppModal.dynamicRotatingDraft &&
+                            checked &&
+                            selectedNodeId &&
+                            state.settings.sharedIpWarningEnabled !== false
                               ? classifySameIpRiskLevel(assignedCnt)
                               : "none";
                           const nodeSelectHtml =
@@ -16593,7 +16687,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                                   ${draftNodeOptions
                                     .map((opt) => {
                                       const cnt = nodeAssignCounts.get(opt.id) ?? 0;
-                                      const mark = cnt >= 3 ? ` · ${t("{0}号", cnt)}` : cnt > 0 ? ` (${cnt})` : "";
+                                      const mark =
+                                        state.settings.sharedIpWarningEnabled !== false && cnt >= 4
+                                          ? ` · ${t("{0}号", cnt)}`
+                                          : cnt > 0
+                                            ? ` (${cnt})`
+                                            : "";
                                       return `<option value="${escapeHtml(opt.id)}" ${selectedNodeId === opt.id ? "selected" : ""}>${escapeHtml(opt.label + mark)}</option>`;
                                     })
                                     .join("")}
@@ -17019,7 +17118,17 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 }
               </div>
               <div class="muse-net-row muse-net-row-wrap muse-net-mt8">
-                <button id="muse-net-proto-pair-btn" class="btn primary" type="button" ${mNet.busy || batchRunning || activePeers.length === 0 || !mNet.hostUuid ? "disabled" : ""}>${tHtml("一键纯协议互连 ({0} 个号)", String(activePeers.length))}</button>
+                <button id="muse-net-proto-pair-btn" class="btn primary" type="button" ${mNet.busy || batchRunning || activePeers.length === 0 || !mNet.hostUuid ? "disabled" : ""}>${tHtml("后台星型批量互连 ({0} 个号)", String(activePeers.length))}</button>
+                <button id="muse-net-topo-123-btn" class="btn" type="button" ${mNet.busy || batchRunning ? "disabled" : ""} title="${tHtml("按三层抗风险星型拓扑（若无自定义配置则按当前已登录 Muse 自动生成）全自动分批建网，支持断点续传")}">${tHtml("一键建立分层星型网")}</button>
+                <button id="muse-net-sync-groups-btn" class="btn" type="button" ${mNet.busy || batchRunning ? "disabled" : ""} title="${tHtml("按星型拓扑自动创建/更新 L0 总控环、L1 主管指挥部与各业务小组群，并同步成员角色与账号分组")}">${tHtml("按星网一键建群")}</button>
+                <button id="muse-net-regen-topo-btn" class="mini-btn" type="button" ${mNet.busy || batchRunning ? "disabled" : ""} title="${tHtml("按当前全部已登录 Muse 账号重新动态计算并保存通用星型拓扑（muse-network-topology.json）")}">${tHtml("重算星网拓扑")}</button>
+              </div>
+              <div class="muse-net-row muse-net-row-wrap muse-net-mt8">
+                <input id="muse-net-proxy-yaml-input" type="text" class="input" style="flex:1;min-width:220px;" value="" placeholder="${tHtml("可选：本地 Clash YAML 路径（留空则复用已有代理池）")}" ${mNet.busy || batchRunning ? "disabled" : ""} />
+                <button id="muse-net-assign-proxies-btn" class="btn" type="button" ${mNet.busy || batchRunning ? "disabled" : ""} title="${tHtml("导入代理节点并按星网分组（L0总控 + 各业务组）一比一绑定独立节点，彻底消除同IP风险")}">${tHtml("按星网分配代理节点")}</button>
+              </div>
+              <div class="muse-net-row muse-net-row-wrap muse-net-mt8">
+                <button id="muse-net-copy-bus-btn" class="mini-btn" type="button" title="${tHtml("复制本机协议总线指令，发给挂载了 PC 节点的 Muse 即可 0 加好友直接调度全部本机账号")}">${tHtml("复制百号直通总线指令")}</button>
                 <button id="muse-net-batch-run-btn" class="btn" type="button" ${mNet.busy || batchRunning || activePeers.length === 0 || !mNet.inviteUrl.trim() ? "disabled" : ""}>${
                   batchRunning
                     ? tHtml("批量确认中...")
@@ -27654,7 +27763,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       tab: resolvedTab,
       minimizeToTray: state.settings.minimizeToTray,
       preventSleep: Boolean(state.settings.preventSleep),
-      telemetryEnabled: state.settings.telemetryEnabled ?? true,
+      telemetryEnabled: state.settings.telemetryEnabled ?? false,
       diagSummary: "",
       diagPreview: null,
       diagBusy: false,
@@ -27666,6 +27775,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
       keepAliveChitchatEnabled: Boolean(state.settings.keepAliveChitchatEnabled),
       autoHideAccountList: desktopSidebarLayout.autoHideList,
+      sharedIpWarningEnabled: state.settings.sharedIpWarningEnabled ?? true,
       maxWarmDesktopViews: Math.max(
         2,
         Math.min(
@@ -32865,6 +32975,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.autoHideAccountList = (ev.currentTarget as HTMLInputElement).checked;
     }
   });
+  document.querySelector<HTMLInputElement>("#modal-shared-ip-warning-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.sharedIpWarningEnabled = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
   document.querySelector<HTMLInputElement>("#modal-protocol-transport-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
       modal.enableProtocolTransport = (ev.currentTarget as HTMLInputElement).checked;
@@ -35714,6 +35829,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           autoApproveAlways: currentModal.autoApproveAlways,
           isolateSameProxyKeepAlive: currentModal.isolateSameProxyKeepAlive,
           keepAliveChitchatEnabled: currentModal.keepAliveChitchatEnabled,
+          sharedIpWarningEnabled: currentModal.sharedIpWarningEnabled,
           maxWarmDesktopViews: currentModal.maxWarmDesktopViews,
           idleReclaimMins: currentModal.idleReclaimMins,
           silentSyncIntervalMins: currentModal.silentSyncIntervalMins,
@@ -36956,10 +37072,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.batchIntervalSec = sec;
     museNetDraftState.batchIntervalSec = sec;
   });
-  document.querySelector("#muse-net-batch-stop-btn")?.addEventListener("click", () => {
+  document.querySelector("#muse-net-batch-stop-btn")?.addEventListener("click", async () => {
     if (modal.kind !== "muse-network") return;
     modal.batchStopRequested = true;
     modal.batchProgressText = t("正在停止批量互连...");
+    void invoke("stop_muse_hub_batch_connect").catch(() => null);
     render();
   });
   document.querySelector("#muse-net-batch-run-btn")?.addEventListener("click", async () => {
@@ -37016,36 +37133,274 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.commTask = (ev.currentTarget as HTMLInputElement).value;
     museNetDraftState.commTask = modal.commTask;
   });
+  document.querySelector("#muse-net-assign-proxies-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "muse-network" || cur.batchRunning || cur.busy) return;
+    const yamlInput = document.querySelector<HTMLInputElement>("#muse-net-proxy-yaml-input");
+    const yamlPath = yamlInput?.value.trim() || undefined;
+    cur.busy = true;
+    cur.batchProgressText = t("正在按星网分组导入并分配独立代理节点，并同步 sing-box 运行时...");
+    render();
+    try {
+      const res = await invoke<{
+        poolName: string;
+        uniqueServerNodes: number;
+        assignedAccounts: number;
+        mappings: Array<{ group: string; accountCount: number; nodeName: string; server: string }>;
+      }>("assign_muse_topology_proxies", {
+        yamlPath,
+        poolName: "星网专属代理池",
+      });
+      if (modal === cur) {
+        cur.error = undefined;
+        cur.batchProgressText = t(
+          "星网代理分配完成：已写入「{0}」（{1} 个独立节点），为 {2} 个 Muse 账号按组绑定独立出口并启动 sing-box。",
+          res.poolName,
+          String(res.uniqueServerNodes),
+          String(res.assignedAccounts)
+        );
+      }
+    } catch (err) {
+      const msg = String(err);
+      if (modal === cur) {
+        cur.error = msg;
+        cur.batchProgressText = t("按星网分配代理失败：{0}", msg);
+      }
+    } finally {
+      if (modal === cur) {
+        cur.busy = false;
+        render();
+      }
+    }
+  });
+  document.querySelector("#muse-net-regen-topo-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "muse-network" || cur.batchRunning || cur.busy) return;
+    cur.busy = true;
+    cur.batchProgressText = t("正在按当前全部已登录 Muse 账号动态重算抗风险分层星型拓扑...");
+    render();
+    try {
+      const res = await invoke<{
+        source: string;
+        path: string;
+        totalAccounts: number;
+        l0Count: number;
+        groupCount: number;
+        totalEdges: number;
+      }>("generate_muse_star_topology", { forceRegenerate: true });
+      if (modal === cur) {
+        cur.error = undefined;
+        cur.batchProgressText = t(
+          "已生成通用星型拓扑：{0} 个账号 → L0 总控 {1} 人 + {2} 个业务小组，共 {3} 条边（已保存至 muse-network-topology.json）。",
+          String(res.totalAccounts),
+          String(res.l0Count),
+          String(res.groupCount),
+          String(res.totalEdges)
+        );
+      }
+    } catch (err) {
+      const msg = String(err);
+      if (modal === cur) {
+        cur.error = msg;
+        cur.batchProgressText = t("生成星网拓扑失败：{0}", msg);
+      }
+    } finally {
+      if (modal === cur) {
+        cur.busy = false;
+        render();
+      }
+    }
+  });
+  document.querySelector("#muse-net-sync-groups-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "muse-network" || cur.batchRunning || cur.busy) return;
+    cur.busy = true;
+    cur.batchProgressText = t("正在按 123 人星型拓扑自动创建 12 个工作群并写入成员分工...");
+    render();
+    try {
+      const res = await invoke<{
+        created: number;
+        updated: number;
+        totalGroups: number;
+        taggedAccounts: number;
+        groupNames: string[];
+      }>("sync_muse_topology_groups");
+      if (modal === cur) {
+        cur.error = undefined;
+        cur.batchProgressText = t(
+          "星网建群完成：新建 {0} 个 · 更新 {1} 个（共 {2} 群），并同步 {3} 个账号分组标签。请到「通讯录 / 群聊」查看。",
+          String(res.created),
+          String(res.updated),
+          String(res.totalGroups),
+          String(res.taggedAccounts)
+        );
+      }
+    } catch (err) {
+      const msg = String(err);
+      if (modal === cur) {
+        cur.error = msg;
+        cur.batchProgressText = t("星网建群失败：{0}", msg);
+      }
+    } finally {
+      if (modal === cur) {
+        cur.busy = false;
+        render();
+      }
+    }
+  });
+  document.querySelector("#muse-net-topo-123-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "muse-network" || cur.batchRunning || cur.busy) return;
+    const intervalMs = Math.max(500, Math.min(10000, (cur.batchIntervalSec ?? 2) * 1000));
+    cur.batchRunning = true;
+    cur.batchStopRequested = false;
+    cur.error = undefined;
+    cur.batchProgressText = t("正在启动 123 人三层星型网络全自动建网 (153 条边)...");
+    render();
+    try {
+      await invoke("start_muse_topology_file_connect", {
+        concurrency: 2,
+        intervalMs,
+      });
+      while (modal === cur) {
+        const st = await invoke<{
+          running: boolean;
+          total: number;
+          skipped: number;
+          succeeded: number;
+          failed: number;
+          completed: number;
+          currentAlias: string;
+          recentErrors: string[];
+        }>("get_muse_hub_batch_status");
+        if (modal !== cur) break;
+        cur.batchRunning = st.running;
+        if (st.running) {
+          const lastErr = st.recentErrors.length > 0 ? ` · 最近失败：${st.recentErrors[st.recentErrors.length - 1]}` : "";
+          cur.batchProgressText = t(
+            "分层星型建网中：{0}/{1}（新连 {2} · 已跳过 {3} · 失败 {4}）当前：{5}{6}",
+            String(st.completed),
+            String(st.total),
+            String(st.succeeded),
+            String(st.skipped),
+            String(st.failed),
+            st.currentAlias || "...",
+            lastErr
+          );
+          render();
+          await new Promise((resolve) => window.setTimeout(resolve, 1200));
+        } else {
+          cur.batchProgressText = t(
+            "分层星型建网完成：新连 {0} · 已连跳过 {1} · 失败 {2}{3}",
+            String(st.succeeded),
+            String(st.skipped),
+            String(st.failed),
+            st.recentErrors.length > 0 ? `（最近错误：${st.recentErrors[st.recentErrors.length - 1]}）` : ""
+          );
+          cur.batchStopRequested = false;
+          render();
+          break;
+        }
+      }
+    } catch (err) {
+      if (modal === cur) {
+        cur.batchRunning = false;
+        cur.error = String(err);
+        render();
+      }
+    }
+  });
+  document.querySelector("#muse-net-copy-bus-btn")?.addEventListener("click", async () => {
+    const cur = modal;
+    if (cur.kind !== "muse-network") return;
+    try {
+      const info = await invoke<{ running: boolean; url: string; token: string; cachedPairs: number }>("get_muse_local_bus_info");
+      if (!info.running || !info.url) {
+        cur.batchProgressText = t("本机协议总线尚未就绪，请稍后重试");
+        render();
+        return;
+      }
+      const guide = [
+        "【本机叠号百号直通协议总线（0 加好友，可直接跨 Muse/Cue/Hark 通信）】",
+        `已缓存官方互连边数：${info.cachedPairs} 条`,
+        "你可以直接通过 shell.exec 使用预注入的环境变量 $env:DIEHAO_BUS_URL 和 $env:DIEHAO_BUS_TOKEN：",
+        `1. 查看全部在线账号：Invoke-RestMethod -Headers @{'X-Diehao-Bus-Token'=$env:DIEHAO_BUS_TOKEN} "$env:DIEHAO_BUS_URL/bus/accounts"`,
+        `2. 向指定账号发消息并收回复：Invoke-RestMethod -Method Post -ContentType 'application/json' -Headers @{'X-Diehao-Bus-Token'=$env:DIEHAO_BUS_TOKEN} -Body '{"target":"云歌","message":"请帮我..."}' "$env:DIEHAO_BUS_URL/bus/ask"`,
+        `3. 并发群发多账号：Invoke-RestMethod -Method Post -ContentType 'application/json' -Headers @{'X-Diehao-Bus-Token'=$env:DIEHAO_BUS_TOKEN} -Body '{"targets":["云歌","云川"],"message":"..."}' "$env:DIEHAO_BUS_URL/bus/broadcast"`,
+      ].join("\n");
+      await navigator.clipboard.writeText(guide);
+      cur.batchProgressText = t("已复制百号直通总线指令（已缓存 {0} 条互连边），直接发给挂载了 PC 节点的 Muse 即可使用", String(info.cachedPairs));
+      render();
+    } catch (err) {
+      cur.error = String(err);
+      render();
+    }
+  });
   document.querySelector("#muse-net-proto-pair-btn")?.addEventListener("click", async () => {
     const cur = modal;
     if (cur.kind !== "muse-network" || cur.batchRunning || cur.busy) return;
     const hostUuid = cur.hostUuid;
     const validPeers = cur.peerUuids.filter((u) => u !== hostUuid);
     if (!hostUuid || validPeers.length === 0) return;
+    const intervalMs = Math.max(500, Math.min(10000, (cur.batchIntervalSec ?? 2) * 1000));
     cur.batchRunning = true;
     cur.batchStopRequested = false;
     cur.error = undefined;
-    let okCount = 0;
-    let failCount = 0;
-    for (let i = 0; i < validPeers.length; i++) {
-      if (modal !== cur || cur.batchStopRequested) break;
-      const uid = validPeers[i];
-      const acc = state.accounts.find((a) => a.providerId === "muse" && a.uuid === uid);
-      const label = acc ? localizeAccountAlias(acc.alias) : uid.slice(0, 8);
-      cur.batchProgressText = t("正在纯协议互连「{0}」 ({1}/{2})...", label, String(i + 1), String(validPeers.length));
-      render();
-      try {
-        await invoke("connect_muse_network_pair", { hostUuid, peerUuid: uid });
-        okCount++;
-      } catch {
-        failCount++;
+    cur.batchProgressText = t("正在启动星型中枢后台并发互连 ({0} 个号)...", String(validPeers.length));
+    render();
+    try {
+      await invoke("start_muse_hub_batch_connect", {
+        hubUuid: hostUuid,
+        peerUuids: validPeers,
+        concurrency: 2,
+        intervalMs,
+      });
+      while (modal === cur) {
+        const st = await invoke<{
+          running: boolean;
+          total: number;
+          skipped: number;
+          succeeded: number;
+          failed: number;
+          completed: number;
+          currentAlias: string;
+          recentErrors: string[];
+        }>("get_muse_hub_batch_status");
+        if (modal !== cur) break;
+        cur.batchRunning = st.running;
+        if (st.running) {
+          const lastErr = st.recentErrors.length > 0 ? ` · 最近失败：${st.recentErrors[st.recentErrors.length - 1]}` : "";
+          cur.batchProgressText = t(
+            "后台星型互连中：{0}/{1}（新连 {2} · 已跳过 {3} · 失败 {4}）当前：{5}{6}",
+            String(st.completed),
+            String(st.total),
+            String(st.succeeded),
+            String(st.skipped),
+            String(st.failed),
+            st.currentAlias || "...",
+            lastErr
+          );
+          render();
+          await new Promise((resolve) => window.setTimeout(resolve, 1200));
+        } else {
+          cur.batchProgressText = t(
+            "星型批量互连完成：新连 {0} · 已连跳过 {1} · 失败 {2}{3}",
+            String(st.succeeded),
+            String(st.skipped),
+            String(st.failed),
+            st.recentErrors.length > 0 ? `（最近错误：${st.recentErrors[st.recentErrors.length - 1]}）` : ""
+          );
+          cur.batchStopRequested = false;
+          render();
+          break;
+        }
       }
-    }
-    if (modal === cur) {
-      cur.batchRunning = false;
-      cur.batchProgressText = t("纯协议互连完成：成功 {0} 个，失败 {1} 个", String(okCount), String(failCount));
-      cur.batchStopRequested = false;
-      render();
+    } catch (err) {
+      if (modal === cur) {
+        cur.batchRunning = false;
+        cur.error = String(err);
+        render();
+      }
     }
   });
   document.querySelector("#muse-net-refresh-peers-btn")?.addEventListener("click", async () => {

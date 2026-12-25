@@ -1254,6 +1254,35 @@ impl SessionManager {
           locked.notice = None;
           locked.prewarm_failed.remove(&key);
           self.hide_foreground_slot(app, next_seq, &mut locked).await;
+          #[cfg(target_os = "macos")]
+          let mut acc = acc;
+          #[cfg(target_os = "macos")]
+          if !platform::macos_supports_per_webview_proxy()
+            && acc.auth_state == AuthState::Authenticated
+            && !Self::uses_native_direct_stage(&acc)
+            && (acc.provider_id.is_muse()
+              || acc.provider_id.is_hark()
+              || acc.provider_id.is_xiaodou())
+            && Self::resolve_account_effective_proxy(&locked.store, &acc)
+              .ok()
+              .flatten()
+              .is_some()
+          {
+            if let Some(rec) = locked
+              .store
+              .accounts
+              .iter_mut()
+              .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+            {
+              rec.lightweight_chat = true;
+              acc.lightweight_chat = true;
+            }
+            let _ = locked.persist_metadata();
+            locked.notice = Some(
+              "macOS 13 网页端不支持单账号独立代理，已自动切至轻量协议模式（独立节点已生效）"
+                .to_string(),
+            );
+          }
           if Self::uses_native_direct_stage(&acc) {
             if let Some(entry) = locked.warm_pool.remove(&key) {
               Self::close_warm_entry(app, entry);
@@ -1420,13 +1449,31 @@ impl SessionManager {
                   .filter(|a| a.provider_id.is_muse() && a.uuid != key.uuid)
                   .map(|a| {
                     serde_json::json!({
+                      "uuid": a.uuid,
                       "alias": a.alias,
                       "email": a.account_email,
                       "userId": a.remote_user_id,
                     })
                   })
                   .collect();
+                let bus_cfg = crate::muse_bus::MuseLocalBus::global()
+                  .url_and_token()
+                  .map(|(url, token)| {
+                    serde_json::json!({
+                      "hostUuid": key.uuid,
+                      "busUrl": url,
+                      "busToken": token,
+                    })
+                  });
                 if let Ok(peers_json) = serde_json::to_string(&peers) {
+                  let bus_js = bus_cfg
+                    .and_then(|v| serde_json::to_string(&v).ok())
+                    .map(|j| {
+                      format!(
+                        "if(typeof window.__maamSetMuseBus==='function'){{window.__maamSetMuseBus({j});}}else{{window.__maamMuseBus={j};}}"
+                      )
+                    })
+                    .unwrap_or_default();
                   let lbl = locked
                     .warm_pool
                     .get(&key)
@@ -1434,7 +1481,7 @@ impl SessionManager {
                   if let Some(label) = lbl {
                     if let Some(wv) = app.get_webview(&label) {
                       let _ = wv.eval(&format!(
-                        "if(typeof window.__maamSetMusePeers==='function'){{window.__maamSetMusePeers({peers_json});}}else{{window.__maamMusePeers={peers_json};}}"
+                        "if(typeof window.__maamSetMusePeers==='function'){{window.__maamSetMusePeers({peers_json});}}else{{window.__maamMusePeers={peers_json};}}{bus_js}"
                       ));
                     }
                   }
@@ -2414,6 +2461,47 @@ impl SessionManager {
         }
         return false;
       }
+      if key_for_nav.provider_id.is_muse() && url.scheme() == "diehao-muse-pair" {
+        let mut req_id = String::new();
+        let mut peer_uuid = String::new();
+        for (k, v) in url.query_pairs() {
+          match k.as_ref() {
+            "id" => req_id = v.into_owned(),
+            "peer" => peer_uuid = v.into_owned(),
+            _ => {}
+          }
+        }
+        if !req_id.is_empty() && !peer_uuid.is_empty() {
+          let mgr_cb = Arc::clone(&mgr_for_nav);
+          let app_cb = app_for_nav.clone();
+          let host_uuid = key_for_nav.uuid.clone();
+          let wv_cb = wv_label_for_nav.clone();
+          tauri::async_runtime::spawn(async move {
+            let payload = if crate::muse_bus::MusePeerGraph::global().is_connected(&host_uuid, &peer_uuid) {
+              serde_json::json!({ "ok": true, "status": "cached_connected" })
+            } else {
+              match mgr_cb
+                .connect_muse_network_pair(&app_cb, &host_uuid, &peer_uuid)
+                .await
+              {
+                Ok(res) => serde_json::json!({ "ok": true, "status": "paired", "result": res }),
+                Err(err) => serde_json::json!({ "ok": false, "error": err }),
+              }
+            };
+            if let Some(wv) = app_cb.get_webview(&wv_cb) {
+              if let (Ok(id_js), Ok(res_js)) = (
+                serde_json::to_string(&req_id),
+                serde_json::to_string(&payload),
+              ) {
+                let _ = wv.eval(&format!(
+                  "if(typeof window.__maamResolveMusePair==='function'){{window.__maamResolveMusePair({id_js},{res_js});}}"
+                ));
+              }
+            }
+          });
+        }
+        return false;
+      }
       if key_for_nav.provider_id.is_cue() && matches!(url.scheme(), "cuedev" | "cue") {
         let mgr_cb = Arc::clone(&mgr_for_nav);
         let app_cb = app_for_nav.clone();
@@ -2732,6 +2820,35 @@ impl SessionManager {
             }
           );
           let _ = wv.eval(&sync_auto_js);
+          if key_for_load.provider_id.is_muse() {
+            let mgr_peers = Arc::clone(&mgr_for_load);
+            let app_peers = app_for_load.clone();
+            let host_uuid_peers = key_for_load.uuid.clone();
+            let wv_label_peers = wv.label().to_string();
+            tauri::async_runtime::spawn(async move {
+              let snap = mgr_peers.get_snapshot().await;
+              let peers: Vec<serde_json::Value> = snap
+                .accounts
+                .iter()
+                .filter(|a| a.provider_id.is_muse() && a.uuid != host_uuid_peers)
+                .map(|a| {
+                  serde_json::json!({
+                    "uuid": a.uuid,
+                    "alias": a.alias,
+                    "email": a.account_email,
+                    "userId": a.remote_user_id,
+                  })
+                })
+                .collect();
+              if let Ok(peers_json) = serde_json::to_string(&peers) {
+                if let Some(target_wv) = app_peers.get_webview(&wv_label_peers) {
+                  let _ = target_wv.eval(&format!(
+                    "if(typeof window.__maamSetMusePeers==='function'){{window.__maamSetMusePeers({peers_json});}}else{{window.__maamMusePeers={peers_json};}}"
+                  ));
+                }
+              }
+            });
+          }
           if !handle_page_load {
             return;
           }
@@ -4666,6 +4783,14 @@ impl SessionManager {
             "mobile_session_logged_out",
           )
           .await;
+      }
+      MobileSessionEvent::BypassNetworkChanged {
+        network_handle,
+        vpn_active: _,
+      } => {
+        if let Ok(handle) = network_handle.trim().parse::<u64>() {
+          crate::singbox_sidecar::update_android_bypass_network(handle);
+        }
       }
       MobileSessionEvent::DesktopActionRequested {
         switch_seq,
