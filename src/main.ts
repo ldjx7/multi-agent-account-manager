@@ -51,6 +51,8 @@ if (typeof window !== "undefined") {
   });
 }
 import "./styles.css";
+import "./form_controls.css";
+import { bindSettingsRanges, installDesktopSelects, updateRangeFill } from "./form_controls";
 import {
   attachLiquidLens,
   animateModalMorphClose,
@@ -12852,7 +12854,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </label>
         <div class="notify-sound-panel">
           <div class="notify-sound-row">
-            <span class="notify-sound-label">${tHtml("提示音音量")}</span>
+            <label class="notify-sound-label" for="modal-reply-sound-volume">${tHtml("提示音音量")}</label>
             <div class="notify-sound-controls">
               <input id="modal-reply-sound-volume" class="notify-volume-slider" type="range" min="10" max="100" step="5" value="${escapeHtml(String(modal.replySoundVolume))}" ${saving ? "disabled" : ""} />
               <span id="modal-reply-sound-volume-pct" class="notify-volume-pct">${escapeHtml(String(modal.replySoundVolume))}%</span>
@@ -13072,7 +13074,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </div>
         </div>
         <div class="notify-sound-row">
-          <span class="notify-sound-label">${tHtml("界面缩放")}</span>
+          <label class="notify-sound-label" for="modal-ui-zoom-slider">${tHtml("界面缩放")}</label>
           <div class="notify-sound-controls">
             <input id="modal-ui-zoom-slider" class="notify-volume-slider" type="range" min="${UI_ZOOM_MIN}" max="${UI_ZOOM_MAX}" step="${UI_ZOOM_STEP}" value="${escapeHtml(String(modal.uiZoomPercent))}" ${saving ? "disabled" : ""} />
             <span id="modal-ui-zoom-pct" class="notify-volume-pct">${escapeHtml(String(modal.uiZoomPercent))}%</span>
@@ -13092,7 +13094,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </div>
         </div>
         <div class="notify-sound-row">
-          <span class="notify-sound-label">${tHtml("毛玻璃模糊强度")}</span>
+          <label class="notify-sound-label" for="appearance-blur-slider">${tHtml("毛玻璃模糊强度")}</label>
           <div class="notify-sound-controls">
             <input id="appearance-blur-slider" class="notify-volume-slider" type="range" min="0" max="60" step="2" value="${appearanceConfig.glassBlurPx}" />
             <span id="appearance-blur-val" class="notify-volume-pct">${appearanceConfig.glassBlurPx}px</span>
@@ -21351,6 +21353,7 @@ function render(): void {
   }
 
   bindEvents(snapshot, provider);
+  if (modal.kind === "settings") bindSettingsRanges();
   if (!isMobilePlatform(snapshot.platform)) {
     if (!isLiquidPerfMode()) ensureGooFilter();
     attachLiquidLens(
@@ -26111,7 +26114,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   const syncZoomControlsDom = (zoomVal: number) => {
     const slider = document.querySelector<HTMLInputElement>("#modal-ui-zoom-slider");
-    if (slider) slider.value = String(zoomVal);
+    if (slider) {
+      slider.value = String(zoomVal);
+      updateRangeFill(slider);
+    }
     const pctEl = document.querySelector("#modal-ui-zoom-pct");
     if (pctEl) pctEl.textContent = `${zoomVal}%`;
     document.querySelectorAll<HTMLButtonElement>("[data-ui-zoom-preset]").forEach((btn) => {
@@ -35762,7 +35768,10 @@ async function bootstrap(): Promise<void> {
         if (modal.kind === "settings") {
           modal.uiZoomPercent = nextZoom;
           const slider = document.querySelector<HTMLInputElement>("#modal-ui-zoom-slider");
-          if (slider) slider.value = String(nextZoom);
+          if (slider) {
+            slider.value = String(nextZoom);
+            updateRangeFill(slider);
+          }
           const pctEl = document.querySelector("#modal-ui-zoom-pct");
           if (pctEl) pctEl.textContent = `${nextZoom}%`;
           document.querySelectorAll<HTMLButtonElement>("[data-ui-zoom-preset]").forEach((btn) => {
@@ -36958,4 +36967,5 @@ function bindImChannelEvents(): void {
     return false;
   };
 
+installDesktopSelects();
 void bootstrap();
