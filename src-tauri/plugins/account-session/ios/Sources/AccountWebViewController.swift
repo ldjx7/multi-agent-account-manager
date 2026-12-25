@@ -2338,6 +2338,37 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     const bad = /^(support|privacy|help|legal|press|noreply|no-reply|info|security|contact|abuse|feedback|sales|terms|hello|team|admin)@/i;
     const providerMail = /@(?:[a-z0-9-]+\.)?(?:muse\.ai|hark\.com|cue\.im|manus\.im|meta\.com|facebook\.com)$/i;
     const re = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+    const extractAvatar = () => {
+      try {
+        const list = document.querySelectorAll('[data-hatch-media-owner="avatar-layer"], [data-hatch-avatar-host] img, [data-hatch-avatar-host] video, [class*="hatch-avatar"] img, [class*="avatar" i] img, img[src*="avatar" i]');
+        for (const el of list) {
+          if (el.closest && el.closest('.landing-rebus-avatar-slot')) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width < 16 || r.height < 16 || r.width > 520) continue;
+          try {
+            const sw = el.tagName === 'VIDEO' ? el.videoWidth : el.naturalWidth;
+            const sh = el.tagName === 'VIDEO' ? el.videoHeight : el.naturalHeight;
+            if (!sw || !sh || sw < 24 || sh < 24) continue;
+            const c = document.createElement('canvas');
+            c.width = 96;
+            c.height = 96;
+            const ctx = c.getContext('2d');
+            if (!ctx) continue;
+            const side = Math.min(sw, sh);
+            ctx.drawImage(el, (sw - side) / 2, (sh - side) / 2, side, side, 0, 0, 96, 96);
+            const px = ctx.getImageData(0, 0, 96, 96).data;
+            let vis = 0;
+            for (let i = 3; i < px.length; i += 64) { if (px[i] > 12 && ++vis >= 4) break; }
+            if (vis < 4) continue;
+            const d = c.toDataURL('image/webp', 0.85);
+            if (d && d.startsWith('data:image/') && !d.startsWith('data:image/svg+xml') && d.length >= 400 && d.length < 120000) return d;
+            const png = c.toDataURL('image/png');
+            if (png && png.startsWith('data:image/') && png.length >= 400 && png.length < 120000) return png;
+          } catch (_) {}
+        }
+      } catch (_) {}
+      return '';
+    };
     if (isExtLogin) {
       if (isMetaCenter && document.readyState !== 'loading') {
         const cands = (bodyText.match(re) || []).map((s) => s.toLowerCase()).filter((s) => !bad.test(s) && !s.endsWith('@example.com'));
@@ -2409,7 +2440,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     if (bm) cands.push(...bm);
     const clean = cands.map((x) => String(x).toLowerCase()).filter((x) => !bad.test(x) && !x.endsWith('@example.com'));
     const foundEmail = clean.find((e) => !providerMail.test(e)) || clean[0] || '';
-    return JSON.stringify({ auth: true, loggedOut: false, staleSession: false, typed, email: foundEmail, avatar: '', quotaText, quotaPct, quotaDetail: detail });
+    const av = extractAvatar();
+    return JSON.stringify({ auth: true, loggedOut: false, staleSession: false, typed, email: foundEmail, avatar: av, quotaText, quotaPct, quotaDetail: detail });
   } catch (_) {
     return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed: '', email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
   }
