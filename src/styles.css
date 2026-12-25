@@ -7634,6 +7634,7 @@ body,
   --wx-drawer-bg: #f7f7f7;
   --wx-composer-bg: #f5f5f5;
   --wx-card-bg: #ffffff;
+  --wx-panel-bg: #ffffff;
   --wx-input-bg: #eaeaea;
   --wx-border: #e5e5e5;
   --wx-bubble-user: #95ec69;
@@ -7668,6 +7669,7 @@ body,
   --wx-drawer-bg: #191919;
   --wx-composer-bg: #161616;
   --wx-card-bg: #242424;
+  --wx-panel-bg: #242424;
   --wx-input-bg: #2a2a2a;
   --wx-border: #2b2b2b;
   --wx-bubble-user: #2b6e3f;
@@ -8688,6 +8690,37 @@ body,
 .wx-batch-bar.is-mobile {
   padding: 8px 12px;
   font-size: 12px;
+}
+
+.wx-mobile .wx-batch-bar {
+  background: var(--wx-mob-bar, #ededed);
+  border-bottom-color: var(--wx-mob-divider, rgba(148, 163, 184, 0.25));
+  color: var(--wx-mob-text, #111111);
+}
+
+.wx-mobile .wx-batch-btn,
+.wx-mobile .wx-batch-select {
+  background: var(--wx-mob-surface, #ffffff);
+  border-color: var(--wx-mob-divider, rgba(148, 163, 184, 0.32));
+  color: var(--wx-mob-text, #111111);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.wx-mobile .wx-batch-btn.danger {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(220, 38, 38, 0.38);
+  color: #dc2626;
+}
+
+:root[data-theme="dark"] .wx-mobile .wx-batch-btn.danger {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+}
+
+.wx-mobile .wx-batch-close {
+  color: var(--wx-mob-sub, #6b6b6b);
 }
 
 .wx-batch-bar.is-confirm {
