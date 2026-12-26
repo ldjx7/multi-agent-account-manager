@@ -72,6 +72,15 @@ case "$top" in
     ;;
 esac
 
+# First render can lag on a cold emulator; re-dump until the UI appears.
+for attempt in 1 2 3 4 5 6; do
+  grep -qE "Belum ada percakapan|Cari percakapan" kvm-artifacts/window_dump.xml && break
+  echo "Indonesian UI not rendered yet (attempt $attempt), waiting..."
+  sleep 10
+  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+  adb pull /sdcard/window_dump.xml kvm-artifacts/window_dump.xml >/dev/null 2>&1 || true
+done
+
 if ! grep -qE "Belum ada percakapan|Cari percakapan" kvm-artifacts/window_dump.xml; then
   echo "Indonesian UI text not found in the window dump; first launch is not in Bahasa Indonesia" >&2
   grep -o 'text="[^"]*"' kvm-artifacts/window_dump.xml | head -n 40 >&2 || true
