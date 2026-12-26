@@ -15,7 +15,7 @@ on:
       release_tag:
         description: Release tag (used when publishing)
         type: string
-        default: v0.9.15-id.1
+        default: v0.9.15-id.2
         required: false
       prerelease:
         description: Mark the release as a prerelease
@@ -32,12 +32,16 @@ concurrency:
 
 jobs:
   build:
-    name: Android ${{ matrix.abi }}
+    name: Android ${{ matrix.abi }} (${{ matrix.variant }})
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
+        # standard = com.ldjx.accountmanager ("Diehao")
+        # clone    = com.ldjx.accountmanager.clone ("Account Manage (Clone)"),
+        #            identical logic, installable side by side
+        variant: [standard, clone]
         include:
           - abi: arm64-v8a
             tauri_targets: aarch64
@@ -63,6 +67,8 @@ jobs:
       NDK_VERSION: 28.2.13676358
       BUILD_TOOLS: 36.0.0
       SINGBOX_ANDROID_ABIS: ${{ matrix.singbox_abis }}
+      APP_VARIANT: ${{ matrix.variant }}
+      VITE_APP_VARIANT: ${{ matrix.variant }}
       CARGO_PROFILE_RELEASE_OPT_LEVEL: z
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
@@ -131,10 +137,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ./src-tauri -> target
-          key: android-${{ matrix.abi }}
+          key: android-${{ matrix.abi }}-${{ matrix.variant }}
       - run: npm ci
       - name: Typecheck and verify locale completeness
-        if: matrix.abi == 'arm64-v8a'
+        if: matrix.abi == 'arm64-v8a' && matrix.variant == 'standard'
         run: |
           npx tsc --noEmit
           node -e '
@@ -182,7 +188,11 @@ jobs:
         run: |
           umask 077
           version=$(node -p "require('./package.json').version")
-          out="$RUNNER_TEMP/account-manager-v${version}-${{ matrix.abi }}-release.apk"
+          if [ "${{ matrix.variant }}" = "clone" ]; then
+            out="$RUNNER_TEMP/account-manager-clone-v${version}-${{ matrix.abi }}-release.apk"
+          else
+            out="$RUNNER_TEMP/account-manager-v${version}-${{ matrix.abi }}-release.apk"
+          fi
           keystore="$RUNNER_TEMP/android-release.keystore"
           aligned="$RUNNER_TEMP/account-manager-aligned.apk"
           trap 'rm -f "$keystore" "$aligned"' EXIT
@@ -224,11 +234,18 @@ jobs:
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -c -P 16 -v 4 "$APK_OUT" >/dev/null
           expected="${{ matrix.singbox_abis }}"
           python3 scripts/ci/verify-apk.py "$APK_OUT" "$expected"
-          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump badging "$APK_OUT" | head -n 5
+          badging=$("$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump badging "$APK_OUT")
+          echo "$badging" | head -n 5
+          if [ "${{ matrix.variant }}" = "clone" ]; then
+            echo "$badging" | grep -q "package: name='com.ldjx.accountmanager.clone'"
+            echo "$badging" | grep -q "application-label:'Account Manage (Clone)'"
+          else
+            echo "$badging" | grep -q "package: name='com.ldjx.accountmanager'"
+          fi
           sha256sum "$APK_OUT"
       - uses: actions/upload-artifact@v7
         with:
-          name: android-${{ matrix.abi }}-release
+          name: android-${{ matrix.abi }}-${{ matrix.variant }}-release
           path: ${{ env.APK_OUT }}
           if-no-files-found: error
 
@@ -243,8 +260,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v7
         with:
-          name: android-x86_64-release
+          pattern: android-x86_64-*-release
           path: ${{ runner.temp }}/apk
+          merge-multiple: true
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -297,8 +315,8 @@ jobs:
           cd "$RUNNER_TEMP/apks"
           ls -lh
           count=$(find . -maxdepth 1 -name '*.apk' | wc -l)
-          if [ "$count" -ne 5 ]; then
-            echo "Expected 5 APKs (4 per-ABI + universal), found $count" >&2
+          if [ "$count" -ne 10 ]; then
+            echo "Expected 10 APKs (standard + clone, 4 per-ABI + universal each), found $count" >&2
             exit 1
           fi
           sha256sum *.apk > SHA256SUMS.txt
@@ -320,6 +338,10 @@ jobs:
             echo "| \`universal\` | Semua arsitektur dalam satu file (ukuran lebih besar) |"
             echo
             echo "Kalau ragu, unduh yang **universal**."
+            echo
+            echo "### Versi clone (bisa dipasang berdampingan)"
+            echo
+            echo "File \`account-manager-clone-*\` adalah aplikasi yang sama persis, hanya nama dan package-nya berbeda: **Account Manage (Clone)** (\`com.ldjx.accountmanager.clone\`). Pasang bersamaan dengan versi biasa untuk punya dua aplikasi terpisah, masing-masing dengan akun dan datanya sendiri. Pilih ABI yang sama seperti di atas."
             echo
             echo "Bahasa Indonesia otomatis aktif jika bahasa sistem perangkat Bahasa Indonesia, atau pilih manual di **Pengaturan → Bahasa**."
             echo

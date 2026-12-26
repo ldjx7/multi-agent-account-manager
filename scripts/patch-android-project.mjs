@@ -11,6 +11,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = new URL("../src-tauri/gen/android/", import.meta.url).pathname;
+// Clone variant: identical app, separate identity so it can be installed
+// side by side with the standard build (own data, own WebView profiles).
+const isClone = process.env.APP_VARIANT === "clone";
 const appDir = join(root, "app");
 
 function read(path) {
@@ -65,6 +68,20 @@ if (gradle.includes("useLegacyPackaging")) {
     1,
   );
 }
+if (isClone) {
+  if (/\bapplicationId\s*=\s*"[^"]+"/.test(gradle)) {
+    gradle = gradle.replace(
+      /\bapplicationId\s*=\s*"[^"]+"/,
+      'applicationId = "com.ldjx.accountmanager.clone"',
+    );
+  } else {
+    gradle = gradle.replace(
+      'getByName("release") {',
+      'getByName("release") {\n            applicationIdSuffix = ".clone"',
+      1,
+    );
+  }
+}
 writeIfChanged(gradlePath, gradleBefore, gradle);
 
 // --- gradle.properties: R8 full mode + faster, cached builds --------------
@@ -111,12 +128,12 @@ const setLabels = (xml, label) =>
 
 const defaultStringsPath = join(resDir, "values/strings.xml");
 const defaultStrings = read(defaultStringsPath);
-writeIfChanged(defaultStringsPath, defaultStrings, setLabels(defaultStrings, "Diehao"));
+writeIfChanged(defaultStringsPath, defaultStrings, setLabels(defaultStrings, isClone ? "Account Manage (Clone)" : "Diehao"));
 
 for (const [dir, label] of [
-  ["values-zh", "叠号"],
+  ["values-zh", isClone ? "Account Manage (Clone)" : "叠号"],
   // Android resource qualifiers still use the legacy "in" code for Indonesian.
-  ["values-in", "Diehao"],
+  ["values-in", isClone ? "Account Manage (Clone)" : "Diehao"],
 ]) {
   const dirPath = join(resDir, dir);
   mkdirSync(dirPath, { recursive: true });
@@ -125,4 +142,4 @@ for (const [dir, label] of [
   writeIfChanged(stringsPath, before, setLabels(defaultStrings, label));
 }
 
-console.log("Android project patched: SDK 36, R8 full minify, launcher labels (en/zh/id).");
+console.log(`Android project patched: SDK 36, R8 full minify, launcher labels (en/zh/id)${isClone ? ", clone applicationId" : ""}.`);

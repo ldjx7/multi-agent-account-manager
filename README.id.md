@@ -45,6 +45,10 @@ Untuk Android, pilih APK sesuai arsitektur perangkatmu:
 
 Kalau ragu, unduh yang **universal** — pasti bisa dipasang, hanya ukurannya lebih besar.
 
+### Versi clone
+
+File `account-manager-clone-*` adalah aplikasi yang sama persis, hanya nama dan package-nya berbeda: **Account Manage (Clone)** (`com.ldjx.accountmanager.clone`). Pasang bersamaan dengan versi biasa untuk punya dua aplikasi terpisah, masing-masing dengan akun dan datanya sendiri.
+
 ## Mulai cepat
 
 1. Pasang aplikasi, lalu buka **Pengaturan → Bahasa** dan pilih **Bahasa Indonesia** (atau biarkan mengikuti sistem).

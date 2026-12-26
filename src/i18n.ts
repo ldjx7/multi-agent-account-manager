@@ -35,6 +35,7 @@ function loadLanguage(): AppLanguage {
 }
 
 function appTitle(lang: AppLanguage): string {
+  if (import.meta.env.VITE_APP_VARIANT === "clone") return "Account Manage (Clone)";
   if (lang === "zh-CN") return "叠号";
   if (lang === "id") return "Diehao · Pengelola Akun AI";
   return "Diehao · AI Account Manager";
