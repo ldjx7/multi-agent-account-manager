@@ -356,7 +356,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             request: WebResourceRequest,
         ): WebResourceResponse? = delegate.shouldInterceptRequest(view, request)
 
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
         override fun shouldInterceptRequest(
             view: WebView,
             url: String,
@@ -380,7 +380,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             return delegate.shouldOverrideUrlLoading(view, request)
         }
 
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
         override fun shouldOverrideUrlLoading(
             view: WebView,
             url: String,
@@ -426,7 +426,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             }
         }
 
-        @Suppress("DEPRECATION")
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
         override fun onReceivedError(
             view: WebView,
             errorCode: Int,
@@ -496,6 +496,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun load(webView: WebView) {
         if (backCallbackInstalled) return
         val compActivity = activity as? ComponentActivity ?: return
@@ -600,6 +601,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    @Suppress("DEPRECATION")
     fun setUiTheme(invoke: Invoke) {
         val dark = invoke.parseArgs(UiThemeArgs::class.java).dark
         activity.applicationContext
@@ -1551,6 +1553,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun resolvePhysicalBypassNetwork(context: Context): JSObject {
         val result = JSObject().apply {
             put("vpnActive", false)

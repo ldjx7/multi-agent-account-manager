@@ -68,6 +68,7 @@ fn hark_headers(cookie_header: &str) -> reqwest::header::HeaderMap {
   h
 }
 
+#[allow(dead_code)]
 pub async fn check_session(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,

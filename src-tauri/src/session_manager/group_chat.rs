@@ -909,6 +909,7 @@ impl SessionManager {
     Ok(snap)
   }
 
+  #[allow(dead_code)]
   pub async fn get_computer_use_settings(&self) -> crate::storage::ComputerUseSettings {
     self.inner.lock().await.store.settings.computer_use.clone()
   }

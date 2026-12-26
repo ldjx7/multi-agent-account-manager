@@ -8707,6 +8707,7 @@ fn is_muse_chat_stream_explicit_http_rejection(msg: &str) -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 pub async fn send_group_session_stream_reply(
   account_uuid: &str,
   group_title: &str,

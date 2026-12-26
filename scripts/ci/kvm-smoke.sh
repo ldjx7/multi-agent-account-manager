@@ -91,7 +91,7 @@ import re, sys
 label = sys.argv[1]
 xml = open("kvm-artifacts/window_dump.xml", encoding="utf-8", errors="ignore").read()
 for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
-    if m.group(1) == label:
+    if m.group(1) == label or m.group(1).startswith(label + " "):
         x = (int(m.group(2)) + int(m.group(4))) // 2
         y = (int(m.group(3)) + int(m.group(5))) // 2
         print(x, y)

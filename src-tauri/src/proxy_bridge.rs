@@ -816,6 +816,7 @@ pub async fn connect_proxied_tcp(
   Ok(stream)
 }
 
+#[allow(dead_code)]
 pub fn sync_pool_routes(pool_id: &str, proxies: &[url::Url], dynamic_rotating: bool) {
   let Some(map) = POOL_ACCOUNT_MAP.get() else {
     return;

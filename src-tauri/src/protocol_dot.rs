@@ -4433,6 +4433,7 @@ pub async fn send_and_stream_reply_with_meta(
   .await
 }
 
+#[allow(dead_code)]
 pub async fn send_and_stream_reply_for_studio(
   profile_dir: &Path,
   proxy_url: Option<&Url>,
@@ -4499,6 +4500,7 @@ pub async fn send_and_stream_reply_for_studio(
   }
 }
 
+#[allow(dead_code)]
 pub async fn send_and_stream_reply_with_profile(
   profile_dir: &Path,
   proxy_url: Option<&Url>,

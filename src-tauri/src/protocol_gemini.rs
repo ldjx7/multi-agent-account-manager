@@ -209,6 +209,7 @@ fn save_persisted_rotated_1psidts(
   }
 }
 
+#[allow(dead_code)]
 pub fn extract_auth_user_from_url(raw: &str) -> Option<u32> {
   let parsed = url::Url::parse(raw).ok()?;
   let mut segs = parsed.path_segments()?;
@@ -247,6 +248,7 @@ fn load_persisted_auth_user(profile_dir: &Path, cookie_header: &str) -> Option<u
   Some(parsed.auth_user)
 }
 
+#[allow(dead_code)]
 pub fn save_persisted_auth_user_for_psid(
   profile_dir: &Path,
   psid_value: &str,
@@ -1353,7 +1355,9 @@ pub mod desktop_browser_login {
   use serde::{Deserialize, Serialize};
   use serde_json::{json, Value};
   use sha2::{Digest, Sha256};
-  use std::collections::{HashMap, HashSet};
+  use std::collections::HashSet;
+  #[cfg(any(target_os = "macos", windows))]
+  use std::collections::HashMap;
   use std::path::{Path, PathBuf};
   use std::time::{Duration, SystemTime, UNIX_EPOCH};
   use tokio_tungstenite::tungstenite::Message;
@@ -2073,6 +2077,7 @@ pub mod desktop_browser_login {
     }
   }
 
+  #[allow(dead_code)]
   fn strip_chrome_domain_hash_prefix<'a>(
     decrypted: &'a [u8],
     host_key: &str,

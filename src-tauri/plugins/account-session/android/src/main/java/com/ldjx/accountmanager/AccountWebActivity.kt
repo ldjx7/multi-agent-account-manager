@@ -2419,7 +2419,6 @@ class AccountWebActivity : AppCompatActivity() {
             wv.settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
-                databaseEnabled = true
                 setSupportMultipleWindows(supportMultipleWindows)
                 javaScriptCanOpenWindowsAutomatically = false
                 allowFileAccess = false

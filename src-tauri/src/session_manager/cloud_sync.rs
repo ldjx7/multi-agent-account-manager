@@ -23,6 +23,7 @@ fn should_accept_incoming_sync_cookie(
   }
 }
 
+#[allow(dead_code)]
 fn should_reload_live_view_after_cookie_sync(
   was_authenticated_before_sync: bool,
   has_live_view: bool,
@@ -334,6 +335,7 @@ impl SessionManager {
         continue;
       }
       let key_str = format!("{}:{}", acc.provider_id.as_str(), acc.uuid);
+      #[allow(unused_mut)]
       let mut cookie_specs: Vec<platform::ImportedCookieSpec> = Vec::new();
 
       #[cfg(target_os = "macos")]
@@ -763,7 +765,7 @@ impl SessionManager {
           .as_deref()
           .and_then(|t| platform::parse_account_timezone(t).ok().flatten());
 
-        let acc_key = AccountKey {
+        let _acc_key = AccountKey {
           provider_id: incoming.provider_id.clone(),
           uuid: incoming.uuid.clone(),
         };
@@ -771,9 +773,9 @@ impl SessionManager {
         let active_login_guard_ms: Option<u64> = if locked
           .active_slot
           .as_ref()
-          .is_some_and(|s| s.account_key == acc_key)
+          .is_some_and(|s| s.account_key == _acc_key)
         {
-          locked.warm_pool.get(&acc_key).and_then(|e| {
+          locked.warm_pool.get(&_acc_key).and_then(|e| {
             if e.captured_identity_hint.is_some()
               || now_ms().saturating_sub(e.last_used_ms) < 120_000
             {
@@ -1956,7 +1958,7 @@ impl SessionManager {
           };
           let mgr_item = Arc::clone(&mgr);
           let app_item = app_bg.clone();
-          let was_auth = prev_auth_keys.contains(&key);
+          let _was_auth = prev_auth_keys.contains(&key);
           handles.push(tauri::async_runtime::spawn(async move {
             let _permit = permit;
             if key.provider_id.is_cue() {
@@ -1996,7 +1998,7 @@ impl SessionManager {
                       || SessionManager::uses_native_direct_stage(acc)
                   });
                 should_reload_live_view_after_cookie_sync(
-                  was_auth,
+                  _was_auth,
                   has_live_view,
                   skip_direct_reload,
                 )
