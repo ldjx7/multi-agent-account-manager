@@ -33,7 +33,7 @@ abstract class BuildSingBox @Inject constructor(
     }
 }
 
-android {
+configure<com.android.build.api.dsl.LibraryExtension> {
     namespace = "com.ldjx.accountmanager.session"
     compileSdk = 36
 
