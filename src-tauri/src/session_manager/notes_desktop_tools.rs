@@ -4205,6 +4205,7 @@ impl SessionManager {
       "zh-CN" | "zh" => "简体中文",
       "zh-TW" => "繁體中文",
       "en" | "en-US" => "English",
+      "id" | "id-ID" | "in" => "Bahasa Indonesia",
       "ja" => "日本語",
       "ko" => "한국어",
       "es" => "Español",
@@ -4364,6 +4365,20 @@ fn pick_smart_target_lang<'a>(text: &str, primary: &'a str, secondary: &'a str) 
     match primary {
       "zh-CN" | "zh" | "zh-TW" => kana == 0 && han >= 2 && han * 100 >= letters * 40,
       "en" | "en-US" => latin >= 3 && latin * 100 >= letters * 60,
+      // Indonesian shares the Latin script with English, so script ratios
+      // cannot tell them apart; common Indonesian function words can.
+      "id" | "id-ID" | "in" => {
+        let lowered = text.to_lowercase();
+        let hits = [
+          " yang ", " dan ", " di ", " ke ", " dari ", " ini ", " itu ", " untuk ",
+          " dengan ", " tidak ", " ada ", " saya ", " kamu ", " bisa ", " sudah ",
+          " akan ", " atau ", " juga ", " karena ", " tetapi ", " tapi ", " adalah ",
+        ]
+        .iter()
+        .filter(|word| lowered.contains(**word))
+        .count();
+        hits >= 2
+      }
       "ja" => kana >= 2,
       "ko" => hangul >= 2,
       _ => false,

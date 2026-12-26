@@ -1643,12 +1643,12 @@ class AccountWebActivity : AppCompatActivity() {
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
         isConnectorOAuthMain = false
-        backBtn.text = AccountSessionLanguage.text("← 账号", "← Accounts")
-        refreshBtn.text = AccountSessionLanguage.text("刷新", "Refresh")
-        closePopupBtn.text = AccountSessionLanguage.text("关闭认证", "Close")
-        downloadOpenBtn.text = AccountSessionLanguage.text("打开", "Open")
-        downloadDirBtn.text = AccountSessionLanguage.text("下载目录", "Downloads")
-        headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…")
+        backBtn.text = AccountSessionLanguage.text("← 账号", "← Accounts", "← Akun")
+        refreshBtn.text = AccountSessionLanguage.text("刷新", "Refresh", "Muat ulang")
+        closePopupBtn.text = AccountSessionLanguage.text("关闭认证", "Close", "Tutup")
+        downloadOpenBtn.text = AccountSessionLanguage.text("打开", "Open", "Buka")
+        downloadDirBtn.text = AccountSessionLanguage.text("下载目录", "Downloads", "Unduhan")
+        headerTitleView.text = AccountSessionLanguage.text("正在核验会话…", "Verifying session…", "Memverifikasi sesi…")
         loadingView.visibility = View.VISIBLE
 
         val cached = if (canPark) RecentAccountPages.take(this, spec) else null
@@ -1676,6 +1676,7 @@ class AccountWebActivity : AppCompatActivity() {
                         AccountSessionLanguage.text(
                             "Android WebView Profile 核对不匹配，已阻止加载",
                             "Android WebView profile verification failed",
+                            "Verifikasi profil Android WebView gagal, pemuatan diblokir",
                         ),
                     )
                     closingFromManager = true
@@ -1758,6 +1759,7 @@ class AccountWebActivity : AppCompatActivity() {
                             AccountSessionLanguage.text(
                                 "顶层页面来源或资料归属核验未通过，已回退管理页",
                                 "Top-level page origin or profile ownership check failed",
+                                "Pemeriksaan asal halaman utama atau kepemilikan profil gagal; kembali ke halaman pengelolaan",
                             ),
                         )
                         closeAndFinishFromManager()
@@ -1796,6 +1798,7 @@ class AccountWebActivity : AppCompatActivity() {
                             AccountSessionLanguage.text(
                                 "账号页面已被系统回收，请重新打开",
                                 "Account page was reclaimed by the system. Please reopen.",
+                                "Halaman akun telah ditutup oleh sistem untuk menghemat memori. Silakan buka lagi.",
                             ),
                         )
                         closeAndFinishFromManager(keepPage = false)
@@ -1935,6 +1938,7 @@ class AccountWebActivity : AppCompatActivity() {
                 AccountSessionLanguage.text(
                     "打开 Android WebView 会话失败: $detail",
                     "Failed to open Android WebView session: $detail",
+                    "Gagal membuka sesi Android WebView: $detail",
                 ),
             )
             closingFromManager = true
@@ -1987,6 +1991,7 @@ class AccountWebActivity : AppCompatActivity() {
                 AccountSessionLanguage.text(
                     "Android WebView 无法应用账号代理",
                     "Android WebView could not apply the account proxy",
+                    "Android WebView tidak dapat menerapkan proxy akun",
                 ),
             )
             closeAndFinishFromManager()
@@ -2090,7 +2095,7 @@ class AccountWebActivity : AppCompatActivity() {
                     return
                 }
                 val host = uri.host ?: ""
-                popupDomainLabel.text = AccountSessionLanguage.text("认证域名 · $host", "Sign-in domain · $host")
+                popupDomainLabel.text = AccountSessionLanguage.text("认证域名 · $host", "Sign-in domain · $host", "Domain masuk · $host")
                 popupOverlayRoot.visibility = View.VISIBLE
                 view.visibility = View.VISIBLE
                 view.isFocusable = true
@@ -2483,7 +2488,7 @@ class AccountWebActivity : AppCompatActivity() {
                 return@setOnLongClickListener false
             }
             AlertDialog.Builder(this)
-                .setItems(arrayOf(AccountSessionLanguage.text("保存图片", "Save image"))) { _, _ ->
+                .setItems(arrayOf(AccountSessionLanguage.text("保存图片", "Save image", "Simpan gambar"))) { _, _ ->
                     if (currentSpec !== spec || isFinishing || isDestroyed) return@setItems
                     val ua = runCatching { wv.settings.userAgentString }.getOrNull()
                     handleDownloadRequest(wv, spec, extra, ua, null, null, isPopup)
@@ -2590,6 +2595,7 @@ class AccountWebActivity : AppCompatActivity() {
                 AccountSessionLanguage.text(
                     "Google OAuth 按政策需使用系统浏览器，请使用邮箱/手机号登录，或在账号设置中通过「导入 Cookie」载入登录态",
                     "Google OAuth requires the system browser. Sign in with email/phone or import cookies in Account Settings.",
+                    "Google OAuth harus menggunakan browser sistem sesuai kebijakan. Masuk dengan email/nomor ponsel, atau impor Cookie melalui Pengaturan Akun untuk memuat sesi login.",
                 ),
                 raw,
             )
@@ -2644,7 +2650,7 @@ class AccountWebActivity : AppCompatActivity() {
         ExternalBrowserLauncher.open(this, rawUrl).onFailure { t ->
             Toast.makeText(
                 this,
-                t.message ?: AccountSessionLanguage.text("无法调用系统浏览器打开链接", "Failed to open URL in system browser"),
+                t.message ?: AccountSessionLanguage.text("无法调用系统浏览器打开链接", "Failed to open URL in system browser", "Gagal membuka tautan di browser sistem"),
                 Toast.LENGTH_SHORT,
             ).show()
         }
@@ -2708,7 +2714,7 @@ class AccountWebActivity : AppCompatActivity() {
             }
             else -> {
                 showDownloadStatus(
-                    AccountSessionLanguage.text("暂不支持此下载链接协议", "Unsupported download link protocol"),
+                    AccountSessionLanguage.text("暂不支持此下载链接协议", "Unsupported download link protocol", "Protokol tautan unduhan ini belum didukung"),
                     canOpen = false, showDir = false, isError = true, autoHide = true,
                 )
             }
@@ -2750,7 +2756,7 @@ class AccountWebActivity : AppCompatActivity() {
     ) {
         if (!probeAttachment) {
             showDownloadStatus(
-                AccountSessionLanguage.text("正在下载：$initialName…", "Downloading $initialName…"),
+                AccountSessionLanguage.text("正在下载：$initialName…", "Downloading $initialName…", "Mengunduh $initialName…"),
                 canOpen = false, showDir = false, isError = false, autoHide = false,
             )
         }
@@ -2762,7 +2768,7 @@ class AccountWebActivity : AppCompatActivity() {
             try {
                 val downloadProxy = resolveJavaNetProxy(spec.proxyUrl)
                 check(spec.proxyUrl.isNullOrBlank() || downloadProxy != null) {
-                    AccountSessionLanguage.text("下载无法应用账号代理", "Could not apply the account proxy to the download")
+                    AccountSessionLanguage.text("下载无法应用账号代理", "Could not apply the account proxy to the download", "Tidak dapat menerapkan proxy akun ke unduhan")
                 }
                 val initialParsed = URL(rawUrl)
                 var currentUrl = initialParsed
@@ -2770,7 +2776,7 @@ class AccountWebActivity : AppCompatActivity() {
                     if (sessionGen != activeSessionGeneration.get()) return@execute
                     val scheme = currentUrl.protocol.lowercase()
                     if (scheme != "https" && (probeAttachment || scheme != "http")) {
-                        throw IllegalArgumentException(AccountSessionLanguage.text("不支持的下载地址协议", "Unsupported download URL protocol"))
+                        throw IllegalArgumentException(AccountSessionLanguage.text("不支持的下载地址协议", "Unsupported download URL protocol", "Protokol alamat unduhan tidak didukung"))
                     }
                     val rawConn = if (downloadProxy != null) {
                         currentUrl.openConnection(downloadProxy)
@@ -2805,17 +2811,17 @@ class AccountWebActivity : AppCompatActivity() {
                         val loc = connection.getHeaderField("Location")
                         connection.disconnect()
                         conn = null
-                        if (loc.isNullOrBlank()) throw IllegalStateException(AccountSessionLanguage.text("下载重定向缺少目标地址", "Download redirect missing target URL"))
+                        if (loc.isNullOrBlank()) throw IllegalStateException(AccountSessionLanguage.text("下载重定向缺少目标地址", "Download redirect missing target URL", "Pengalihan unduhan tidak menyertakan alamat tujuan"))
                         currentUrl = URL(currentUrl, loc)
                         continue
                     }
                     break
                 }
                 if (sessionGen != activeSessionGeneration.get()) return@execute
-                val response = conn ?: throw IllegalStateException(AccountSessionLanguage.text("下载重定向次数过多", "Too many download redirects"))
+                val response = conn ?: throw IllegalStateException(AccountSessionLanguage.text("下载重定向次数过多", "Too many download redirects", "Terlalu banyak pengalihan unduhan"))
                 val status = response.responseCode
                 if (status !in 200..299) {
-                    throw IllegalStateException(AccountSessionLanguage.text("服务器返回错误状态（HTTP $status）", "Server error (HTTP $status)"))
+                    throw IllegalStateException(AccountSessionLanguage.text("服务器返回错误状态（HTTP $status）", "Server error (HTTP $status)", "Server mengembalikan status kesalahan (HTTP $status)"))
                 }
                 val contentDisp = response.getHeaderField("Content-Disposition")
                 val serverMime = response.contentType ?: declaredMime
@@ -2839,7 +2845,7 @@ class AccountWebActivity : AppCompatActivity() {
                     uiHandler.post {
                         if (activeSessionGeneration.get() == sessionGen) {
                             showDownloadStatus(
-                                AccountSessionLanguage.text("正在下载：$finalName…", "Downloading $finalName…"),
+                                AccountSessionLanguage.text("正在下载：$finalName…", "Downloading $finalName…", "Mengunduh $finalName…"),
                                 canOpen = false, showDir = false, isError = false, autoHide = false,
                             )
                         }
@@ -2853,7 +2859,7 @@ class AccountWebActivity : AppCompatActivity() {
                 onDownloadCompleted(sessionGen, saved)
             } catch (t: Throwable) {
                 if (confirmedDownload) {
-                    onDownloadFailed(sessionGen, t.message ?: AccountSessionLanguage.text("网络下载失败", "Network download failed"))
+                    onDownloadFailed(sessionGen, t.message ?: AccountSessionLanguage.text("网络下载失败", "Network download failed", "Unduhan melalui jaringan gagal"))
                 } else if (probeAttachment && openExternalOnNonAttachment) {
                     uiHandler.post { openExternalBrowserFromPage(rawUrl) }
                 }
@@ -2872,7 +2878,7 @@ class AccountWebActivity : AppCompatActivity() {
         val commaIdx = dataUrl.indexOf(',')
         if (commaIdx <= 5) {
             showDownloadStatus(
-                AccountSessionLanguage.text("无效的数据下载链接", "Invalid data download link"),
+                AccountSessionLanguage.text("无效的数据下载链接", "Invalid data download link", "Tautan unduhan data tidak valid"),
                 canOpen = false, showDir = false, isError = true, autoHide = true,
             )
             return
@@ -2883,7 +2889,7 @@ class AccountWebActivity : AppCompatActivity() {
         val dataMime = meta.substringBefore(';').trim().ifEmpty { declaredMime ?: "application/octet-stream" }
         val fileName = sanitizeDownloadFilename(parseContentDispositionFilename(contentDisposition), dataMime)
         showDownloadStatus(
-            AccountSessionLanguage.text("正在保存：$fileName…", "Saving $fileName…"),
+            AccountSessionLanguage.text("正在保存：$fileName…", "Saving $fileName…", "Menyimpan $fileName…"),
             canOpen = false, showDir = false, isError = false, autoHide = false,
         )
         downloadExecutor.execute {
@@ -2899,7 +2905,7 @@ class AccountWebActivity : AppCompatActivity() {
                 }
                 onDownloadCompleted(sessionGen, saved)
             } catch (t: Throwable) {
-                onDownloadFailed(sessionGen, t.message ?: AccountSessionLanguage.text("保存数据失败", "Failed to save data"))
+                onDownloadFailed(sessionGen, t.message ?: AccountSessionLanguage.text("保存数据失败", "Failed to save data", "Gagal menyimpan data"))
             }
         }
     }
@@ -2921,7 +2927,7 @@ class AccountWebActivity : AppCompatActivity() {
             )
         }
         showDownloadStatus(
-            AccountSessionLanguage.text("正在下载：$defaultName…", "Downloading $defaultName…"),
+            AccountSessionLanguage.text("正在下载：$defaultName…", "Downloading $defaultName…", "Mengunduh $defaultName…"),
             canOpen = false, showDir = false, isError = false, autoHide = false,
         )
         val quotedToken = JSONObject.quote(token)
@@ -2945,7 +2951,7 @@ class AccountWebActivity : AppCompatActivity() {
                     blob = await response.blob();
                   }
                   if (blob.size > $MAX_BLOB_DOWNLOAD_BYTES) {
-                    throw new Error(${JSONObject.quote(AccountSessionLanguage.text("文件超过 256MB 大小限制", "File exceeds 256MB limit"))});
+                    throw new Error(${JSONObject.quote(AccountSessionLanguage.text("文件超过 256MB 大小限制", "File exceeds 256MB limit", "File melebihi batas ukuran 256 MB"))});
                   }
                   const mime = blob.type || '';
                   bridge.beginBlobDownload(token, hintName, mime);
@@ -2966,7 +2972,7 @@ class AccountWebActivity : AppCompatActivity() {
                   bridge.finishBlobDownload(token, ${if (isPopup) "true" else "false"});
                 } catch (e) {
                   try {
-                    bridge.failBlobDownload(token, (e && e.message) ? String(e.message) : ${JSONObject.quote(AccountSessionLanguage.text("读取 Blob 文件失败", "Failed to read blob file"))}, ${if (isPopup) "true" else "false"});
+                    bridge.failBlobDownload(token, (e && e.message) ? String(e.message) : ${JSONObject.quote(AccountSessionLanguage.text("读取 Blob 文件失败", "Failed to read blob file", "Gagal membaca file Blob"))}, ${if (isPopup) "true" else "false"});
                   } catch (_) {}
                 }
               })();
@@ -3052,14 +3058,14 @@ class AccountWebActivity : AppCompatActivity() {
                 uiHandler.post {
                     if (activeSessionGeneration.get() == meta.generation) {
                         showDownloadStatus(
-                            AccountSessionLanguage.text("正在下载：$resolvedName…", "Downloading $resolvedName…"),
+                            AccountSessionLanguage.text("正在下载：$resolvedName…", "Downloading $resolvedName…", "Mengunduh $resolvedName…"),
                             canOpen = false, showDir = false, isError = false, autoHide = false,
                         )
                     }
                 }
             } catch (t: Throwable) {
                 tempFile.delete()
-                onDownloadFailed(meta.generation, t.message ?: AccountSessionLanguage.text("无法创建临时下载文件", "Failed to create temporary download file"))
+                onDownloadFailed(meta.generation, t.message ?: AccountSessionLanguage.text("无法创建临时下载文件", "Failed to create temporary download file", "Gagal membuat file unduhan sementara"))
             }
         }
 
@@ -3084,7 +3090,7 @@ class AccountWebActivity : AppCompatActivity() {
                         activeBlobSessions.remove(token)
                         runCatching { active.stream.close() }
                         active.tempFile.delete()
-                        onDownloadFailed(active.generation, AccountSessionLanguage.text("文件超过 256MB 大小限制", "File exceeds 256MB limit"))
+                        onDownloadFailed(active.generation, AccountSessionLanguage.text("文件超过 256MB 大小限制", "File exceeds 256MB limit", "File melebihi batas ukuran 256 MB"))
                         return
                     }
                     active.stream.write(bytes)
@@ -3092,7 +3098,7 @@ class AccountWebActivity : AppCompatActivity() {
                 }
             } catch (t: Throwable) {
                 abortBlobSession(token)
-                onDownloadFailed(session.generation, t.message ?: AccountSessionLanguage.text("写入下载分片失败", "Failed to write download chunk"))
+                onDownloadFailed(session.generation, t.message ?: AccountSessionLanguage.text("写入下载分片失败", "Failed to write download chunk", "Gagal menulis potongan unduhan"))
             }
         }
 
@@ -3138,7 +3144,7 @@ class AccountWebActivity : AppCompatActivity() {
                     }
                     onDownloadCompleted(session.generation, saved)
                 } catch (t: Throwable) {
-                    onDownloadFailed(session.generation, t.message ?: AccountSessionLanguage.text("导出文件失败", "Failed to export file"))
+                    onDownloadFailed(session.generation, t.message ?: AccountSessionLanguage.text("导出文件失败", "Failed to export file", "Gagal mengekspor file"))
                 } finally {
                     session.tempFile.delete()
                 }
@@ -3158,7 +3164,7 @@ class AccountWebActivity : AppCompatActivity() {
                 }
             }
             if (gen != null) {
-                onDownloadFailed(gen, reason.ifBlank { AccountSessionLanguage.text("下载失败", "Download failed") })
+                onDownloadFailed(gen, reason.ifBlank { AccountSessionLanguage.text("下载失败", "Download failed", "Unduhan gagal") })
             }
         }
     }
@@ -3214,8 +3220,8 @@ class AccountWebActivity : AppCompatActivity() {
         val reqJson = JSONObject.quote(requestId)
         val payload = JSONObject().apply {
             put("ok", false)
-            put("hostName", AccountSessionLanguage.text("本机", "Local"))
-            put("summaryText", AccountSessionLanguage.text("用户已拒绝在远程电脑执行该操作", "User declined remote desktop action"))
+            put("hostName", AccountSessionLanguage.text("本机", "Local", "Perangkat ini"))
+            put("summaryText", AccountSessionLanguage.text("用户已拒绝在远程电脑执行该操作", "User declined remote desktop action", "Pengguna menolak menjalankan tindakan tersebut di komputer jarak jauh"))
         }.toString()
         evaluateMainWebViewJs("window.__diehaoOnDesktopResult && window.__diehaoOnDesktopResult($reqJson, $payload);")
     }
@@ -3245,9 +3251,9 @@ class AccountWebActivity : AppCompatActivity() {
                     return@runOnUiThread
                 }
                 AlertDialog.Builder(this@AccountWebActivity)
-                    .setTitle(AccountSessionLanguage.text("确认远程执行电脑操作", "Confirm Remote Desktop Action"))
+                    .setTitle(AccountSessionLanguage.text("确认远程执行电脑操作", "Confirm Remote Desktop Action", "Konfirmasi Tindakan di Komputer Jarak Jauh"))
                     .setMessage(summary)
-                    .setPositiveButton(AccountSessionLanguage.text("允许执行", "Allow")) { _, _ ->
+                    .setPositiveButton(AccountSessionLanguage.text("允许执行", "Allow", "Izinkan")) { _, _ ->
                         AccountSessionCoordinator.emitDesktopActionRequested(
                             spec = spec,
                             requestId = requestId,
@@ -3255,7 +3261,7 @@ class AccountWebActivity : AppCompatActivity() {
                             approvedByUser = true,
                         )
                     }
-                    .setNegativeButton(AccountSessionLanguage.text("拒绝", "Deny")) { _, _ ->
+                    .setNegativeButton(AccountSessionLanguage.text("拒绝", "Deny", "Tolak")) { _, _ ->
                         notifyDesktopActionRejected(requestId)
                     }
                     .setOnCancelListener {
@@ -3288,7 +3294,7 @@ class AccountWebActivity : AppCompatActivity() {
         val buf = ByteArray(16 * 1024)
         while (true) {
             if (Thread.currentThread().isInterrupted || sessionGen != activeSessionGeneration.get()) {
-                throw InterruptedException(AccountSessionLanguage.text("会话已切换", "Session switched"))
+                throw InterruptedException(AccountSessionLanguage.text("会话已切换", "Session switched", "Sesi telah dialihkan"))
             }
             val n = input.read(buf)
             if (n <= 0) break
@@ -3304,9 +3310,9 @@ class AccountWebActivity : AppCompatActivity() {
             lastDownloadedMime = saved.mimeType
             lastDownloadedFallbackDir = saved.directory
             val prefix = when {
-                saved.inGallery -> AccountSessionLanguage.text("已保存到相册：", "Saved to Photos: ")
-                saved.publicDownloads -> AccountSessionLanguage.text("已保存到「下载」：", "Saved to Downloads: ")
-                else -> AccountSessionLanguage.text("已保存（应用下载目录）：", "Saved to app downloads: ")
+                saved.inGallery -> AccountSessionLanguage.text("已保存到相册：", "Saved to Photos: ", "Tersimpan di Galeri: ")
+                saved.publicDownloads -> AccountSessionLanguage.text("已保存到「下载」：", "Saved to Downloads: ", "Tersimpan di folder Unduhan: ")
+                else -> AccountSessionLanguage.text("已保存（应用下载目录）：", "Saved to app downloads: ", "Tersimpan di folder unduhan aplikasi: ")
             }
             showDownloadStatus(
                 text = "$prefix${saved.filename}",
@@ -3323,7 +3329,7 @@ class AccountWebActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed || sessionGen != activeSessionGeneration.get()) return@post
             lastDownloadedUri = null
             showDownloadStatus(
-                text = AccountSessionLanguage.text("下载失败：$reason", "Download failed: $reason"),
+                text = AccountSessionLanguage.text("下载失败：$reason", "Download failed: $reason", "Unduhan gagal: $reason"),
                 canOpen = false,
                 showDir = false,
                 isError = true,
@@ -3382,6 +3388,7 @@ class AccountWebActivity : AppCompatActivity() {
                     text = AccountSessionLanguage.text(
                         "暂无可直接打开此格式的应用，请点「下载目录」查看",
                         "No app can open this file type. Find it in Downloads.",
+                        "Tidak ada aplikasi yang dapat membuka format file ini. Cari file tersebut di folder Unduhan.",
                     ),
                     canOpen = false,
                     showDir = true,
@@ -3409,9 +3416,9 @@ class AccountWebActivity : AppCompatActivity() {
         }.isSuccess
         if (!openedDoc) {
             val hint = lastDownloadedFallbackDir?.absolutePath
-                ?: AccountSessionLanguage.text("系统「文件管理 -> 下载」", "Files → Downloads")
+                ?: AccountSessionLanguage.text("系统「文件管理 -> 下载」", "Files → Downloads", "File → Unduhan")
             showDownloadStatus(
-                text = AccountSessionLanguage.text("请前往 $hint 查看已下载文件", "Find downloaded files in $hint"),
+                text = AccountSessionLanguage.text("请前往 $hint 查看已下载文件", "Find downloaded files in $hint", "Cari file yang telah diunduh di $hint"),
                 canOpen = lastDownloadedUri != null,
                 showDir = false,
                 isError = false,

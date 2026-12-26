@@ -1298,7 +1298,7 @@ impl SessionManager {
                 .unwrap_or(0);
               if m.created_at_ms == 0 || m.created_at_ms + 5_000 >= prev_user_ts {
                 let preview = Self::format_notification_preview(
-                  &clean_text, !media.is_empty(), self.ui_english.load(Ordering::Relaxed),
+                  &clean_text, !media.is_empty(), self.ui_language_code(),
                 );
                 if !clean_text.is_empty() || !media.is_empty() {
                   notify_msg = Some((format!("Cue · {alias}"), preview));
@@ -1321,7 +1321,7 @@ impl SessionManager {
             && (!clean_text.is_empty() || !media.is_empty())
           {
             let preview = Self::format_notification_preview(
-              &clean_text, !media.is_empty(), self.ui_english.load(Ordering::Relaxed),
+              &clean_text, !media.is_empty(), self.ui_language_code(),
             );
             notify_msg = Some((format!("Cue · {alias}"), preview));
           }

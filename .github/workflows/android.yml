@@ -1,0 +1,345 @@
+name: Android per-ABI + universal
+
+# Builds signed release APKs for every Android ABI plus one universal APK,
+# smoke-tests the x86_64 build in a KVM emulator, and can publish all five
+# APKs to a GitHub Release. Manual dispatch only, so it never duplicates the
+# tag-driven release workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish APKs to a GitHub Release
+        type: boolean
+        default: false
+        required: false
+      release_tag:
+        description: Release tag (used when publishing)
+        type: string
+        default: v0.9.15-id.1
+        required: false
+      prerelease:
+        description: Mark the release as a prerelease
+        type: boolean
+        default: false
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Android ${{ matrix.abi }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            tauri_targets: aarch64
+            rust_targets: aarch64-linux-android
+            singbox_abis: arm64-v8a
+          - abi: armeabi-v7a
+            tauri_targets: armv7
+            rust_targets: armv7-linux-androideabi
+            singbox_abis: armeabi-v7a
+          - abi: x86_64
+            tauri_targets: x86_64
+            rust_targets: x86_64-linux-android
+            singbox_abis: x86_64
+          - abi: x86
+            tauri_targets: i686
+            rust_targets: i686-linux-android
+            singbox_abis: x86
+          - abi: universal
+            tauri_targets: aarch64 armv7 i686 x86_64
+            rust_targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+            singbox_abis: arm64-v8a,armeabi-v7a,x86,x86_64
+    env:
+      NDK_VERSION: 28.2.13676358
+      BUILD_TOOLS: 36.0.0
+      SINGBOX_ANDROID_ABIS: ${{ matrix.singbox_abis }}
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: z
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+      CARGO_PROFILE_RELEASE_STRIP: "true"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check optional private extension overlay
+        id: pro_overlay
+        env:
+          PRO_REPO_DEPLOY_KEY: ${{ secrets.PRO_REPO_DEPLOY_KEY }}
+          PRO_REPO_TOKEN: ${{ secrets.PRO_REPO_TOKEN }}
+          PRO_REPO: ${{ secrets.PRO_REPO }}
+        shell: bash
+        run: |
+          if [ -n "$PRO_REPO" ] && [ -n "$PRO_REPO_DEPLOY_KEY" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "auth=ssh" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PRO_REPO" ] && [ -n "$PRO_REPO_TOKEN" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "auth=token" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "auth=none" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Checkout private extension overlay (SSH)
+        if: steps.pro_overlay.outputs.auth == 'ssh'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.PRO_REPO }}
+          ssh-key: ${{ secrets.PRO_REPO_DEPLOY_KEY }}
+          path: .pro-overlay
+          persist-credentials: false
+      - name: Checkout private extension overlay (Token)
+        if: steps.pro_overlay.outputs.auth == 'token'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ secrets.PRO_REPO }}
+          token: ${{ secrets.PRO_REPO_TOKEN }}
+          path: .pro-overlay
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - name: Apply private extension overlay
+        if: steps.pro_overlay.outputs.enabled == 'true'
+        shell: bash
+        run: node .pro-overlay/scripts/apply-pro.mjs
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: src-tauri/mobile-sing-box/go.sum
+      - name: Install Android SDK and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;$BUILD_TOOLS" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+          key: android-${{ matrix.abi }}
+      - run: npm ci
+      - name: Typecheck and verify locale completeness
+        if: matrix.abi == 'arm64-v8a'
+        run: |
+          npx tsc --noEmit
+          node -e '
+            const fs = require("fs");
+            const load = (p) => Function(fs.readFileSync(p, "utf8").replace(/^export const \w+ =/, "return").replace(/ as const;?\s*$/, ""))();
+            const en = load("src/locales/en.ts");
+            const id = load("src/locales/id.ts");
+            const ek = Object.keys(en), ik = Object.keys(id);
+            if (JSON.stringify(ek) !== JSON.stringify(ik)) throw new Error("en/id locale keys differ");
+            for (const k of ek) {
+              const ph = (s) => [...s.matchAll(/\{(\d+)\}/g)].map((m) => m[1]).sort().join(",");
+              if (ph(en[k]) !== ph(id[k])) throw new Error("placeholder mismatch: " + k);
+              if (!id[k].trim()) throw new Error("empty Indonesian string: " + k);
+            }
+            console.log(`Locales OK: ${ek.length} strings in English and Indonesian`);
+          '
+      - run: npm run tauri -- android init --ci --skip-targets-install
+      - name: Patch Android project (SDK 36, R8 full minify, labels)
+        run: node scripts/patch-android-project.mjs
+      - name: Build release APK (${{ matrix.abi }})
+        env:
+          DIEHAO_SERVER_URL: ${{ secrets.DIEHAO_SERVER_URL }}
+          DIEHAO_PRO_PUBLIC_KEY_B64: ${{ secrets.DIEHAO_PRO_PUBLIC_KEY_B64 }}
+          MAAM_RELAY_URL: ${{ secrets.MAAM_RELAY_URL }}
+        run: |
+          ok=0
+          for attempt in 1 2 3; do
+            if npm run tauri -- android build --apk --target ${{ matrix.tauri_targets }} --ci; then
+              ok=1
+              break
+            fi
+            echo "Android ${{ matrix.abi }} APK build failed on attempt $attempt, retrying..." >&2
+            sleep 20
+          done
+          if [ "$ok" -ne 1 ]; then
+            exit 1
+          fi
+          find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -exec ls -lh {} \;
+      - name: Sign release APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          version=$(node -p "require('./package.json').version")
+          out="$RUNNER_TEMP/account-manager-v${version}-${{ matrix.abi }}-release.apk"
+          keystore="$RUNNER_TEMP/android-release.keystore"
+          aligned="$RUNNER_TEMP/account-manager-aligned.apk"
+          trap 'rm -f "$keystore" "$aligned"' EXIT
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            ks_pass="$ANDROID_KEYSTORE_PASSWORD"
+            key_alias="$ANDROID_KEY_ALIAS"
+            key_pass="$ANDROID_KEY_PASSWORD"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret; signing with an ephemeral CI key. This APK will not upgrade over builds signed with another key."
+            ks_pass="diehao-ci-ephemeral"
+            key_alias="diehao-ci"
+            key_pass="diehao-ci-ephemeral"
+            keytool -genkeypair -keystore "$keystore" -storetype PKCS12 \
+              -alias "$key_alias" -keyalg RSA -keysize 4096 -validity 3650 \
+              -storepass "$ks_pass" -keypass "$key_pass" \
+              -dname "CN=Diehao CI, O=Diehao, C=ID" >/dev/null
+          fi
+          unsigned=$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*-unsigned.apk' | head -n 1)
+          : "${unsigned:?Missing unsigned APK}"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -P 16 -f 4 "$unsigned" "$aligned"
+          ANDROID_KEYSTORE_PASSWORD="$ks_pass" ANDROID_KEY_PASSWORD="$key_pass" \
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
+            --ks "$keystore" --ks-key-alias "$key_alias" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --v1-signing-enabled false \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$out" \
+            "$aligned"
+          ls -lh "$out"
+          echo "APK_OUT=$out" >> "$GITHUB_ENV"
+      - name: Verify APK signature and native ABIs
+        run: |
+          verify_out=$("$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" verify --min-sdk-version 24 --verbose "$APK_OUT")
+          echo "$verify_out"
+          echo "$verify_out" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+          echo "$verify_out" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -c -P 16 -v 4 "$APK_OUT" >/dev/null
+          expected="${{ matrix.singbox_abis }}"
+          python3 scripts/ci/verify-apk.py "$APK_OUT" "$expected"
+          "$ANDROID_HOME/build-tools/$BUILD_TOOLS/aapt2" dump badging "$APK_OUT" | head -n 5
+          sha256sum "$APK_OUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-${{ matrix.abi }}-release
+          path: ${{ env.APK_OUT }}
+          if-no-files-found: error
+
+  kvm-test:
+    name: KVM emulator test (x86_64, id-ID)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: android-x86_64-release
+          path: ${{ runner.temp }}/apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Run KVM emulator smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: Nexus 6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            export APK_PATH="$(find "$RUNNER_TEMP/apk" -name '*.apk' | head -n 1)"
+            bash scripts/ci/kvm-smoke.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: kvm-emulator-test
+          path: kvm-artifacts/
+          if-no-files-found: ignore
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build, kvm-test]
+    if: inputs.publish_release == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: android-*-release
+          path: ${{ runner.temp }}/apks
+          merge-multiple: true
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/apks"
+          ls -lh
+          count=$(find . -maxdepth 1 -name '*.apk' | wc -l)
+          if [ "$count" -ne 5 ]; then
+            echo "Expected 5 APKs (4 per-ABI + universal), found $count" >&2
+            exit 1
+          fi
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "## Diehao Android — Bahasa Indonesia"
+            echo
+            echo "Build Android dengan antarmuka **Bahasa Indonesia** lengkap (UI, pesan backend, notifikasi, dan teks native Android), R8 full minify, dan optimasi ukuran/performa."
+            echo
+            echo "### Pilih APK"
+            echo
+            echo "| File | Untuk perangkat |"
+            echo "| --- | --- |"
+            echo "| \`arm64-v8a\` | Hampir semua HP Android modern (64-bit) — pilihan utama |"
+            echo "| \`armeabi-v7a\` | HP Android lama 32-bit |"
+            echo "| \`x86_64\` | Emulator / perangkat Intel-AMD 64-bit |"
+            echo "| \`x86\` | Emulator / perangkat Intel 32-bit lama |"
+            echo "| \`universal\` | Semua arsitektur dalam satu file (ukuran lebih besar) |"
+            echo
+            echo "Kalau ragu, unduh yang **universal**."
+            echo
+            echo "Bahasa Indonesia otomatis aktif jika bahasa sistem perangkat Bahasa Indonesia, atau pilih manual di **Pengaturan → Bahasa**."
+            echo
+            echo "APK x86_64 sudah diuji di emulator KVM GitHub Actions (pasang, buka, cek crash) dengan locale id-ID."
+            echo
+            echo "Verifikasi unduhan dengan \`SHA256SUMS.txt\`."
+          } > "$notes"
+          extra_args=()
+          if [ "$PRERELEASE" = "true" ]; then
+            extra_args+=(--prerelease)
+          fi
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" *.apk SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$RELEASE_TAG" --title "Diehao $RELEASE_TAG (Android · Bahasa Indonesia)" --notes-file "$notes" --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$RELEASE_TAG" *.apk SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Diehao $RELEASE_TAG (Android · Bahasa Indonesia)" \
+              --notes-file "$notes" \
+              "${extra_args[@]}"
+          fi
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url

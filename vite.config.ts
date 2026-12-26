@@ -84,6 +84,16 @@ export default defineConfig({
   base: "./",
   clearScreen: false,
   plugins: [hotDistLoaderPlugin()],
+  build: {
+    // Full minification for JS and CSS; no sourcemaps in shipped bundles.
+    minify: "esbuild",
+    cssMinify: "esbuild",
+    sourcemap: false,
+    target: "es2020",
+    modulePreload: { polyfill: false },
+    reportCompressedSize: false,
+    chunkSizeWarningLimit: 1600,
+  },
   server: {
     port: 1420,
     strictPort: true,

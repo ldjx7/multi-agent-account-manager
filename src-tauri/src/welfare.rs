@@ -3,7 +3,7 @@ use base64::Engine;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, OnceCell};
@@ -15,17 +15,23 @@ const PRO_PUBLIC_KEY_B64: &str = match option_env!("DIEHAO_PRO_PUBLIC_KEY_B64") 
 };
 
 const SPONSORS_SIGN_PREFIX: &str = "DHSPN1";
-static UI_ENGLISH: AtomicBool = AtomicBool::new(false);
+// 0 = zh-CN, 1 = en, 2 = id
+static UI_LANGUAGE: AtomicU8 = AtomicU8::new(0);
 
-pub fn set_ui_language(english: bool) {
-  UI_ENGLISH.store(english, Ordering::Relaxed);
+pub fn set_ui_language(language: &str) {
+  let code = match language {
+    "en" => 1,
+    "id" => 2,
+    _ => 0,
+  };
+  UI_LANGUAGE.store(code, Ordering::Relaxed);
 }
 
 fn accept_language_header() -> &'static str {
-  if UI_ENGLISH.load(Ordering::Relaxed) {
-    "en"
-  } else {
-    "zh-CN"
+  match UI_LANGUAGE.load(Ordering::Relaxed) {
+    1 => "en",
+    2 => "id",
+    _ => "zh-CN",
   }
 }
 

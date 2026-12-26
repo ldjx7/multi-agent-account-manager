@@ -3451,9 +3451,10 @@ impl SessionManager {
             self.notification_text(
               "需要授权或输入确认信息以继续",
               "Approval or additional information is required.",
+              "Perlu persetujuan atau informasi tambahan untuk melanjutkan.",
             ).to_string()
           });
-        let status = self.notification_text("（待确认）", " (approval required)");
+        let status = self.notification_text("（待确认）", " (approval required)", " (perlu persetujuan)");
         Some((format!("{group_name} · {}{status}", m.sender_name), body))
       } else if prev_status != GroupReplyStatus::Done
         && status == GroupReplyStatus::Done
@@ -3461,7 +3462,7 @@ impl SessionManager {
         && has_content
       {
         let preview = Self::format_notification_preview(
-          &m.content, !m.media.is_empty(), self.ui_english.load(Ordering::Relaxed),
+          &m.content, !m.media.is_empty(), self.ui_language_code(),
         );
         Some((format!("{group_name} · {}", m.sender_name), preview))
       } else {

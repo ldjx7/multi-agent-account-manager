@@ -1458,15 +1458,15 @@
   #[test]
   fn format_notification_preview_truncates_and_handles_media() {
     assert_eq!(
-      SessionManager::format_notification_preview("  第一行\n\n第二行  ", false, false),
+      SessionManager::format_notification_preview("  第一行\n\n第二行  ", false, "zh-CN"),
       "第一行 第二行"
     );
     assert_eq!(
-      SessionManager::format_notification_preview("   ", true, false),
+      SessionManager::format_notification_preview("   ", true, "zh-CN"),
       "[收到图片/附件回复]"
     );
     let long = "啊".repeat(90);
-    let out = SessionManager::format_notification_preview(&long, false, false);
+    let out = SessionManager::format_notification_preview(&long, false, "zh-CN");
     assert_eq!(out.chars().count(), 81);
     assert!(out.ends_with('…'));
   }

@@ -8,20 +8,45 @@ import WebKit
 
 enum AccountSessionLanguage {
   private static let prefKey = "maam_ui_english"
-  static var english: Bool = {
-    if UserDefaults.standard.object(forKey: prefKey) != nil {
-      return UserDefaults.standard.bool(forKey: prefKey)
+  private static let languagePrefKey = "maam_ui_language"
+
+  /// "zh-CN", "en" or "id".
+  static var language: String = {
+    if let saved = UserDefaults.standard.string(forKey: languagePrefKey),
+      ["zh-CN", "en", "id"].contains(saved)
+    {
+      return saved
     }
-    return Locale.preferredLanguages.first?.hasPrefix("zh") != true
+    if UserDefaults.standard.object(forKey: prefKey) != nil {
+      return UserDefaults.standard.bool(forKey: prefKey) ? "en" : "zh-CN"
+    }
+    let preferred = Locale.preferredLanguages.first ?? "en"
+    if preferred.hasPrefix("zh") { return "zh-CN" }
+    if preferred.hasPrefix("id") || preferred.hasPrefix("in") { return "id" }
+    return "en"
   }()
 
-  static func setEnglish(_ value: Bool) {
-    self.english = value
-    UserDefaults.standard.set(value, forKey: prefKey)
+  static var english: Bool { language != "zh-CN" }
+
+  static func setLanguage(_ value: String) {
+    self.language = ["zh-CN", "en", "id"].contains(value) ? value : "zh-CN"
+    UserDefaults.standard.set(self.language, forKey: languagePrefKey)
+    UserDefaults.standard.set(self.english, forKey: prefKey)
   }
 
-  static func text(_ chinese: String, _ english: String) -> String {
-    return self.english ? english : chinese
+  static func setEnglish(_ value: Bool) {
+    setLanguage(value ? "en" : "zh-CN")
+  }
+
+  static func text(_ chinese: String, _ english: String, _ indonesian: String? = nil) -> String {
+    switch language {
+    case "en":
+      return english
+    case "id":
+      return indonesian ?? english
+    default:
+      return chinese
+    }
   }
 
   static func localizeTitle(_ raw: String) -> String {
@@ -29,12 +54,16 @@ enum AccountSessionLanguage {
     return raw
       .replacingOccurrences(of: "小豆 · 豆包", with: "Xiaodou · Doubao")
       .replacingOccurrences(of: "小豆", with: "Xiaodou")
-      .replacingOccurrences(of: "已登录账号", with: "Signed-in account")
+      .replacingOccurrences(
+        of: "已登录账号",
+        with: language == "id" ? "Akun yang masuk" : "Signed-in account"
+      )
   }
 }
 
 private struct UiLanguageArgs: Decodable {
   let english: Bool
+  let language: String?
 }
 
 private struct SubscribeEventsArgs: Decodable {
@@ -536,7 +565,11 @@ public class AccountSessionPlugin: Plugin {
     do {
       let args = try invoke.parseArgs(UiLanguageArgs.self)
       DispatchQueue.main.async {
-        AccountSessionLanguage.setEnglish(args.english)
+        if let language = args.language, !language.isEmpty {
+          AccountSessionLanguage.setLanguage(language)
+        } else {
+          AccountSessionLanguage.setEnglish(args.english)
+        }
         invoke.resolve()
       }
     } catch {

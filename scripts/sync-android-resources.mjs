@@ -26,3 +26,10 @@ const zhDir = new URL("values-zh/", destination);
 mkdirSync(zhDir, { recursive: true });
 const zhStringsPath = new URL("strings.xml", zhDir);
 writeFileSync(zhStringsPath, replaceLabels(strings, zhAppLabel));
+
+// Indonesian devices report the legacy "in" language code in Android
+// resource qualifiers, so the launcher label lives in values-in.
+const idDir = new URL("values-in/", destination);
+mkdirSync(idDir, { recursive: true });
+const idStringsPath = new URL("strings.xml", idDir);
+writeFileSync(idStringsPath, replaceLabels(strings, enAppLabel));
