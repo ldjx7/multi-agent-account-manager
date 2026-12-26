@@ -642,6 +642,7 @@ pub fn proxy_url_has_rand_template(raw: &str) -> bool {
   lower.contains("{rand}")
 }
 
+#[allow(dead_code)]
 pub fn proxy_url_has_account_template(raw: &str) -> bool {
   let lower = unescape_template_braces(raw).to_ascii_lowercase();
   [
@@ -3981,6 +3982,7 @@ fn push_validated_imported_cookie(
   }
 }
 
+#[allow(dead_code)]
 pub fn format_exported_cookies_json(specs: &[ImportedCookieSpec], now_secs: i64) -> String {
   let items: Vec<serde_json::Value> = specs
     .iter()
@@ -5062,17 +5064,20 @@ pub async fn delete_desktop_profile(
 }
 
 #[cfg(desktop)]
+#[allow(dead_code)]
 static CUE_CALLBACK_SERVER_ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 
 #[cfg(any(desktop, target_os = "android"))]
 static HARK_CALLBACK_SERVER_ONCE: tokio::sync::OnceCell<u16> = tokio::sync::OnceCell::const_new();
 
 #[cfg(desktop)]
+#[allow(dead_code)]
 fn cue_callback_port_file(app_data_dir: &Path) -> std::path::PathBuf {
   app_data_dir.join("cue-callback-port")
 }
 
 #[cfg(desktop)]
+#[allow(dead_code)]
 fn cue_callback_pid_file(app_data_dir: &Path) -> std::path::PathBuf {
   app_data_dir.join("cue-callback-pid")
 }
@@ -5163,6 +5168,7 @@ pub fn focus_main_window(app: &tauri::AppHandle) {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(dead_code)]
 fn ensure_cue_callback_scheme_registered(app_data_dir: &Path) -> Result<(), String> {
   const RELAY_MARKER: &str = "v4";
   let lsreg = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
@@ -5300,6 +5306,7 @@ fn ensure_cue_callback_scheme_registered(_app_data_dir: &Path) -> Result<(), Str
 }
 
 #[cfg(desktop)]
+#[allow(dead_code)]
 fn parse_cue_callback_request_url(req_head: &str) -> Option<String> {
   let first_line = req_head.lines().next()?.trim();
   let mut parts = first_line.split_whitespace();
@@ -5319,6 +5326,7 @@ fn parse_cue_callback_request_url(req_head: &str) -> Option<String> {
 }
 
 #[cfg(desktop)]
+#[allow(dead_code)]
 pub async fn ensure_cue_callback_listener<F, Fut>(
   app_data_dir: &Path,
   on_callback: F,

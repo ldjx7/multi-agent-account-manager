@@ -2,7 +2,9 @@ use crate::storage::ComputerUseSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(desktop)]
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Mutex, OnceLock};
 use tokio::sync::oneshot;
 
@@ -15,6 +17,7 @@ pub struct DesktopQueueStatus {
   pub waiting_count: usize,
 }
 
+#[allow(dead_code)]
 pub fn needs_global_queue(tool_name: &str, settings: &ComputerUseSettings) -> bool {
   match tool_name {
     "desktop_mouse"
@@ -1194,6 +1197,7 @@ pub fn desktop_tool_schemas() -> Vec<Value> {
   ]
 }
 
+#[allow(dead_code)]
 pub fn detect_sensitive_file_path(path: &std::path::Path) -> Option<&'static str> {
   let components: Vec<String> = path
     .components()
@@ -3331,6 +3335,7 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
     run_desktop_tool_inner(name, args, settings).await
   }
 
+  #[allow(dead_code)]
   pub async fn execute_desktop_tool(
     name: &str,
     args: &Value,
@@ -3342,7 +3347,7 @@ $title = if ($win) {{ [string]$win.Current.Name }} else {{ '' }}
 
 #[cfg(desktop)]
 pub use desktop_impl::{
-  check_permissions, execute_desktop_tool, execute_desktop_tool_with_caller,
+  check_permissions, execute_desktop_tool_with_caller,
   get_desktop_queue_status, open_permission_settings,
 };
 

@@ -158,6 +158,7 @@ impl SessionManager {
     }
   }
 
+  #[allow(dead_code)]
   pub fn ui_zoom_factor(&self) -> f64 {
     (normalize_ui_zoom_percent(self.ui_zoom_percent.load(Ordering::SeqCst)) as f64) / 100.0
   }
@@ -562,6 +563,7 @@ impl SessionManager {
     Ok(snap)
   }
 
+  #[allow(dead_code)]
   pub async fn switch_account_by_index(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -1851,6 +1853,7 @@ impl SessionManager {
     None
   }
 
+  #[allow(dead_code)]
   pub(crate) fn is_muse_connector_oauth_url(url: &Url) -> bool {
     if url.scheme() != "https" {
       return false;
@@ -5512,6 +5515,7 @@ impl SessionManager {
     Some(Self::snapshot_from_locked(locked))
   }
 
+  #[allow(dead_code)]
   pub(super) async fn apply_logged_out_state(
     &self,
     app: &AppHandle,

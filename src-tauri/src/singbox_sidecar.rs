@@ -2283,6 +2283,7 @@ pub fn parse_manual_singbox_node(raw_line: &str) -> Option<SubscriptionNode> {
   Some(node)
 }
 
+#[allow(dead_code)]
 pub fn collect_active_pool_nodes_for_accounts<'a>(
   pool: &'a ProxyPool,
   accounts: &[crate::storage::AccountRecord],

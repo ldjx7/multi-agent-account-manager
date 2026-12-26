@@ -3100,7 +3100,7 @@ function formatAccountExpiryLabel(ms: number | null | undefined): string {
   try {
     const d = new Date(ms);
     if (Number.isNaN(d.getTime())) return "";
-    return d.toLocaleDateString();
+    return d.toLocaleDateString(getLanguage() === "id" ? "id-ID" : getLanguage());
   } catch {
     return "";
   }
@@ -4960,7 +4960,7 @@ function announcementToken(item: AnnouncementItem): string {
 }
 
 function getAnnouncementLocaleText(item: AnnouncementItem, field: "title" | "body" | "actionText"): string {
-  const en = getLanguage() === "en";
+  const en = getLanguage() !== "zh-CN";
   if (field === "title") return (en && item.titleEn?.trim()) ? item.titleEn : item.title;
   if (field === "body") return (en && item.bodyEn?.trim()) ? item.bodyEn : item.body;
   return (en && item.actionTextEn?.trim()) ? item.actionTextEn : (item.actionText || "");
@@ -5040,7 +5040,7 @@ function renderGlobalNoticeStrip(mode: "desktop" | "mobile"): string {
   if (round && round.status === "open" && !lt?.joined) {
     const dismissed = new Set(loadStringSetStorage(DISMISSED_LOTTERY_BANNER_KEY));
     if (!dismissed.has(round.id)) {
-      const roundTitle = getLanguage() === "en" && round.titleEn?.trim() ? round.titleEn : round.title;
+      const roundTitle = getLanguage() !== "zh-CN" && round.titleEn?.trim() ? round.titleEn : round.title;
       return `
         <div class="global-notice-strip is-lottery ${mode === "mobile" ? "is-mobile" : ""}" role="status">
           <span class="global-notice-icon">🎁</span>
@@ -5387,7 +5387,7 @@ function resolveSponsorLogoUrl(sp: SponsorItem): string {
 }
 
 function resolveSponsorBannerUrl(sp: SponsorItem, mode: "desktop" | "mobile"): string {
-  const isEn = getLanguage() === "en";
+  const isEn = getLanguage() !== "zh-CN";
   if (mode === "mobile") {
     return (isEn && (sp.mobileBannerEnUrl || "").trim()) || (sp.mobileBannerUrl || "").trim();
   }
@@ -6334,7 +6334,7 @@ function renderTurnstileBlock(slot: TurnstileSlot, action: TurnstileAction): str
   if (!isTurnstileRequiredForSlot(slot)) return "";
   const st = turnstileState[slot];
   const cfg = st.config!;
-  const lang = getLanguage() === "en" ? "en" : "zh-CN";
+  const lang = getLanguage();
   const theme = effectiveTheme() === "dark" ? "dark" : "light";
   const params = new URLSearchParams({
     action,
@@ -8625,7 +8625,7 @@ function renderDesktopDetailDrawer(
           ? `<div class="wx-task-deliverables">${(card.deliverables ?? [])
               .map(
                 (d) =>
-                  `<button class="wx-deliv-pill" data-copy-deliverable="${escapeHtml(d.pathOrUrl)}" title="${escapeHtml(`${d.pathOrUrl}（点击复制路径/链接）`)}" type="button">${d.kind === "image" ? "🖼" : d.kind === "url" ? "🔗" : "📄"} ${escapeHtml(d.label || d.pathOrUrl)}</button>`
+                  `<button class="wx-deliv-pill" data-copy-deliverable="${escapeHtml(d.pathOrUrl)}" title="${escapeHtml(`${d.pathOrUrl}${t("（点击复制路径/链接）")}`)}" type="button">${d.kind === "image" ? "🖼" : d.kind === "url" ? "🔗" : "📄"} ${escapeHtml(d.label || d.pathOrUrl)}</button>`
               )
               .join("")}</div>`
           : "";
@@ -11208,7 +11208,7 @@ function renderUpdateModal(): string {
       : t("当前版本过低，请升级至 v{0} 或以上版本后继续使用", res.minSupportedVersion);
     bodyHtml += `<div class="update-force-banner" role="alert">${escapeHtml(msg)}</div>`;
   } else if (res?.graceUpdateRequired && res.minSupportedVersion && res.minVersionEnforceAtMs) {
-    const due = new Date(res.minVersionEnforceAtMs).toLocaleString();
+    const due = new Date(res.minVersionEnforceAtMs).toLocaleString(getLanguage() === "id" ? "id-ID" : getLanguage());
     const msg = res.minVersionNotice?.trim()
       ? tBackend(res.minVersionNotice.trim())
       : t("请在 {0} 前升级至 v{1} 或以上版本，到期后旧版本将停止使用", due, res.minSupportedVersion);
@@ -11524,7 +11524,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     };
 
     const pickLocalizedText = (primary: string, en?: string): string =>
-      getLanguage() === "en" && en && en.trim() ? en.trim() : primary;
+      getLanguage() !== "zh-CN" && en && en.trim() ? en.trim() : primary;
     const revealedSet = new Set(wfModal.revealedWinIds ?? []);
 
     const renderWinCard = (w: LotteryWinItem, isCurrent: boolean) => {
@@ -12544,6 +12544,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <select id="modal-language-select" class="modal-input setting-select">
           <option value="zh-CN" lang="zh-CN" ${getLanguage() === "zh-CN" ? "selected" : ""}>简体中文</option>
           <option value="en" lang="en" ${getLanguage() === "en" ? "selected" : ""}>English</option>
+          <option value="id" lang="id" ${getLanguage() === "id" ? "selected" : ""}>Bahasa Indonesia</option>
         </select>
       </label>
       <div class="appearance-section">
@@ -12576,6 +12577,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <label class="setting-row" for="modal-translation-lang">
           <span class="setting-label">${tHtml("接收消息默认译为")}</span>
           <select id="modal-translation-lang" class="modal-input setting-select" ${saving ? "disabled" : ""}>
+            <option value="id" ${modal.translationTargetLang === "id" ? "selected" : ""}>Bahasa Indonesia (id)</option>
             <option value="zh-CN" ${modal.translationTargetLang === "zh-CN" ? "selected" : ""}>简体中文 (zh-CN)</option>
             <option value="en" ${modal.translationTargetLang === "en" ? "selected" : ""}>English (en)</option>
             <option value="ja" ${modal.translationTargetLang === "ja" ? "selected" : ""}>日本語 (ja)</option>
@@ -12587,6 +12589,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <span class="setting-label">${tHtml("已是默认语言时互译为（含输入框）")}</span>
           <select id="modal-translation-secondary-lang" class="modal-input setting-select" ${saving ? "disabled" : ""}>
             <option value="en" ${modal.translationSecondaryLang === "en" ? "selected" : ""}>English (en)</option>
+            <option value="id" ${modal.translationSecondaryLang === "id" ? "selected" : ""}>Bahasa Indonesia (id)</option>
             <option value="zh-CN" ${modal.translationSecondaryLang === "zh-CN" ? "selected" : ""}>简体中文 (zh-CN)</option>
             <option value="ja" ${modal.translationSecondaryLang === "ja" ? "selected" : ""}>日本語 (ja)</option>
             <option value="ko" ${modal.translationSecondaryLang === "ko" ? "selected" : ""}>한국어 (ko)</option>
@@ -14177,7 +14180,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       : t("文件");
               const sizeStr = formatFileBytes(it.sizeBytes);
               const timeStr = it.createdAtMs
-                ? new Date(it.createdAtMs).toLocaleString()
+                ? new Date(it.createdAtMs).toLocaleString(getLanguage() === "id" ? "id-ID" : getLanguage())
                 : "";
               const subParts = [it.senderName, sizeStr, timeStr].filter(Boolean).join(" · ");
               return `
@@ -14235,7 +14238,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       `;
     } else if (kModal.tab === "skills") {
       const presetsHtml = GROUP_SKILL_PRESETS.map((p, idx) => {
-        const added = kModal.skillsDraft.some((s) => s.name === p.name);
+        const added = kModal.skillsDraft.some((s) => s.name === p.name || s.name === t(p.name));
         return `<button class="skill-preset-chip" data-add-skill-preset="${idx}" type="button" title="${escapeHtml(t(p.description))}" ${saving || added ? "disabled" : ""}>${added ? "✓" : "+"} ${escapeHtml(t(p.name))}</button>`;
       }).join("");
 
@@ -16553,7 +16556,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 ? `
                   <div class="global-notice-strip is-lottery in-modal">
                     <span class="global-notice-icon">🎁</span>
-                    <span class="global-notice-text">${unclaimed > 0 ? tHtml("你有 {0} 份待领奖品", unclaimed) : tHtml("新福利抽奖进行中：{0}", escapeHtml(getLanguage() === "en" && ltRound!.titleEn ? ltRound!.titleEn : ltRound!.title))}</span>
+                    <span class="global-notice-text">${unclaimed > 0 ? tHtml("你有 {0} 份待领奖品", unclaimed) : tHtml("新福利抽奖进行中：{0}", escapeHtml(getLanguage() !== "zh-CN" && ltRound!.titleEn ? ltRound!.titleEn : ltRound!.title))}</span>
                     <button class="global-notice-act" data-open-lottery-from-notice="" type="button">${unclaimed > 0 ? tHtml("立即领奖") : tHtml("去报名")}</button>
                   </div>
                 `
@@ -16593,7 +16596,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   if (modal.kind === "announcement-alert") {
     if (modal.mode === "win" && modal.win) {
       const win = modal.win;
-      const prizeName = getLanguage() === "en" && win.prizeNameEn?.trim() ? win.prizeNameEn : win.prizeName;
+      const prizeName = getLanguage() !== "zh-CN" && win.prizeNameEn?.trim() ? win.prizeNameEn : win.prizeName;
       return `
         <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
           <div class="modal-card win-celebrate-card">
@@ -17676,6 +17679,14 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             })()}
             <span class="me-cell-arrow">›</span>
           </button>
+          <button id="backup-btn" class="me-cell" type="button">
+            <span class="me-cell-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg></span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("备份与恢复")}</span>
+              <span class="me-cell-sub">${tHtml("导出加密备份文件，或从备份文件恢复全部数据")}</span>
+            </span>
+            <span class="me-cell-arrow">›</span>
+          </button>
           <button id="open-brain-mobile-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_BRAIN}</span>
             <span class="me-cell-main">
@@ -17864,10 +17875,10 @@ async function copyTextWithFlash(text: string, btn: HTMLElement | null, doneLabe
 }
 
 function formatConversationMarkdown(title: string, messages: GroupChatMessage[]): string {
-  const exportedAt = new Date().toLocaleString(getLanguage());
+  const exportedAt = new Date().toLocaleString(getLanguage() === "id" ? "id-ID" : getLanguage());
   const lines: string[] = [`# ${title}`, "", t("> 导出时间：{0}", exportedAt), ""];
   for (const m of messages) {
-    const timeStr = new Date(m.createdAtMs).toLocaleString(getLanguage());
+    const timeStr = new Date(m.createdAtMs).toLocaleString(getLanguage() === "id" ? "id-ID" : getLanguage());
     const who = m.role === "user" ? t("我") : m.senderName || t("助手");
     lines.push(`### ${who}（${timeStr}）`, "");
     if (m.content.trim()) {
@@ -17974,7 +17985,7 @@ function extractDiehaoWorkflowSpecs(text: string): Array<{
       };
       if (Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
         results.push({
-          name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : "AI 生成工作流",
+          name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : t("AI 生成工作流"),
           nodes: parsed.nodes as Array<{ kind: string; title?: string; prompt?: string }>,
           edges: Array.isArray(parsed.edges) ? (parsed.edges as Array<{ from: string; to: string }>) : undefined,
           rawJson: raw,
@@ -22100,7 +22111,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
-  const openSyncModal = async () => {
+  const openSyncModal = async (initialTab?: "lan" | "webdav" | "file") => {
     if (modal.kind !== "none") return;
     trackFeature("modal.sync");
     let savedRelay = "";
@@ -22122,7 +22133,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     );
     await setModal({
       kind: "sync",
-      tab: preferCloudTab ? "webdav" : "lan",
+      tab: initialTab ?? (preferCloudTab ? "webdav" : "lan"),
       includeProxy: savedIncludeFullConfig ? true : savedIncludeProxy,
       includeFullConfig: savedIncludeFullConfig,
       selectedAccountKeys: state.accounts.map((a) => `${a.providerId}:${a.uuid}`),
@@ -25509,7 +25520,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           {
             label: t("全体成员"),
             sub: t("向全部有效成员转发"),
-            insert: getLanguage() === "en" ? "all" : "全体成员",
+            insert: getLanguage() === "zh-CN" ? "全体成员" : "all",
           },
           ...groupByMemberCategory(
             state,
@@ -25902,7 +25913,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       imWechatQrStatus: null,
       imWechatQrPolling: false,
       translationEngine: state.settings.translationEngine || "free",
-      translationTargetLang: state.settings.translationTargetLang || "zh-CN",
+      translationTargetLang:
+        getLanguage() === "id" &&
+        (!state.settings.translationTargetLang || state.settings.translationTargetLang === "zh-CN")
+          ? "id"
+          : state.settings.translationTargetLang || "zh-CN",
       translationSecondaryLang: state.settings.translationSecondaryLang || "en",
       translationMuseUuids: [...(state.settings.translationMuseUuids ?? [])],
       broadcastChannel: (() => {
@@ -26077,7 +26092,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector<HTMLSelectElement>("#modal-language-select")?.addEventListener("change", (event) => {
     const value = (event.currentTarget as HTMLSelectElement).value;
-    if (value !== "zh-CN" && value !== "en") return;
+    if (value !== "zh-CN" && value !== "en" && value !== "id") return;
     setLanguage(value);
     void syncNativeLanguage();
     rerenderPreservingScroll();
@@ -26147,6 +26162,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#sync-btn")?.addEventListener("click", () => {
     void openSyncModal();
+  });
+  document.querySelector("#backup-btn")?.addEventListener("click", () => {
+    void openSyncModal("file");
   });
 
   if (modal.kind === "account") {
@@ -31434,7 +31452,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const idx = Number(btn.dataset.addSkillPreset ?? "-1");
       const preset = GROUP_SKILL_PRESETS[idx];
       if (!preset) return;
-      if (modal.skillsDraft.some((s) => s.name === preset.name)) return;
+      if (modal.skillsDraft.some((s) => s.name === preset.name || s.name === t(preset.name))) return;
       if (modal.skillsDraft.length >= 30) {
         modal.error = t("单个群聊最多支持 30 个共享技能");
         render();
@@ -31442,9 +31460,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
       modal.skillsDraft.push({
         id: `skill_${Date.now()}_${idx}`,
-        name: preset.name,
-        description: preset.description,
-        content: preset.content,
+        name: t(preset.name),
+        description: t(preset.description),
+        content: t(preset.content),
         enabled: true,
       });
       modal.error = undefined;

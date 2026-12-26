@@ -1,6 +1,6 @@
 # 叠号（Multi-Agent Account Manager）
 
-**简体中文** | [English](README.en.md)
+**简体中文** | [English](README.en.md) | [Bahasa Indonesia](README.id.md)
 
 [![Website](https://img.shields.io/badge/Website-diehao.ldjx7.qzz.io-1556e8?style=flat-square)](https://diehao.ldjx7.qzz.io)
 [![Guide](https://img.shields.io/badge/Guide-图文教程-0ea5e9?style=flat-square)](https://diehao.ldjx7.qzz.io/guide)

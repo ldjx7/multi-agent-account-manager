@@ -136,6 +136,7 @@ pub fn register_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<t
   }
 }
 
+#[allow(dead_code)]
 pub async fn sync_restored_local_gateway(
   app: tauri::AppHandle,
   mgr: std::sync::Arc<crate::session_manager::SessionManager>,

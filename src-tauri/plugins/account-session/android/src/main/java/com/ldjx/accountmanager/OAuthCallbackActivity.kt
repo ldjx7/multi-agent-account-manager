@@ -25,7 +25,7 @@ class OAuthCallbackActivity : Activity() {
                 packageManager.getLaunchIntentForPackage(packageName)
                     ?: Intent(Intent.ACTION_MAIN).apply {
                         addCategory(Intent.CATEGORY_LAUNCHER)
-                        setClassName(packageName, "$packageName.MainActivity")
+                        setClassName(packageName, "com.ldjx.accountmanager.MainActivity")
                     }
                 ).apply {
                 addFlags(

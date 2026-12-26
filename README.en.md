@@ -1,6 +1,6 @@
 # Multi-Agent Account Manager (Diehao)
 
-[简体中文](README.md) | **English**
+[简体中文](README.md) | **English** | [Bahasa Indonesia](README.id.md)
 
 [![Website](https://img.shields.io/badge/Website-diehao.ldjx7.qzz.io-1556e8?style=flat-square)](https://diehao.ldjx7.qzz.io)
 [![Guide](https://img.shields.io/badge/Guide-Visual%20Handbook-0ea5e9?style=flat-square)](https://diehao.ldjx7.qzz.io/guide)
