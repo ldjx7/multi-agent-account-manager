@@ -3,7 +3,11 @@
 # Indonesian system locale, and fail on crashes or a dead process.
 set -euo pipefail
 
-APK_PATH="${APK_PATH:?APK_PATH is required}"
+APK_PATH="${APK_PATH:-$(find "${RUNNER_TEMP:-/tmp}/apk" -name '*.apk' 2>/dev/null | head -n 1)}"
+if [ -z "$APK_PATH" ]; then
+  echo "APK_PATH is required (no APK found under \${RUNNER_TEMP}/apk)" >&2
+  exit 1
+fi
 PACKAGE="${PACKAGE:-com.ldjx.accountmanager}"
 
 echo "Device: $(adb shell getprop ro.product.model) / Android $(adb shell getprop ro.build.version.release) / $(adb shell getprop ro.product.cpu.abi)"
