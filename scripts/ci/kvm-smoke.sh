@@ -10,6 +10,7 @@ if [ -z "$APK_PATH" ]; then
 fi
 PACKAGE="${PACKAGE:-com.ldjx.accountmanager}"
 
+echo "System locale prop: $(adb shell getprop persist.sys.locale)"
 echo "Device: $(adb shell getprop ro.product.model) / Android $(adb shell getprop ro.build.version.release) / $(adb shell getprop ro.product.cpu.abi)"
 adb shell settings put system system_locales id-ID || true
 

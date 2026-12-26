@@ -259,7 +259,7 @@ jobs:
           arch: x86_64
           profile: Nexus 6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -prop persist.sys.locale=id-ID -prop ro.product.locale=id-ID
           # Note: the emulator runner executes each script line in its own
           # shell, so this must stay a single command.
           script: bash scripts/ci/kvm-smoke.sh
