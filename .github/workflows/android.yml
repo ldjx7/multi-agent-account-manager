@@ -15,7 +15,7 @@ on:
       release_tag:
         description: Release tag (used when publishing)
         type: string
-        default: v0.9.15-id.4
+        default: v0.9.15-id.5
         required: false
       prerelease:
         description: Mark the release as a prerelease

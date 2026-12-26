@@ -132,6 +132,7 @@ internal object RecentAccountPages : ComponentCallbacks2 {
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) trim(0)
     }
 
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onLowMemory() = trim(0)
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onConfigurationChanged(newConfig: Configuration) = trim(0)
