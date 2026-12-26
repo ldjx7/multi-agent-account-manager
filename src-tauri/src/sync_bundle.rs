@@ -2730,6 +2730,101 @@ mod tests {
     assert!(legacy_dec.app_config.is_none());
   }
 
+  fn empty_backup_payload() -> SyncBundlePayload {
+    SyncBundlePayload {
+      schema_version: 1,
+      exported_at_ms: 1700000000000,
+      source_platform: "android".to_string(),
+      accounts: Vec::new(),
+      account_cookies: BTreeMap::new(),
+      dot_oauth_credentials: BTreeMap::new(),
+      group_chats: Vec::new(),
+      external_agents: Vec::new(),
+      cue_direct_chats: Vec::new(),
+      custom_providers: Vec::new(),
+      prompt_templates: Vec::new(),
+      notes: Vec::new(),
+      proxy_pools: Vec::new(),
+      provider_order: Vec::new(),
+      app_config: None,
+    }
+  }
+
+  #[test]
+  fn backup_rejects_tampered_and_malformed_files() {
+    let payload = empty_backup_payload();
+    let encrypted = encrypt_sync_bundle(&payload, "backup-pass").expect("encrypt ok");
+
+    // Empty payload still round-trips.
+    let dec = decrypt_sync_bundle(&encrypted, "backup-pass").expect("decrypt ok");
+    assert!(dec.accounts.is_empty());
+    assert_eq!(dec.source_platform, "android");
+
+    // Tampered ciphertext must fail authentication, never partially restore.
+    let mut env: serde_json::Value = serde_json::from_str(&encrypted).unwrap();
+    let ct = env["ciphertextB64"].as_str().unwrap().to_string();
+    let mut chars: Vec<char> = ct.chars().collect();
+    chars[0] = if chars[0] == 'A' { 'B' } else { 'A' };
+    env["ciphertextB64"] = serde_json::Value::String(chars.into_iter().collect());
+    assert!(decrypt_sync_bundle(&env.to_string(), "backup-pass").is_err());
+
+    // Unsupported version / algorithm / KDF parameters are rejected up front.
+    let mut env: serde_json::Value = serde_json::from_str(&encrypted).unwrap();
+    env["version"] = serde_json::json!(999);
+    assert!(decrypt_sync_bundle(&env.to_string(), "backup-pass")
+      .unwrap_err()
+      .contains("版本"));
+    let mut env: serde_json::Value = serde_json::from_str(&encrypted).unwrap();
+    env["cipher"] = serde_json::json!("aes-128-gcm");
+    assert!(decrypt_sync_bundle(&env.to_string(), "backup-pass")
+      .unwrap_err()
+      .contains("加密算法"));
+    let mut env: serde_json::Value = serde_json::from_str(&encrypted).unwrap();
+    env["iterations"] = serde_json::json!(1);
+    assert!(decrypt_sync_bundle(&env.to_string(), "backup-pass").is_err());
+
+    // Malformed inputs: empty, non-JSON, wrong magic, truncated envelope.
+    assert!(decrypt_sync_bundle("", "backup-pass").is_err());
+    assert!(decrypt_sync_bundle("not a backup", "backup-pass").is_err());
+    assert!(decrypt_sync_bundle("{\"magic\":\"OTHER\"}", "backup-pass").is_err());
+    assert!(decrypt_sync_bundle(&encrypted[..encrypted.len() / 2], "backup-pass").is_err());
+  }
+
+  #[test]
+  fn backup_passphrase_validation() {
+    let payload = empty_backup_payload();
+    assert!(encrypt_sync_bundle(&payload, "abc").is_err());
+    assert!(encrypt_sync_bundle(&payload, "   ").is_err());
+    assert!(encrypt_sync_bundle(&payload, &"x".repeat(300)).is_err());
+    // Surrounding whitespace is trimmed consistently on both sides.
+    let encrypted = encrypt_sync_bundle(&payload, "  backup-pass  ").expect("encrypt ok");
+    assert!(decrypt_sync_bundle(&encrypted, "backup-pass").is_ok());
+    assert!(decrypt_sync_bundle(&encrypted, "abc").is_err());
+  }
+
+  #[test]
+  fn backup_large_payload_gzip_roundtrip() {
+    // Push the payload past the gzip threshold with repetitive note text and
+    // verify the compressed envelope still restores byte-identical content.
+    let mut payload = empty_backup_payload();
+    let big_text = "cadangan ".repeat(1024 * 1024);
+    payload.notes = vec![serde_json::from_value(serde_json::json!({
+      "id": "note-big",
+      "title": "Big note",
+      "content": big_text,
+      "createdAtMs": 1700000000000u64,
+      "updatedAtMs": 1700000000000u64
+    }))
+    .expect("note record")];
+    let encrypted = encrypt_sync_bundle(&payload, "backup-pass").expect("encrypt ok");
+    let env: serde_json::Value = serde_json::from_str(&encrypted).unwrap();
+    assert_eq!(env["version"], serde_json::json!(SYNC_BUNDLE_GZIP_VERSION));
+    let dec = decrypt_sync_bundle(&encrypted, "backup-pass").expect("decrypt ok");
+    assert_eq!(dec.notes.len(), 1);
+    assert_eq!(dec.notes[0].content.len(), big_text.len());
+    assert_eq!(dec.notes[0].content, big_text);
+  }
+
   #[test]
   fn parse_lan_target_supports_sync_uri_and_rejects_public_ip() {
     let (ip, port, pass) =

@@ -78,4 +78,53 @@ if ! grep -qE "Belum ada percakapan|Cari percakapan" kvm-artifacts/window_dump.x
   exit 1
 fi
 echo "Indonesian UI verified on clone first launch."
+
+# Navigate to the dedicated Backup & Restore screen and verify both the
+# export (backup) and import (restore) sections render in Indonesian.
+tap_text() {
+  local label="$1"
+  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1
+  adb pull /sdcard/window_dump.xml kvm-artifacts/window_dump.xml >/dev/null 2>&1
+  local coords
+  coords="$(python3 - "$label" <<'PYEOF'
+import re, sys
+label = sys.argv[1]
+xml = open("kvm-artifacts/window_dump.xml", encoding="utf-8", errors="ignore").read()
+for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+    if m.group(1) == label:
+        x = (int(m.group(2)) + int(m.group(4))) // 2
+        y = (int(m.group(3)) + int(m.group(5))) // 2
+        print(x, y)
+        break
+PYEOF
+)"
+  if [ -z "$coords" ]; then
+    echo "UI text not found for tap: $label" >&2
+    grep -o 'text="[^"]*"' kvm-artifacts/window_dump.xml | grep -v 'text=""' | head -n 40 >&2 || true
+    exit 1
+  fi
+  echo "Tapping '$label' at $coords"
+  # shellcheck disable=SC2086
+  adb shell input tap $coords
+  sleep 3
+}
+
+tap_text "Saya"
+# The backup entry may be below the fold; scroll the Saya page once if needed.
+if ! grep -q "Cadangan &amp; Pulihkan" kvm-artifacts/window_dump.xml; then
+  adb shell input swipe 720 1800 720 700 400
+  sleep 2
+fi
+tap_text "Cadangan & Pulihkan"
+adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1
+adb pull /sdcard/window_dump.xml kvm-artifacts/window_dump.xml >/dev/null 2>&1
+adb exec-out screencap -p > kvm-artifacts/kvm-backup.png
+for expected in "Ekspor cadangan terenkripsi" "Impor dan dekripsi cadangan" "Ekspor cadangan" "Dekripsi dan impor"; do
+  if ! grep -q "$expected" kvm-artifacts/window_dump.xml; then
+    echo "Backup & Restore UI missing: $expected" >&2
+    grep -o 'text="[^"]*"' kvm-artifacts/window_dump.xml | grep -v 'text=""' | head -n 60 >&2 || true
+    exit 1
+  fi
+done
+echo "Backup & Restore screen verified in Indonesian."
 echo "KVM smoke test passed."

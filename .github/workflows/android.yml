@@ -249,6 +249,51 @@ jobs:
           path: ${{ env.APK_OUT }}
           if-no-files-found: error
 
+  unit-tests:
+    name: Unit tests (backup/restore, locales, typecheck)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck, locale completeness, frontend build
+        run: |
+          npx tsc --noEmit
+          node -e '
+            const fs = require("fs");
+            const load = (p) => Function(fs.readFileSync(p, "utf8").replace(/^export const \w+ =/, "return").replace(/ as const;?\s*$/, ""))();
+            const en = load("src/locales/en.ts");
+            const id = load("src/locales/id.ts");
+            const ek = Object.keys(en), ik = Object.keys(id);
+            if (JSON.stringify(ek) !== JSON.stringify(ik)) throw new Error("en/id locale keys differ");
+            for (const k of ek) {
+              const ph = (s) => [...s.matchAll(/\{(\d+)\}/g)].map((m) => m[1]).sort().join(",");
+              if (ph(en[k]) !== ph(id[k])) throw new Error("placeholder mismatch: " + k);
+              if (!id[k].trim()) throw new Error("empty Indonesian string: " + k);
+            }
+            if (id["备份与恢复"] !== "Cadangan & Pulihkan") throw new Error("backup label missing");
+            console.log(`Locales OK: ${ek.length} strings in English and Indonesian`);
+          '
+          npm run build
+      - name: Install Tauri Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+          key: unit-tests
+      - name: Rust backup/restore and sync bundle tests
+        working-directory: src-tauri
+        run: cargo test --lib sync_bundle::tests -- --nocapture
+
   kvm-test:
     name: KVM emulator test (x86_64, id-ID)
     needs: build
@@ -290,7 +335,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [build, kvm-test]
+    needs: [build, kvm-test, unit-tests]
     if: inputs.publish_release == true
     runs-on: ubuntu-24.04
     timeout-minutes: 20

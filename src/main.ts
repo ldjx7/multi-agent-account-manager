@@ -17679,6 +17679,14 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             })()}
             <span class="me-cell-arrow">›</span>
           </button>
+          <button id="backup-btn" class="me-cell" type="button">
+            <span class="me-cell-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg></span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">${tHtml("备份与恢复")}</span>
+              <span class="me-cell-sub">${tHtml("导出加密备份文件，或从备份文件恢复全部数据")}</span>
+            </span>
+            <span class="me-cell-arrow">›</span>
+          </button>
           <button id="open-brain-mobile-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_BRAIN}</span>
             <span class="me-cell-main">
@@ -22103,7 +22111,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
-  const openSyncModal = async () => {
+  const openSyncModal = async (initialTab?: "lan" | "webdav" | "file") => {
     if (modal.kind !== "none") return;
     trackFeature("modal.sync");
     let savedRelay = "";
@@ -22125,7 +22133,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     );
     await setModal({
       kind: "sync",
-      tab: preferCloudTab ? "webdav" : "lan",
+      tab: initialTab ?? (preferCloudTab ? "webdav" : "lan"),
       includeProxy: savedIncludeFullConfig ? true : savedIncludeProxy,
       includeFullConfig: savedIncludeFullConfig,
       selectedAccountKeys: state.accounts.map((a) => `${a.providerId}:${a.uuid}`),
@@ -26154,6 +26162,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#sync-btn")?.addEventListener("click", () => {
     void openSyncModal();
+  });
+  document.querySelector("#backup-btn")?.addEventListener("click", () => {
+    void openSyncModal("file");
   });
 
   if (modal.kind === "account") {
