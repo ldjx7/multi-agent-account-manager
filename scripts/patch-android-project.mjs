@@ -116,6 +116,14 @@ if (!manifest.includes("android:windowSoftInputMode")) {
 if (!manifest.includes("android:largeHeap")) {
   manifest = manifest.replace(/(<application\b)/, '$1 android:largeHeap="true"');
 }
+if (isClone) {
+  // Tauri may bake the product name into the manifest as a literal label;
+  // the clone must show its own name in the launcher.
+  manifest = manifest.replaceAll(
+    /android:label="(?!@string\/)[^"]*"/g,
+    'android:label="Account Manage (Clone)"',
+  );
+}
 writeIfChanged(manifestPath, manifestBefore, manifest);
 
 // --- Launcher labels ---------------------------------------------------------

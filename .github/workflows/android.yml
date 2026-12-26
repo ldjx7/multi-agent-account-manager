@@ -15,7 +15,7 @@ on:
       release_tag:
         description: Release tag (used when publishing)
         type: string
-        default: v0.9.15-id.2
+        default: v0.9.15-id.3
         required: false
       prerelease:
         description: Mark the release as a prerelease
@@ -41,6 +41,7 @@ jobs:
         # standard = com.ldjx.accountmanager ("Diehao")
         # clone    = com.ldjx.accountmanager.clone ("Account Manage (Clone)"),
         #            identical logic, installable side by side
+        abi: [arm64-v8a, armeabi-v7a, x86_64, x86, universal]
         variant: [standard, clone]
         include:
           - abi: arm64-v8a
