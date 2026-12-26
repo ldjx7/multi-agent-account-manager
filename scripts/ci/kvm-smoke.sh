@@ -87,11 +87,12 @@ tap_text() {
   adb pull /sdcard/window_dump.xml kvm-artifacts/window_dump.xml >/dev/null 2>&1
   local coords
   coords="$(python3 - "$label" <<'PYEOF'
-import re, sys
+import html, re, sys
 label = sys.argv[1]
 xml = open("kvm-artifacts/window_dump.xml", encoding="utf-8", errors="ignore").read()
 for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
-    if m.group(1) == label or m.group(1).startswith(label + " "):
+    text = html.unescape(m.group(1))
+    if text == label or text.startswith(label + " "):
         x = (int(m.group(2)) + int(m.group(4))) // 2
         y = (int(m.group(3)) + int(m.group(5))) // 2
         print(x, y)
