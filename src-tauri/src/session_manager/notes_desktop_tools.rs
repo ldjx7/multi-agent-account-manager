@@ -2422,7 +2422,11 @@ impl SessionManager {
       let locked = self.inner.lock().await;
       Self::resolve_member_alias_locked(&locked, member_key).unwrap_or_else(|| "助手".to_string())
     };
-    let chat_key = format!("group:{group_id}");
+    let chat_key = format!(
+      "group:{group_id}:{}:{}",
+      member_key.provider_id.as_str(),
+      member_key.uuid
+    );
     self
       .execute_chat_desktop_action_blocks(
         app,

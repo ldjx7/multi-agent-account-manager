@@ -136,6 +136,16 @@ pub fn reset_chat_desktop_session(chat_key: &str) {
 }
 
 #[cfg_attr(not(desktop), allow(dead_code))]
+pub fn reset_chat_desktop_sessions_with_prefix(prefix: &str) {
+  reset_emergency_stop();
+  if let Ok(mut map) = chat_sessions().lock() {
+    let prefix_colon = format!("{prefix}:");
+    map.retain(|k, _| k != prefix && !k.starts_with(&prefix_colon));
+    map.insert(prefix.to_string(), DesktopChatSession::default());
+  }
+}
+
+#[cfg_attr(not(desktop), allow(dead_code))]
 pub fn next_chat_desktop_step(chat_key: &str, max_steps: u8) -> Option<u8> {
   let mut map = chat_sessions().lock().ok()?;
   let entry = map.entry(chat_key.to_string()).or_default();

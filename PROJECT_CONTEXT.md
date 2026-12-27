@@ -1,6 +1,6 @@
 # 项目上下文与长期事实 (PROJECT_CONTEXT.md)
 
-> 记录 `multi-agent-account-manager` 本地个性化分支的长期事实与约束。会话断点见 `SESSION_STATE.md`。最后核实：2026-12-25（基线版本 `0.9.14`）。
+> 记录 `multi-agent-account-manager` 本地个性化分支的长期事实与约束。会话断点见 `SESSION_STATE.md`。最后核实：2026-12-27（基线版本 `0.9.15`）。
 
 ---
 
@@ -51,14 +51,15 @@
 
 ## 五、决策记录
 
-- **2026-12 跟随上游 + 本地分支**：不再维护 fork，直接跟上游 `main`，个性化改动放在本地分支 `codex/cue-local-customizations`，以 merge 方式同步，降低维护成本。
-- **2026-12 本地设置存 localStorage**：保活停留秒数、锁定密码与自动锁定时间只存本机，不进入云同步，避免改动上游同步数据结构。
+- **2026-12 跟随上游 + 本地分支**：以 merge 方式同步上游 `origin/main`，本地个性化开发统一在 `codex/local-custom` 分支进行，只推送到个人 fork `myfork`，禁止推送到上游 `origin`。
+- **2026-12 本地设置存 localStorage / 本机独立 JSON**：保活停留秒数、锁定密码与自动锁定时间存 `localStorage`；Muse 自动重登邮局凭据存 `<app_data_dir>/muse-auto-relogin.json`，不进入云同步。
+- **2026-12 快速构建 Profile**：在 `src-tauri/Cargo.toml` 保留正式 `[profile.release]`，并新增 `[profile.release-fast]`（`opt-level=2`、`lto="thin"`、`incremental=true`）配合 `npm run build:fast` 缩短日常打包时间。
 
 ---
 
 ## 六、本地分支与上游差异（同步时必须保留）
 
-基线：已合并上游 `v0.7.0`（`cd2d411`）。差异统计（`git diff --stat origin/main...HEAD`）：17 个文件，约 +4271 / -74。
+基线：已合并上游 `v0.9.15`（`myfork/local-custom` `6a473a1`）。以下为本地分支长期维护的核心扩展功能：
 
 | 功能 | 说明 | 主要位置 |
 |---|---|---|
@@ -74,10 +75,13 @@
 | 定时保活与全屏锁屏 | 多时段定时保活（添加/删除时段，锁屏下继续执行，可手动结束当前任务）+ 全屏锁屏 | `src/main.ts` |
 | 账号额度 CSV 导出 | 导出所有账号名称、邮箱、`remoteUserId`（用户ID）、额度、重置时间等 | `src/main.ts` |
 | 多账号 PC Node 与多宫格 | 原生 Windows PC 控制（`muse_node.rs`）+ 多账号同时控电脑 + 自适应多宫格 | `src-tauri/src/muse_node.rs`、`src/multi-grid.ts` |
-| Muse 自动重登 | 失效自动邮箱验证码 + 2FA TOTP 重登（`ulife.vip`/QQ/163） | `src-tauri/src/muse_auto_relogin.rs`、`src/muse-auto-relogin.ts` |
+| Muse 自动重登与 2FA 持久化 | 失效自动邮箱验证码 + 2FA TOTP 重登（`AccountRecord.totpSecret` 参与 E2EE 云同步；邮局凭据本地落盘 `muse-auto-relogin.json`、前端表单草稿防丢失） | `src-tauri/src/muse_auto_relogin.rs`、`src/muse-auto-relogin.ts`、`storage.rs`、`cloud_sync.rs` |
 | Muse 唯一用户 ID (`remoteUserId`) | 从 Muse WebView/API 提取不可变 `user_id` 持久化、云同步并在导出表输出 | `storage.rs`、`webview_scripts.rs`、`webview_lifecycle.rs`、`cloud_sync.rs`、`types.ts`、`main.ts` |
 | Muse Network 纯协议互通与会话 `@` 增强 | 基于 `SERVICE_DAEMON` `peers.*` RPC 实现一键纯协议互连、状态查询、`auto` 容错兜底沟通（429/503 重试 + 协议直连兜底）、`muse_relay` 退避重试，以及 Muse WebView 内 `@` 选人与发送前自动附带 `user_id` | `protocol_muse.rs`、`accounts_proxy.rs`、`muse_relay.rs`、`mcp_bridge.rs`、`webview_scripts.rs`、`webview_lifecycle.rs`、`main.ts` |
-| 移动端小改 | Cue 相关 WebView 调整 | `AccountWebActivity.kt`、`AccountWebViewController.swift` |
+| 3D 星链架构图与群 3D 子网图 | 全局星链 3D 拓扑点击跳号/跳群；群内 3D 子网图查看成员职责与 4 类任务板；账号顶栏显示所属群与个人「3D星网」入口；默认隐藏同 IP 提醒 | `src/muse-star-3d.ts`、`src/main.ts`、`src/styles.css`、`accounts_proxy.rs`、`storage.rs` |
+| 内置 `muse2api` 网关与 720p 短视频工坊 | `MuseLocalBus` 兼容 OpenAI/`muse2api` 路由；顶部独立「短视频工坊」标签页，内置《AI解华章 v2.3.12》5 阶段 720p 流水线（`edge-tts` 多音色音频驱动、角色基准锚点图垫图、`-an` 静音对齐、流金卡拉 OK ASS 字幕、本地照片目录实拍直出/垫图、动态注册表识别 FFmpeg/edge-tts、`open_short_video_output_dir`） | `src-tauri/src/short_video_studio.rs`、`src-tauri/src/muse_bus.rs`、`src/short-video-studio.ts`、`src/main.ts` |
+| 群聊多 Muse 电脑控制按成员隔离步数 | 群聊桌面控制 key 使用 `group:{group_id}:{provider}:{uuid}`，新回合按前缀重置，避免多号并行争抢步数上限 | `src-tauri/src/desktop_tools.rs`、`notes_desktop_tools.rs`、`group_chat.rs` |
+| 快速构建与移动端小改 | `[profile.release-fast]` + `npm run build:fast`；Cue 相关 WebView 调整 | `src-tauri/Cargo.toml`、`package.json`、`AccountWebActivity.kt`、`AccountWebViewController.swift` |
 | 其他 | `build.rs` 命令清单、`capabilities/manager.json`、`storage.rs`、`tauri.conf.json`、`package.json` | — |
 
 本地提交（不含 merge）：`33125a4`、`5b3e79a`、`fae5e3c`、`4562583`、`61e4e2d`、`4d787be`、`3dcc369`、`4cfbd30`。查看最新：`git log --oneline --no-merges origin/main..HEAD`。

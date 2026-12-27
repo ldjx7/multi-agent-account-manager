@@ -1,48 +1,51 @@
 # 当前会话状态与断点记录 (SESSION_STATE.md)
 
-> 最后更新：2026-12-25 07:38 (+08:00)。
+> 最后更新：2026-12-27 14:15 (+08:00)。
 > 当前仓库：`e:\projects\github\multi-agent-account-manager\原作者\multi-agent-account-manager`（fork remote: `myfork` -> `git@github.com:xusofty-cyber/multi-agent-account-manager.git`，upstream: `origin`）
-> 当前分支：`codex/local-custom`（基线 `0.9.14`，前序提交 `a4fd8a2` 已推送 `myfork`）。
+> 当前分支：`codex/local-custom`（基线 `0.9.15`，前序大功能提交 `170fa40` 已推送 `myfork`）。
 
 ---
 
 ## 一、当前任务概览
 
-- **主线目标**：完成 Muse 不可变 `user_id`（`remoteUserId`）接入、基于官方 `Facebook.Muse_7.17.0.0` 逆向分析实现纯协议 Muse Network（`peers.*`）容错互通、Muse WebView 会话内 `@Muse` 自动附带 `user_id` 发送增强，并提交推送 `myfork` 与构建 Windows Release 安装包。
+- **主线目标**：完成 3D 星链架构图与群 3D 子网图、Muse 自动重登 2FA 持久化与表单防丢失、内置 `muse2api` 兼容网关 + 《AI解华章 v2.3.12》720p 短视频自动化工坊（含本地照片目录读取）、以及群聊多 Muse 电脑控制按成员隔离步数计数修复，并同步更新项目记忆文档推送 `myfork`。
 
 ---
 
 ## 二、本轮已完成工作
 
-1. **不可变用户 ID (`remoteUserId`) 全链路接入（提交 `a4fd8a2`）**
-   - `storage.rs` / `cloud_sync.rs` / `types.ts`：`AccountRecord` 新增 `remoteUserId`，支持序列化与云同步合并。
-   - `webview_scripts.rs` / `webview_lifecycle.rs`：提取 Muse 服务端不可变 `user_id` 并落库通知前端。
-   - `src/main.ts`：额度 CSV 导出新增“用户ID”列。
+1. **星链架构可视化与界面降噪（提交 `170fa40`）**
+   - 默认关闭同 IP 网络分流提醒条与 `{N}号同IP` 徽标（`storage.rs` `shared_ip_warning_enabled: false`，`src/main.ts` 严格 `=== true`）。
+   - 新增 3D 星链组织架构图与群聊 **「3D子网图」**（含成员职责及 4 类任务板：需审批/正办/待办/已办），并在账号主舞台顶栏展示所属群快捷标签与个人 **「3D星网」** 入口（`src/muse-star-3d.ts`、`src/main.ts`、`src/styles.css`、`get_muse_star_topology`）。
+   - 新增 `[profile.release-fast]` 与 `npm run build:fast` / `build:fast:bundle` 快速构建路径。
 
-2. **官方 Muse 7.17.0.0 逆向与纯协议 Muse Network 互通**
-   - 通过 REA 分析 `C:\Program Files\WindowsApps\Facebook.Muse_7.17.0.0_x64__8xx8rvfyw5nnt`（`Muse.Core.dll` / `Muse.Root.dll` / `Embed\hatch\index.html`），确认 Muse Network（`trusted-network`）全部通过 `SERVICE_DAEMON` Noise WebSocket RPC（`GET /peers`、`POST /peers/invites`、`POST /peers/invites/accept`、`GET /peers/requests`、`POST /peers/requests/{id}/confirm`）执行。
-   - **`src-tauri/src/protocol_muse.rs`**：新增 `fetch_muse_peers_list`、`create_muse_peer_invite`、`accept_muse_peer_invite`、`confirm_muse_pending_requests` 及 `429`/`503` 退避重试。
-   - **`src-tauri/src/session_manager/accounts_proxy.rs` & `lib.rs` & `build.rs` & `capabilities/manager.json`**：新增 `get_muse_network_peers`、`connect_muse_network_pair`、`send_muse_network_message`（支持 `auto` 官方优先+自动互连+协议兜底 / `official_only` / `protocol_relay`）。
-   - **`src-tauri/src/muse_relay.rs` & `mcp_bridge.rs`**：`RelayParticipant` 支持 `remote_user_id` 与单轮 `429`/WS 指数退避重试；`diehao_muse_network_ask` 支持 `peer_user_id` 与 `mode`。
-   - **`src/types.ts` & `src/main.ts`**：升级「Muse 官方互联中心」，支持显示 `remoteUserId`、一键纯协议互连、刷新官方互连状态与多模式容错沟通。
+2. **Muse 自动重登 2FA 云同步与配置持久化（提交 `170fa40`）**
+   - `AccountRecord` 新增 `totpSecret` 并接入 E2EE 云同步（`storage.rs`、`cloud_sync.rs`、`types.ts`）；`muse_auto_relogin.rs` 优先使用账号绑定的 `totp_secret` 与托管邮箱验证码接口。
+   - 修复设置页自动重登表单在重渲染或测试连接时清空输入的问题（`src/muse-auto-relogin.ts` 表单草稿缓存 + `<app_data_dir>/muse-auto-relogin.json` 磁盘持久化）。
 
-3. **Muse WebView 聊天框 `@Muse` 自动附带 `user_id` 增强**
-   - **`src-tauri/src/session_manager/webview_scripts.rs` & `webview_lifecycle.rs`**：注入 `MUSE_PEER_MENTION_INIT_JS`，在 `muse.ai` 输入框支持 `@` 选人浮层，以及在发送 `云歌，...` / `找云歌...` / `@云歌...` 时自动附带 `user_id` 与邮箱标签，切号时通过 `window.__maamSetMusePeers` 同步最新列表。
+3. **内置 `muse2api` 兼容网关 + 《AI解华章 v2.3.12》720p 短视频工坊（提交 `170fa40`）**
+   - **`src-tauri/src/muse_bus.rs` & `short_video_studio.rs`**：内置 OpenAI / `muse2api` 兼容路由（`/v1/models`、`/v1/chat/completions`、`/v1/images/generations`、`/v1/videos`、`GET /v1/videos/{id}`），自动轮换 Muse 账号池并避开视频冷却。
+   - **顶部独立标签页**：重构为顶部「短视频工坊」标签（`src/short-video-studio.ts`、`src/main.ts`），后台运行不遮挡聊天/群聊。
+   - **动态环境识别与目录打开**：`resolve_ffmpeg_binary()` / `resolve_edge_tts_binary()` 动态查询进程 `PATH` 与 Windows 注册表 `HKCU`/`HKLM` `Path` 并静默执行（`CREATE_NO_WINDOW`）；新增 `open_short_video_output_dir` 专用命令打开输出目录。
+   - **v2.3.12 720p 工业流水线**：黄金三段对白驱动脚本 -> `edge-tts` 多音色分角色合成与 `ffprobe` 实测音频驱动时间轴（`-14 LUFS` + 可选 BGM `-20dB` 闪避）-> 单期角色基准锚点图 `char_ref` 垫图关键帧 -> 720p 禁口型穿帮图生视频 -> `-an` 剥离 AI 原声、按实测时长裁剪/补帧（缺镜自动 Ken Burns 兜底）+ 流金卡拉 OK ASS 字幕（`Primary=&H002BD4FF`、`Secondary=&H00FFFFFF`、`MarginV=267`、`≤14字/行`、`≤2行/屏`）+ `REVIEW.md`。
+   - **本地照片目录读取**：支持选定本地照片目录（均匀抽样），提供「实拍直出（跳过 AI 生图、保留真实面貌直接图生视频）」与「参考垫图」双模式。
 
-4. **开源方案调研**
-   - 完成 `Aenvo/MuseLink`（Tailscale/Cloudflare 隧道 + 本地编码 Agent 编排）与 `SFDW-Cloud/muse-cockpit`（进程级多实例隔离 + 零轮询事件等待与审批卡拦截）调研对比。
+4. **群聊多 Muse 电脑控制步数隔离修复（本次提交）**
+   - 定位到用户在群聊遇到 `[已达到最大控制步数（1 步）]` 的双重根因：① 本地 `accounts.db` 中 `computerUse.maxSteps` 被设为 `1`（在「设置 → 电脑控制 → 单次最大轮次」改为 `0` 即不限可立解）；② 群聊桌面控制原先所有成员共用同一个 `group:{group_id}` 计数器导致并行抢额度。
+   - **`src-tauri/src/desktop_tools.rs`、`notes_desktop_tools.rs`、`group_chat.rs`**：群聊桌面控制 key 改为按成员隔离 `group:{group_id}:{provider}:{uuid}`，并在新回合时按前缀 `reset_chat_desktop_sessions_with_prefix` 重置全群成员步数。
 
 ---
 
 ## 三、验证证据
 
-- `npx tsc --noEmit && npm run build`：通过（`vite build` 正常生成产物）。
-- `cargo check --manifest-path src-tauri/Cargo.toml --all-targets`：通过（0 错误）。
-- `cargo test --manifest-path src-tauri/Cargo.toml --lib`：通过（`231 passed; 0 failed; 1 ignored`）。
+- `npx tsc --noEmit`：通过（0 错误）。
+- `cargo test --manifest-path src-tauri/Cargo.toml --lib short_video_studio`：通过（`4 passed; 0 failed`）。
+- `cargo check --manifest-path src-tauri/Cargo.toml --lib`：通过（退出码 0，0 错误）。
+- `npm run build:fast`：通过（`EXIT=0`，已产出 `src-tauri/target/release-fast/multi-agent-account-manager.exe`）。
 
 ---
 
-## 四、待执行收尾
+## 四、当前风险与后续待办
 
-- [ ] 提交本次改动（含 `PROJECT_CONTEXT.md`、`SESSION_STATE.md` 及新增权限 `.toml`）并推送到 `myfork codex/local-custom`。
-- [ ] 执行 `npm run tauri -- build` 生成 `0.9.14` Windows Release 安装包。
+- 本机运行副本 `D:\GreenSoft\multi-agent-account-manager.exe` 需在关闭旧进程后由 `target/release-fast/multi-agent-account-manager.exe` 替换生效（如需包含本次群聊步数隔离修复，可再跑一次增量 `npm run build:fast`）。
+- 工作区内未跟踪的本地私有文件（`docs/muse_accounts.csv`、`docs/x-blog-mail-admin-and-oracle-deploy-20261226.md`、`.codegraph/*`、`muse-autologin-pack/`）严禁提交到任何远端仓库。

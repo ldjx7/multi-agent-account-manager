@@ -2109,7 +2109,7 @@ impl SessionManager {
 
       self.emit_snapshot(app, &snap);
       #[cfg(desktop)]
-      crate::desktop_tools::reset_chat_desktop_session(&format!("group:{group_id}"));
+      crate::desktop_tools::reset_chat_desktop_sessions_with_prefix(&format!("group:{group_id}"));
 
       match workflow_mode {
         GroupWorkflowMode::Review if dispatch_jobs.len() >= 2 => {
