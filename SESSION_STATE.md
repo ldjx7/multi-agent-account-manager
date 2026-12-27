@@ -1,8 +1,47 @@
 # 当前会话状态与断点记录 (SESSION_STATE.md)
 
-> 最后更新：2026-12-27 14:15 (+08:00)。
+> 最后更新：2026-12-27 (+08:00)。
 > 当前仓库：`e:\projects\github\multi-agent-account-manager\原作者\multi-agent-account-manager`（fork remote: `myfork` -> `git@github.com:xusofty-cyber/multi-agent-account-manager.git`，upstream: `origin`）
 > 当前分支：`codex/local-custom`（基线 `0.9.15`，前序大功能提交 `170fa40` 已推送 `myfork`）。
+
+---
+
+## 零、最新断点：Muse 7.19 协议同步（未提交）
+
+- **范围**：对照官方 `C:\Program Files\WindowsApps\Facebook.Muse_7.19.0.0_x64__8xx8rvfyw5nnt\` 同步 P0/P1 协议；**按用户要求未加 `X-Hatch-Client-Timezone` 请求头**（官方未开放中国大陆地区，加时区头会出问题）；未做 P2（TigonNoise / PrivateAuth / CVM delegation）。
+- **`src-tauri/src/protocol_muse.rs`**：
+  - 新增 `MUSE_CHAT_STREAM_CAPABILITIES`（`chat_cancel`/`delta_stream`/`custom_reactions`/`custom_reactions_facebook_thumbs_up_v1`）与 `MUSE_CHAT_SUBSCRIBE_CAPABILITIES`（追加 `voice_reply_captions`/`voice_user_live_transcript`），统一由 `muse_chat_subscribe_body()` / `muse_chat_stream_body()` 构造 `/chat/subscribe`、`/chat/stream` 请求体（全量替换原 `{"delta_stream":true}` 与 `capabilities:{}`/`["delta_stream"]`）。
+  - Noise 握手 query 增加 `app_version=HatchWindows/7.19.0.0`。
+  - `/api/hatch/token` 支持 `force_refresh`，响应兼容 `authToken`，校验 `vmId` 与请求 VM 一致，解析 `notaryTokenExpirationTs`（`parse_muse_epoch_secs`，毫秒/秒归一），缓存 TTL 不超过 notary 过期前 30s。
+  - 新增 `MuseNoiseConn::cancel_chat`（`POST /chat/cancel {session_id}` → `{cancelled}`）与 `pub async fn cancel_muse_chat`；followup watcher 三处取消检查点在 break 前 best-effort 调用 `cancel_chat`。
+  - `await_subscribe_ack` 增加 7.19 `{subscribed:false}` 判定并报错。
+- **`src-tauri/src/muse_node.rs`**：
+  - `MUSE_NODE_VERSION = "7.19.0.0"`；`enabled_permissions` 追加 `files`、`system`（未声明 `browser`/`network`/`input`/`full_disk_access`）。
+  - `client.runtime_state` 先打 7.19 路由 `POST /api/client/runtime-state`，404/405 回退 `/client/runtime-state`。
+  - `client.invoke` 解析 `device_approval_binding`；`await_device_approval` 按官方 `DeviceApprovalRoute::For`/`ApprovalBroker` 语义：`bindingEnabled` 缺省/false → 不审批直接执行；启用时 `reservation_id` 须为 GUID(`D`) 否则 `unsupported_command`+`approval_binding_unsupported`；`POST /nodes/device-approval` 开卡（`SERVICE_SENTINEL` 先、`SERVICE_DAEMON` 回退 404/405），`GET /approvals/{approval_id}` 700ms 轮询；拒绝/超时 → `permission_denied`（`hitl_denied`/`approval_unattended`）；开卡 400/401/403/404/405/422 → `unsupported_command`。
+  - 订阅流控制事件：`node.unpaired` → 标记 `server_unpaired` 并退出节点主循环；`service.notice` → 写 `MuseNodeStatus.service_notice`。
+- **`src-tauri/src/muse_auto_relogin.rs`**：
+  - 新增 7.19 原生认证 `relogin_via_hatch_native`（`https://hatch-api.meta.ai`：`/hatch/auth/start` → `/send_otp {contact_point, region}` → `/confirm_otp {otp_code, auth_state?, supports_muse_link_transparency}` → `/two_factor`；头 `Authorization: Bearer`、`X-API-Version: 1.0.0`、UA `HatchWindows/7.19.0.0`）。
+  - 旧链路 `muse.ai/api/auth/native/*` 保留为 `relogin_via_legacy_native`，仅在 hatch 链路不可用（`fallback_legacy`）时回退；`find_frl_access_token` 递归查找 `frl_access_token` 后继续 `auth.meta.com/hatch/session/bootstrap/` 换 Cookie。
+- **全量对齐追加（用户要求「请尽可能全量对齐」）**：
+  - `src-tauri/src/muse_node.rs` 对齐官方 7.19 `NodeCatalog::Register` 的电脑控制与文件/连接器子系统：
+    - 状态机：`NodeSessionState` 增加 `SESSION_IDLE_TIMEOUT=300s`、`OBSERVATION_TTL=180s`、`EVIDENCE_TTL=120s`、`MAX_ACTION_EVIDENCE=16`、按窗口最近观测记录、`ActionEvidence`/`TrashedRecord`。
+    - `computer.session` / `computer.observe` / `screen.snap` / `computer.control` 对齐官方回执（`{ok, action, state, side_effect, observed_effect, target_closed, next_observation_id, observation}`）、`view=compact|full|controls|changes|image`、`mode=retained` + `action_id`、`changes` 差异、`observation_tree`、foreground/遮挡/无响应/过期观测拒绝、浏览器窗口不传图、`image_digest`、UIA 直接 `Invoke`/`Toggle`/`Select`/`Expand`/`Collapse`/`ValuePattern`。
+    - `COMPUTER_CONTROL_ACTIONS` 29 个动作 + `actions` 批量（1–20）+ 窗口布局 + `hold_key`/`release_key`/`left_mouse_down`/`left_mouse_up`/`left_press`/`download`/`choose_file`/`save_file`。
+    - 新增/对齐注册命令（共 28 个）：`files.upload`/`files.download`/`files.restore`、`net.fetch`、`browser.navigate`、`connection.health`；官方参数别名（`from_path`/`to_path`、`old_text`/`new_text`、`paths_json`、`limit`、`recursive`）已在执行分支兼容；`shell.exec` 保留为项目私有扩展。
+    - `files.upload` / `files.download` 通过 `protocol_muse::unary_raw_with_headers` 走 Noise `/fs/upload`（multipart `file` 字段 + `path`/`create_parent`/`overwrite`）、`/fs/stat?path=`、`/fs/raw/<path>`（`Range` 分块 + 不覆盖 + 危险扩展名拒绝 + `Zone.Identifier`），Bearer token 由 `muse_gateway_auth_token` 获取；`files.restore` 按 `files.trash` 记录的回收站 `$I`/`$R` 恢复，拒绝非本节点回收项（`not_trashed_by_node`）。
+  - `src-tauri/src/protocol_muse.rs` 新增 `encrypt_noise_request_ex` / `unary_raw_with_headers`（自定义头与 content-type）、`muse_gateway_auth_token`。
+  - `src-tauri/Cargo.toml` `reqwest` 启用 `blocking`。
+- **未做（推迟/有意留空）**：
+  - `X-Hatch-Client-Timezone` 按用户要求不加；P2（TigonNoise / PrivateAuth / CVM `delegation.`）不做。
+  - 官方 4 个依赖 WinRT 应用能力的命令未注册：`camera.snap`、`location.get`、`calendar.search`、`contacts.search`（本机 Win32 节点无对应应用能力，实测 WinRT 请求挂起/拒绝）。
+  - 真实账号、真实 PC Node、真实网关 `/nodes/device-approval`、`/fs/*` 路由均未做实机联调。
+- **专家审查与二轮加固（对照官方 `Facebook.Muse_7.19.0.0` 程序集全量复核）**：
+  - 修复 **C-1**：`scroll`/`fill`/`type`/`paste` 按 `element_number` 点击时改用真实屏幕像素中心 `element_screen_center()`（不再误传 `0..1000` 归一化坐标），`click`/`move` 未命中控件时显式返回 `stale_observation`（不再静默点击窗口中心）。
+  - 修复 **C-2**：`observation_payload()` 补齐顶层 `"ok": true`；`ActionEvidence` 记录真实 `changes`，`mode=retained` 按请求返回 `compact`/`changes`。
+  - 修复 **C-3**：`open_app` 移除 `cmd /C start` 防命令注入，拦截 Shell 元字符、UNC 路径、脚本扩展名与非公网 URL。
+  - 修复 **I-1 ~ I-6 & M-1 ~ M-2**：观测/证据缓存扩容至 32 并自动串联 20 步批处理的 `next_observation_id`；补齐 `activate` 无参校验与 `focus=false`、`button=center`、`hold_key`/`release_key` 的 `chord`、`files.upload` 唯一 `uploads/<tag>-<name>`、`files.list`/`files.read` 的 `offset`/`limit` 有界流式读取与全套 `files.*` 的 `~` 展开 + 敏感凭据/回收站沙箱拦截（`check_pc_path_allowed`）；`net.fetch`/`download` 改为逐跳公网校验 + `.resolve_to_addrs()` 防 DNS Rebinding + `.no_proxy()` + `Read::take` 有界流；`direct_chat.rs` 停止生成接线 `cancel_active_muse_chat`；`muse_auto_relogin.rs` 补齐官方 7.19 `registration_state` 枚举分类与 `/hatch/auth/two_factor/send_code`；`SERVICE_DAEMON` 优先走原生 `/client/runtime-state`。
+- **验证**：`cargo check --manifest-path src-tauri/Cargo.toml --all-targets` 通过（0 error，`cancel_muse_chat` 死代码告警已消除）；`cargo test --manifest-path src-tauri/Cargo.toml --lib` **265 passed / 0 failed / 1 ignored**（新增 `audit_regressions_coords_batch20_open_app_ssrf_and_sandbox` 与 `hatch_v719_registration_states_and_two_factor_methods_parse_cleanly` 回归单测）；Critical/Important 缺陷清零。
 
 ---
 

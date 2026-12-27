@@ -3365,7 +3365,22 @@ impl SessionManager {
           .unwrap_or_else(|| key.uuid.clone())
       };
       let outcome_opt = tokio::select! {
-        _ = &mut cancel_rx => None,
+        _ = &mut cancel_rx => {
+          if effective_key.provider_id.is_muse() {
+            let cancel_proxy = effective_proxy_url.clone();
+            let cancel_cookies = effective_cookie_header.clone();
+            let cancel_thread_hint = bound_thread_url.clone();
+            tokio::spawn(async move {
+              let _ = crate::protocol_muse::cancel_active_muse_chat(
+                cancel_proxy.as_ref(),
+                &cancel_cookies,
+                cancel_thread_hint.as_deref(),
+              )
+              .await;
+            });
+          }
+          None
+        }
         res = async {
           let _channel_guard = mgr.acquire_account_protocol_channel(&key).await;
           let initial_outcome = if key.provider_id.is_hark() {
@@ -4596,7 +4611,22 @@ impl SessionManager {
       });
 
       let outcome_opt = tokio::select! {
-        _ = &mut cancel_rx => None,
+        _ = &mut cancel_rx => {
+          if key.provider_id.is_muse() {
+            let cancel_proxy = proxy_url.clone();
+            let cancel_cookies = cookie_header.clone();
+            let cancel_thread_hint = bound_thread_url.clone();
+            tokio::spawn(async move {
+              let _ = crate::protocol_muse::cancel_active_muse_chat(
+                cancel_proxy.as_ref(),
+                &cancel_cookies,
+                cancel_thread_hint.as_deref(),
+              )
+              .await;
+            });
+          }
+          None
+        }
         res = async {
           let _channel_guard = mgr.acquire_account_protocol_channel(&key).await;
           let initial_outcome = if key.provider_id.is_hark() {

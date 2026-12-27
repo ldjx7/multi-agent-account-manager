@@ -22,6 +22,12 @@ use uuid::Uuid;
 
 const MUSE_ORIGIN: &str = "https://muse.ai";
 const AUTH_META_BOOTSTRAP: &str = "https://auth.meta.com/hatch/session/bootstrap/";
+/// 7.19 官方原生认证 API 主机（`Muse.Auth.HatchAuth` 的 base URL）。
+const HATCH_API_ORIGIN: &str = "https://hatch-api.meta.ai";
+/// 7.19 官方原生请求头 `X-API-Version`。
+const HATCH_API_VERSION: &str = "1.0.0";
+/// 7.19 官方桌面端 UA 前缀（`Muse.Root`/`Muse.Auth` 中的 `HatchWindows/`）。
+const HATCH_NATIVE_UA: &str = "HatchWindows/7.19.0.0";
 const MAX_CONCURRENT_RELOGINS: usize = 2;
 
 #[derive(Debug, Clone, Copy)]
@@ -1390,27 +1396,397 @@ async fn send_with_jar(
   Ok((status, resp_headers, text, url))
 }
 
-/// Execute the full pure-HTTP Muse login flow (including optional 2FA TOTP) and return JSON Cookie array string.
-pub async fn relogin_muse_via_protocol(
+/// 7.19 原生认证请求头：`Authorization: Bearer <access_token>` + `X-API-Version: 1.0.0`。
+fn hatch_api_headers(bearer: Option<&str>) -> HeaderMap {
+  let mut h = HeaderMap::new();
+  h.insert(USER_AGENT, HeaderValue::from_static(HATCH_NATIVE_UA));
+  h.insert("Accept", HeaderValue::from_static("application/json"));
+  h.insert("Content-Type", HeaderValue::from_static("application/json"));
+  h.insert("X-API-Version", HeaderValue::from_static(HATCH_API_VERSION));
+  if let Some(tok) = bearer.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Ok(hv) = HeaderValue::from_str(&format!("Bearer {tok}")) {
+      h.insert("Authorization", hv);
+    }
+  }
+  h
+}
+
+fn snippet(text: &str, max: usize) -> String {
+  text.chars().take(max).collect()
+}
+
+/// 在任意嵌套的 JSON 中查找 `frl_access_token`（7.19 的 confirm_otp / two_factor 返回结构可能嵌套）。
+fn find_frl_access_token(v: &Value) -> Option<String> {
+  match v {
+    Value::Object(map) => {
+      if let Some(tok) = map
+        .get("frl_access_token")
+        .and_then(|x| x.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      {
+        return Some(tok.to_string());
+      }
+      map.values().find_map(find_frl_access_token)
+    }
+    Value::Array(arr) => arr.iter().find_map(find_frl_access_token),
+    _ => None,
+  }
+}
+
+/// 从 confirm_otp / two_factor 响应中提取 2FA 动态码（优先本地 TOTP 密钥，其次邮局后台 `/admin/muse`）。
+async fn resolve_native_totp_code(
+  mail: &UlifeMailClient,
+  cfg: &MuseAutoReloginConfig,
   account_uuid: &str,
   email: &str,
-  proxy_url: Option<&str>,
-  proxy_node_hint: &str,
-  cfg: &MuseAutoReloginConfig,
 ) -> Result<String, (String, String)> {
-  let client = build_relogin_http_client(proxy_url)
-    .map_err(|e| ("http_client_error".to_string(), e))?;
-  let mail = UlifeMailClient::new(cfg.clone())
-    .map_err(|e| ("mail_client_error".to_string(), e))?;
-  let mut jar = SimpleCookieJar::default();
-  let profile = select_browser_profile(account_uuid);
+  if let Some(totp_secret) = cfg.lookup_totp_secret(account_uuid, email) {
+    return generate_totp_code(totp_secret, now_unix_secs())
+      .map_err(|e| ("two_factor_secret_invalid".to_string(), e));
+  }
+  if let Some(remote_code) = mail.fetch_remote_totp_code(email).await {
+    return Ok(remote_code);
+  }
+  Err((
+    "two_factor".to_string(),
+    "账号开启了 2FA：未在本地配置 TOTP 密钥，且邮局后台 /admin/muse 未找到该邮箱的 2FA 动态码".to_string(),
+  ))
+}
+
+fn extract_two_factor_state(conf_json: &Value) -> String {
+  conf_json
+    .get("two_factor_state")
+    .or_else(|| conf_json.get("two_factor").and_then(|v| v.get("two_factor_state")))
+    .and_then(|v| v.as_str())
+    .unwrap_or("")
+    .to_string()
+}
+
+fn extract_two_factor_method(conf_json: &Value) -> (Option<String>, bool) {
+  let methods = conf_json
+    .get("two_factor_methods")
+    .or_else(|| conf_json.get("methods"))
+    .or_else(|| conf_json.get("two_factor").and_then(|v| v.get("methods")))
+    .and_then(|v| v.as_array());
+  let Some(arr) = methods else {
+    return (None, false);
+  };
+  // 优先选择免发信的 TOTP/authenticator，其次回退需要发码的 email/sms 方式。
+  let chosen = arr
+    .iter()
+    .find(|m| {
+      let mtype = m
+        .get("type")
+        .or_else(|| m.get("method_type"))
+        .or_else(|| m.get("kind"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+      mtype.contains("totp") || mtype.contains("auth")
+    })
+    .or_else(|| arr.first());
+  let Some(m) = chosen else {
+    return (None, false);
+  };
+  let id = m
+    .get("method_id")
+    .or_else(|| m.get("id"))
+    .and_then(|v| v.as_str())
+    .map(str::to_string);
+  let requires_send = m
+    .get("requires_code_send")
+    .or_else(|| m.get("requiresCodeSend"))
+    .and_then(|v| v.as_bool())
+    .unwrap_or(false);
+  (id, requires_send)
+}
+
+fn extract_two_factor_method_id(conf_json: &Value) -> Option<String> {
+  extract_two_factor_method(conf_json).0
+}
+
+/// 对照官方 `Muse.Auth.dll` 的 `registration_state` 枚举分类未完成登录态，避免穿透到空 Cookie bootstrap。
+fn classify_unusable_registration_state(conf_json: &Value) -> Option<(String, String)> {
+  let reg_state = conf_json
+    .get("registration_state")
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .unwrap_or("");
+  match reg_state {
+    "checkpoint_required" => {
+      let url = conf_json
+        .get("checkpoint_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+      Some((
+        "checkpoint".to_string(),
+        if url.is_empty() {
+          "账号触发安全检查 (checkpoint_required)".to_string()
+        } else {
+          format!("账号触发安全检查 (checkpoint_required: {url})")
+        },
+      ))
+    }
+    "account_selection_required" => Some((
+      "account_selection_required".to_string(),
+      "该邮箱关联了多个账号，需要手动选择 (account_selection_required)".to_string(),
+    )),
+    "reactivation_required" => Some((
+      "reactivation_required".to_string(),
+      "账号处于待注销/停用期，需确认重新激活 (reactivation_required)".to_string(),
+    )),
+    "completion_required"
+    | "ntp_upsell"
+    | "proceed_to_completion"
+    | "name_completion"
+    | "requires_birthday" => Some((
+      "needs_completion".to_string(),
+      format!("账号处于未完成注册状态 ({reg_state})"),
+    )),
+    _ => None,
+  }
+}
+
+/// 7.19 原生认证链路（`hatch-api.meta.ai`，对应 `Muse.Auth.HatchAuthAPI`）：
+///   POST /hatch/auth/start       -> {access_token, id_for_aymh}
+///   POST /hatch/auth/send_otp    (Bearer) {contact_point, region} -> {auth_state, ...}
+///   POST /hatch/auth/confirm_otp (Bearer) {auth_state, otp_code}  -> {frl_access_token, ...}
+///   POST /hatch/auth/two_factor  (Bearer) {two_factor_state, method_id, code}
+/// 在真正发出验证码邮件之前失败时返回 `("fallback_legacy", detail)`，由调用方回退旧链路。
+async fn relogin_via_hatch_native(
+  client: &reqwest::Client,
+  mail: &UlifeMailClient,
+  jar: &mut SimpleCookieJar,
+  account_uuid: &str,
+  email: &str,
+  region: &str,
+  cfg: &MuseAutoReloginConfig,
+) -> Result<Value, (String, String)> {
+  // 1. start：创建原生认证会话，拿到 abra access_token
+  let (st_start, _, txt_start, _) = send_with_jar(
+    client,
+    jar,
+    reqwest::Method::POST,
+    &format!("{HATCH_API_ORIGIN}/hatch/auth/start"),
+    hatch_api_headers(None),
+    Some(b"{}".to_vec()),
+  )
+  .await
+  .map_err(|e| ("fallback_legacy".to_string(), format!("hatch/auth/start 请求失败: {e}")))?;
+  if !st_start.is_success() {
+    return Err((
+      "fallback_legacy".to_string(),
+      format!("hatch/auth/start HTTP {}: {}", st_start.as_u16(), snippet(&txt_start, 200)),
+    ));
+  }
+  let start_json: Value = serde_json::from_str(&txt_start)
+    .map_err(|e| ("fallback_legacy".to_string(), format!("hatch/auth/start 响应非 JSON: {e}")))?;
+  let Some(access_token) = start_json
+    .get("access_token")
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToString::to_string)
+  else {
+    return Err((
+      "fallback_legacy".to_string(),
+      format!("hatch/auth/start 未返回 access_token: {}", snippet(&txt_start, 200)),
+    ));
+  };
+  let auth_headers = hatch_api_headers(Some(&access_token));
+
+  // 2. 先快照邮箱 UID，再 send_otp
+  let mail_channel = mail.resolve_channel(email).await;
+  let mut checked_uids = mail.snapshot_uids(&mail_channel).await;
+  let send_body = serde_json::to_vec(&json!({
+    "contact_point": email,
+    "region": region,
+  }))
+  .unwrap_or_default();
+  let (st_otp, _, txt_otp, _) = send_with_jar(
+    client,
+    jar,
+    reqwest::Method::POST,
+    &format!("{HATCH_API_ORIGIN}/hatch/auth/send_otp"),
+    auth_headers.clone(),
+    Some(send_body),
+  )
+  .await
+  .map_err(|e| ("send_otp_error".to_string(), e))?;
+  if matches!(st_otp.as_u16(), 400 | 404 | 405) {
+    // 请求体 schema 不匹配或接口形态已变更 → 回退旧链路
+    return Err((
+      "fallback_legacy".to_string(),
+      format!("hatch/auth/send_otp HTTP {}: {}", st_otp.as_u16(), snippet(&txt_otp, 200)),
+    ));
+  }
+  if st_otp.as_u16() == 401 || st_otp.as_u16() == 403 {
+    return Err(("checkpoint".to_string(), snippet(&txt_otp, 240)));
+  }
+  if !st_otp.is_success() {
+    return Err((
+      format!("send_otp_http_{}", st_otp.as_u16()),
+      snippet(&txt_otp, 240),
+    ));
+  }
+  let otp_json: Value = serde_json::from_str(&txt_otp).unwrap_or(Value::Null);
+  let auth_state = otp_json
+    .get("auth_state")
+    .and_then(|v| v.as_str())
+    .unwrap_or("")
+    .to_string();
+
+  // 3 & 4. 轮询邮箱拿 OTP → confirm_otp
+  let otp_deadline = Instant::now() + Duration::from_secs(cfg.otp_timeout_secs);
+  let mut conf_json = Value::Null;
+  let mut confirmed = false;
+  for confirm_try in 0..2 {
+    let Some((otp_code, _matched_uid)) = mail
+      .wait_for_otp(email, &mail_channel, &mut checked_uids, otp_deadline)
+      .await
+    else {
+      return Err((
+        "otp_timeout".to_string(),
+        format!("{}s 内未收到验证码邮件", cfg.otp_timeout_secs),
+      ));
+    };
+    let mut confirm_payload = json!({
+      "otp_code": otp_code,
+      "supports_muse_link_transparency": true,
+    });
+    if !auth_state.is_empty() {
+      confirm_payload["auth_state"] = json!(auth_state);
+    }
+    let confirm_body = serde_json::to_vec(&confirm_payload).unwrap_or_default();
+    let (st_conf, _, txt_conf, _) = send_with_jar(
+      client,
+      jar,
+      reqwest::Method::POST,
+      &format!("{HATCH_API_ORIGIN}/hatch/auth/confirm_otp"),
+      auth_headers.clone(),
+      Some(confirm_body),
+    )
+    .await
+    .map_err(|e| ("confirm_otp_error".to_string(), e))?;
+    if st_conf.as_u16() == 400 {
+      if confirm_try == 0 && Instant::now() + Duration::from_secs(4) < otp_deadline {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        continue;
+      }
+      return Err(("invalid_code".to_string(), snippet(&txt_conf, 240)));
+    }
+    if st_conf.as_u16() == 401 || st_conf.as_u16() == 403 {
+      return Err(("checkpoint".to_string(), snippet(&txt_conf, 240)));
+    }
+    if !st_conf.is_success() {
+      return Err((
+        format!("confirm_otp_http_{}", st_conf.as_u16()),
+        snippet(&txt_conf, 240),
+      ));
+    }
+    conf_json = serde_json::from_str(&txt_conf).unwrap_or(Value::Null);
+    confirmed = true;
+    break;
+  }
+  if !confirmed {
+    return Err(("invalid_code".to_string(), "验证码校验未通过".to_string()));
+  }
+
+  // 5. 2FA（TOTP / 需先发码的邮箱动态码）
+  let reg_state = conf_json
+    .get("registration_state")
+    .and_then(|v| v.as_str())
+    .unwrap_or("");
+  if reg_state == "two_factor_required" {
+    let two_factor_state = extract_two_factor_state(&conf_json);
+    let (method_id, requires_send) = extract_two_factor_method(&conf_json);
+    let totp_code = if requires_send && cfg.lookup_totp_secret(account_uuid, email).is_none() {
+      let mut send_2fa_payload = json!({});
+      if !two_factor_state.is_empty() {
+        send_2fa_payload["two_factor_state"] = json!(two_factor_state);
+      }
+      if let Some(ref mid) = method_id {
+        send_2fa_payload["method_id"] = json!(mid);
+      }
+      let (st_send2, _, txt_send2, _) = send_with_jar(
+        client,
+        jar,
+        reqwest::Method::POST,
+        &format!("{HATCH_API_ORIGIN}/hatch/auth/two_factor/send_code"),
+        auth_headers.clone(),
+        Some(serde_json::to_vec(&send_2fa_payload).unwrap_or_default()),
+      )
+      .await
+      .map_err(|e| ("two_factor_send_error".to_string(), e))?;
+      if !st_send2.is_success() {
+        return Err((
+          format!("two_factor_send_http_{}", st_send2.as_u16()),
+          snippet(&txt_send2, 240),
+        ));
+      }
+      let tf_deadline = Instant::now() + Duration::from_secs(cfg.otp_timeout_secs);
+      mail
+        .wait_for_otp(email, &mail_channel, &mut checked_uids, tf_deadline)
+        .await
+        .map(|(code, _)| code)
+        .ok_or_else(|| {
+          (
+            "two_factor_timeout".to_string(),
+            format!("{}s 内未收到 2FA 验证码邮件", cfg.otp_timeout_secs),
+          )
+        })?
+    } else {
+      resolve_native_totp_code(mail, cfg, account_uuid, email).await?
+    };
+    let mut tf_payload = json!({ "code": totp_code });
+    if !two_factor_state.is_empty() {
+      tf_payload["two_factor_state"] = json!(two_factor_state);
+    }
+    if let Some(mid) = method_id {
+      tf_payload["method_id"] = json!(mid);
+    }
+    let tf_body = serde_json::to_vec(&tf_payload).unwrap_or_default();
+    let (st_tf, _, txt_tf, _) = send_with_jar(
+      client,
+      jar,
+      reqwest::Method::POST,
+      &format!("{HATCH_API_ORIGIN}/hatch/auth/two_factor"),
+      auth_headers,
+      Some(tf_body),
+    )
+    .await
+    .map_err(|e| ("two_factor_error".to_string(), e))?;
+    if !st_tf.is_success() {
+      return Err((
+        format!("two_factor_http_{}", st_tf.as_u16()),
+        snippet(&txt_tf, 240),
+      ));
+    }
+    conf_json = serde_json::from_str(&txt_tf).unwrap_or(Value::Null);
+  }
+  Ok(conf_json)
+}
+
+/// 旧版（≤7.18 Web 端）认证链路：`muse.ai/api/auth/native/{restart,send-otp,confirm-otp,two-factor}`。
+/// 保留为 7.19 原生认证不可用时的回退分支。
+#[allow(clippy::too_many_arguments)]
+async fn relogin_via_legacy_native(
+  client: &reqwest::Client,
+  mail: &UlifeMailClient,
+  jar: &mut SimpleCookieJar,
+  profile: BrowserProfile,
+  account_uuid: &str,
+  email: &str,
+  region: &str,
+  cfg: &MuseAutoReloginConfig,
+) -> Result<Value, (String, String)> {
   let waterfall_id = Uuid::new_v4().to_string();
-  let region = region_from_hint(proxy_node_hint);
 
   // 1. Warm up base cookies
   let _ = send_with_jar(
-    &client,
-    &mut jar,
+    client,
+    jar,
     reqwest::Method::GET,
     &format!("{MUSE_ORIGIN}/"),
     nav_headers(profile, "none"),
@@ -1418,8 +1794,8 @@ pub async fn relogin_muse_via_protocol(
   )
   .await;
   let _ = send_with_jar(
-    &client,
-    &mut jar,
+    client,
+    jar,
     reqwest::Method::GET,
     &format!("{MUSE_ORIGIN}/api/consent/status"),
     base_muse_headers(profile),
@@ -1434,8 +1810,8 @@ pub async fn relogin_muse_via_protocol(
     restart_headers.insert("X-Hatch-Waterfall-Id", hv);
   }
   let (st_restart, _, txt_restart, _) = send_with_jar(
-    &client,
-    &mut jar,
+    client,
+    jar,
     reqwest::Method::POST,
     &format!("{MUSE_ORIGIN}/api/auth/native/restart"),
     restart_headers,
@@ -1447,7 +1823,7 @@ pub async fn relogin_muse_via_protocol(
   if !st_restart.is_success() {
     return Err((
       format!("restart_http_{}", st_restart.as_u16()),
-      txt_restart.chars().take(240).collect(),
+      snippet(&txt_restart, 240),
     ));
   }
   let restart_json: Value = serde_json::from_str(&txt_restart).unwrap_or(Value::Null);
@@ -1457,10 +1833,7 @@ pub async fn relogin_muse_via_protocol(
     .unwrap_or("")
     .to_string();
   if csrf_token.is_empty() {
-    return Err((
-      "missing_csrf".to_string(),
-      txt_restart.chars().take(240).collect(),
-    ));
+    return Err(("missing_csrf".to_string(), snippet(&txt_restart, 240)));
   }
 
   let mut native_headers = base_muse_headers(profile);
@@ -1476,7 +1849,7 @@ pub async fn relogin_muse_via_protocol(
     HeaderValue::from_static("login_home"),
   );
 
-  // 3. Resolve mailbox channel (/admin/mail for QQ/163/etc., or /admin/mailboxes for ulife.vip), snapshot UIDs, then send OTP
+  // 3. Resolve mailbox channel, snapshot UIDs, then send OTP
   let mail_channel = mail.resolve_channel(email).await;
   let mut checked_uids = mail.snapshot_uids(&mail_channel).await;
   let send_body = serde_json::to_vec(&json!({
@@ -1485,8 +1858,8 @@ pub async fn relogin_muse_via_protocol(
   }))
   .unwrap_or_default();
   let (st_otp, _, txt_otp, _) = send_with_jar(
-    &client,
-    &mut jar,
+    client,
+    jar,
     reqwest::Method::POST,
     &format!("{MUSE_ORIGIN}/api/auth/native/send-otp"),
     native_headers.clone(),
@@ -1496,12 +1869,12 @@ pub async fn relogin_muse_via_protocol(
   .map_err(|e| ("send_otp_error".to_string(), e))?;
 
   if st_otp.as_u16() == 403 {
-    return Err(("checkpoint".to_string(), txt_otp.chars().take(240).collect()));
+    return Err(("checkpoint".to_string(), snippet(&txt_otp, 240)));
   }
   if !st_otp.is_success() {
     return Err((
       format!("send_otp_http_{}", st_otp.as_u16()),
-      txt_otp.chars().take(240).collect(),
+      snippet(&txt_otp, 240),
     ));
   }
 
@@ -1529,8 +1902,8 @@ pub async fn relogin_muse_via_protocol(
     }))
     .unwrap_or_default();
     let (st_conf, _, txt_conf, _) = send_with_jar(
-      &client,
-      &mut jar,
+      client,
+      jar,
       reqwest::Method::POST,
       &format!("{MUSE_ORIGIN}/api/auth/native/confirm-otp"),
       native_headers.clone(),
@@ -1544,15 +1917,15 @@ pub async fn relogin_muse_via_protocol(
         tokio::time::sleep(Duration::from_millis(1200)).await;
         continue;
       }
-      return Err(("invalid_code".to_string(), txt_conf.chars().take(240).collect()));
+      return Err(("invalid_code".to_string(), snippet(&txt_conf, 240)));
     }
     if st_conf.as_u16() == 403 {
-      return Err(("checkpoint".to_string(), txt_conf.chars().take(240).collect()));
+      return Err(("checkpoint".to_string(), snippet(&txt_conf, 240)));
     }
     if !st_conf.is_success() {
       return Err((
         format!("confirm_otp_http_{}", st_conf.as_u16()),
-        txt_conf.chars().take(240).collect(),
+        snippet(&txt_conf, 240),
       ));
     }
     conf_json = serde_json::from_str(&txt_conf).unwrap_or(Value::Null);
@@ -1562,61 +1935,15 @@ pub async fn relogin_muse_via_protocol(
   if !confirmed {
     return Err(("invalid_code".to_string(), "验证码校验未通过".to_string()));
   }
+
   let reg_state = conf_json
     .get("registration_state")
     .and_then(|v| v.as_str())
     .unwrap_or("");
-  if matches!(reg_state, "completion_required" | "ntp_upsell") {
-    return Err((
-      "needs_completion".to_string(),
-      format!("账号处于未完成注册状态 ({reg_state})"),
-    ));
-  }
   if reg_state == "two_factor_required" {
-    let totp_code = if let Some(totp_secret) = cfg.lookup_totp_secret(account_uuid, email) {
-      generate_totp_code(totp_secret, now_unix_secs())
-        .map_err(|e| ("two_factor_secret_invalid".to_string(), e))?
-    } else if let Some(remote_code) = mail.fetch_remote_totp_code(email).await {
-      remote_code
-    } else {
-      return Err((
-        "two_factor".to_string(),
-        "账号开启了 2FA：未在本地配置 TOTP 密钥，且邮局后台 /admin/muse 未找到该邮箱的 2FA 动态码"
-          .to_string(),
-      ));
-    };
-
-    let two_factor_state = conf_json
-      .get("two_factor_state")
-      .or_else(|| conf_json.get("two_factor").and_then(|v| v.get("two_factor_state")))
-      .and_then(|v| v.as_str())
-      .unwrap_or("")
-      .to_string();
-
-    let method_id = conf_json
-      .get("two_factor_methods")
-      .or_else(|| conf_json.get("methods"))
-      .or_else(|| conf_json.get("two_factor").and_then(|v| v.get("methods")))
-      .and_then(|v| v.as_array())
-      .and_then(|arr| {
-        arr.iter().find_map(|m| {
-          let mtype = m
-            .get("type")
-            .or_else(|| m.get("method_type"))
-            .or_else(|| m.get("kind"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-          if mtype.contains("totp") || mtype.contains("auth") || mtype.is_empty() {
-            m.get("method_id")
-              .or_else(|| m.get("id"))
-              .and_then(|v| v.as_str())
-              .map(str::to_string)
-          } else {
-            None
-          }
-        })
-      });
+    let totp_code = resolve_native_totp_code(mail, cfg, account_uuid, email).await?;
+    let two_factor_state = extract_two_factor_state(&conf_json);
+    let method_id = extract_two_factor_method_id(&conf_json);
 
     let mut tf_payload = json!({
       "code": totp_code,
@@ -1632,8 +1959,8 @@ pub async fn relogin_muse_via_protocol(
 
     let tf_body = serde_json::to_vec(&tf_payload).unwrap_or_default();
     let (st_tf, _, txt_tf, _) = send_with_jar(
-      &client,
-      &mut jar,
+      client,
+      jar,
       reqwest::Method::POST,
       &format!("{MUSE_ORIGIN}/api/auth/native/two-factor"),
       native_headers,
@@ -1645,19 +1972,66 @@ pub async fn relogin_muse_via_protocol(
     if !st_tf.is_success() {
       return Err((
         format!("two_factor_http_{}", st_tf.as_u16()),
-        txt_tf.chars().take(240).collect(),
+        snippet(&txt_tf, 240),
       ));
     }
     conf_json = serde_json::from_str(&txt_tf).unwrap_or(Value::Null);
   }
+  Ok(conf_json)
+}
+
+/// Execute the full pure-HTTP Muse login flow (including optional 2FA TOTP) and return JSON Cookie array string.
+pub async fn relogin_muse_via_protocol(
+  account_uuid: &str,
+  email: &str,
+  proxy_url: Option<&str>,
+  proxy_node_hint: &str,
+  cfg: &MuseAutoReloginConfig,
+) -> Result<String, (String, String)> {
+  let client = build_relogin_http_client(proxy_url)
+    .map_err(|e| ("http_client_error".to_string(), e))?;
+  let mail = UlifeMailClient::new(cfg.clone())
+    .map_err(|e| ("mail_client_error".to_string(), e))?;
+  let mut jar = SimpleCookieJar::default();
+  let profile = select_browser_profile(account_uuid);
+  let region = region_from_hint(proxy_node_hint);
+
+  // 1-5. 优先 7.19 原生认证（hatch-api.meta.ai /hatch/auth/*）；接口形态不匹配时回退旧 muse.ai /api/auth/native/*
+  let conf_json = match relogin_via_hatch_native(
+    &client,
+    &mail,
+    &mut jar,
+    account_uuid,
+    email,
+    region,
+    cfg,
+  )
+  .await
+  {
+    Ok(v) => v,
+    Err((code, detail)) if code == "fallback_legacy" => {
+      eprintln!("[muse-relogin] 7.19 原生认证不可用，回退旧认证链路: {detail}");
+      relogin_via_legacy_native(
+        &client,
+        &mail,
+        &mut jar,
+        profile,
+        account_uuid,
+        email,
+        region,
+        cfg,
+      )
+      .await?
+    }
+    Err(e) => return Err(e),
+  };
+
+  if let Some(unusable) = classify_unusable_registration_state(&conf_json) {
+    return Err(unusable);
+  }
 
   // 6. Cross-site bootstrap on auth.meta.com, following redirects manually to capture every Set-Cookie
-  if let Some(frl_token) = conf_json
-    .get("auth_meta_session")
-    .and_then(|v| v.get("frl_access_token"))
-    .and_then(|v| v.as_str())
-    .filter(|s| !s.is_empty())
-  {
+  if let Some(frl_token) = find_frl_access_token(&conf_json) {
     let form_body = format!(
       "frl_access_token={}",
       url::form_urlencoded::byte_serialize(frl_token.as_bytes()).collect::<String>()
@@ -1710,7 +2084,7 @@ pub async fn relogin_muse_via_protocol(
     if cur_st.as_u16() >= 400 {
       return Err((
         format!("bootstrap_http_{}", cur_st.as_u16()),
-        cur_txt.chars().take(240).collect(),
+        snippet(&cur_txt, 240),
       ));
     }
   }
@@ -1739,7 +2113,7 @@ pub async fn relogin_muse_via_protocol(
       format!(
         "HTTP {} {}",
         st_chk.as_u16(),
-        txt_chk.chars().take(200).collect::<String>()
+        snippet(&txt_chk, 200)
       ),
     ));
   }
@@ -1825,5 +2199,38 @@ mod tests {
     let p2 = select_browser_profile("acct-a");
     assert_eq!(p1.ua, p2.ua);
     assert!(base_muse_headers(p1).contains_key("sec-fetch-site"));
+  }
+
+  #[test]
+  fn hatch_v719_registration_states_and_two_factor_methods_parse_cleanly() {
+    let cp = json!({ "registration_state": "checkpoint_required", "checkpoint_url": "https://meta.ai/cp" });
+    assert_eq!(classify_unusable_registration_state(&cp).unwrap().0, "checkpoint");
+
+    let sel = json!({ "registration_state": "account_selection_required" });
+    assert_eq!(classify_unusable_registration_state(&sel).unwrap().0, "account_selection_required");
+
+    let react = json!({ "registration_state": "reactivation_required" });
+    assert_eq!(classify_unusable_registration_state(&react).unwrap().0, "reactivation_required");
+
+    let bday = json!({ "registration_state": "requires_birthday" });
+    assert_eq!(classify_unusable_registration_state(&bday).unwrap().0, "needs_completion");
+
+    let ok = json!({ "registration_state": "complete", "frl_access_token": "tok" });
+    assert!(classify_unusable_registration_state(&ok).is_none());
+
+    let tf_mail = json!({
+      "two_factor_methods": [
+        { "method_id": "email_1", "method_type": "email", "requires_code_send": true }
+      ]
+    });
+    assert_eq!(extract_two_factor_method(&tf_mail), (Some("email_1".to_string()), true));
+
+    let tf_mixed = json!({
+      "two_factor_methods": [
+        { "method_id": "email_1", "method_type": "email", "requires_code_send": true },
+        { "method_id": "totp_1", "method_type": "totp", "requires_code_send": false }
+      ]
+    });
+    assert_eq!(extract_two_factor_method(&tf_mixed), (Some("totp_1".to_string()), false));
   }
 }

@@ -54,6 +54,7 @@
 - **2026-12 跟随上游 + 本地分支**：以 merge 方式同步上游 `origin/main`，本地个性化开发统一在 `codex/local-custom` 分支进行，只推送到个人 fork `myfork`，禁止推送到上游 `origin`。
 - **2026-12 本地设置存 localStorage / 本机独立 JSON**：保活停留秒数、锁定密码与自动锁定时间存 `localStorage`；Muse 自动重登邮局凭据存 `<app_data_dir>/muse-auto-relogin.json`，不进入云同步。
 - **2026-12 快速构建 Profile**：在 `src-tauri/Cargo.toml` 保留正式 `[profile.release]`，并新增 `[profile.release-fast]`（`opt-level=2`、`lto="thin"`、`incremental=true`）配合 `npm run build:fast` 缩短日常打包时间。
+- **2026-12 Muse 7.19 协议基线**：`protocol_muse.rs`（chat 能力数组、`app_version=HatchWindows/7.19.0.0`、`/chat/cancel`、`/api/hatch/token` force_refresh 与 notary 过期、`unary_raw_with_headers` + `muse_gateway_auth_token` 支撑 `/fs/*`）、`muse_node.rs`（节点版本 `7.19.0.0`、`files`/`system` 权限、`/api/client/runtime-state`、设备审批 `device_approval_binding`、`node.unpaired`/`service.notice`、7.19 computer-use 状态机与 29 动作回执、`files.upload/download/restore` + `net.fetch`/`browser.navigate`/`connection.health` 共 28 个注册命令）、`muse_auto_relogin.rs`（`hatch-api.meta.ai/hatch/auth/*` 原生认证 + 旧链路回退）对齐官方 7.19；**不发送 `X-Hatch-Client-Timezone`**（官方未开放中国大陆地区）；TigonNoise/PrivateAuth/CVM 属 P2 不做；`camera.snap`/`location.get`/`calendar.search`/`contacts.search` 依赖 WinRT 应用能力，_win32 节点未注册；`shell.exec` 保留为项目私有扩展。
 
 ---
 
