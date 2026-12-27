@@ -3798,6 +3798,7 @@ impl SessionManager {
   ) -> Vec<crate::group_orchestrator::CommanderWorker> {
       let group = &locked.store.group_chats[group_index];
       let eligible = Self::collect_group_eligible_members_locked(locked, group_index);
+      let now = now_ms();
       let mut workers = Vec::new();
       for (wk, walias) in &eligible {
         if wk == commander_key {
@@ -3807,12 +3808,77 @@ impl SessionManager {
         let provider_short = Self::channel_display_label_locked(locked, &wk.provider_id);
         let display_tag =
           Self::format_disambiguated_member_mention_token(wk, walias, &eligible);
-        let role_desc = group
-          .member_roles
-          .iter()
-          .find(|mr| mr.member == *wk)
+        let role_rec = group.member_roles.iter().find(|mr| mr.member == *wk);
+        let role_desc = role_rec
           .map(|mr| mr.role.trim().to_string())
           .filter(|r| !r.is_empty());
+        let note_hint = role_rec
+          .map(|mr| mr.work_note.trim().to_string())
+          .filter(|s| !s.is_empty());
+
+        let (quota_remaining_pct, quota_depleted, video_cooldown) = if wk.provider_id.is_external() {
+          (None, false, false)
+        } else if let Some(acc) = Self::find_group_member_account_locked(locked, wk) {
+          let q = evaluate_account_quota(acc);
+          let rem = if acc.quota_percent.is_some()
+            || acc.quota_detail.as_ref().is_some_and(|d| d.plan_used_percent.is_some())
+          {
+            Some(100u8.saturating_sub(q.effective_used_pct))
+          } else {
+            None
+          };
+          let vcool = acc.video_quota_cooldown_until_ms.is_some_and(|until| until > now);
+          (rem, q.depleted, vcool)
+        } else {
+          (None, false, false)
+        };
+
+        #[cfg(desktop)]
+        let in_flight = locked
+          .in_flight_group_members
+          .get(wk)
+          .copied()
+          .unwrap_or(0)
+          > 0;
+        #[cfg(not(desktop))]
+        let in_flight = false;
+
+        let has_working = group.messages.iter().any(|m| {
+          m.sender.as_ref() == Some(wk)
+            && matches!(m.status, GroupReplyStatus::Sending | GroupReplyStatus::Streaming)
+        });
+        let has_queued = group.messages.iter().any(|m| {
+          m.sender.as_ref() == Some(wk) && m.status == GroupReplyStatus::Queued
+        });
+        let msg_busy = has_working || has_queued;
+        let activity_state = if has_working || in_flight {
+          "working".to_string()
+        } else if has_queued {
+          "thinking".to_string()
+        } else {
+          "idle".to_string()
+        };
+        let completed_cards = group
+          .task_cards
+          .iter()
+          .filter(|c| c.status == GroupTaskCardStatus::Done && c.current_owner.as_ref() == Some(wk))
+          .count();
+        let completed_msgs = group
+          .messages
+          .iter()
+          .filter(|m| {
+            m.role == "assistant"
+              && m.status == GroupReplyStatus::Done
+              && m.sender.as_ref() == Some(wk)
+              && m.task.as_ref().is_some_and(|t| t.kind == GroupTaskKind::CommanderWorker)
+          })
+          .count();
+        let completed_count = completed_cards.max(completed_msgs);
+        let in_cooldown = locked
+          .account_cooldown_until_ms
+          .get(wk)
+          .is_some_and(|&until| until > now);
+
         workers.push(crate::group_orchestrator::CommanderWorker {
           key: wk.clone(),
           slot,
@@ -3820,9 +3886,38 @@ impl SessionManager {
           provider_short,
           display_tag,
           role: role_desc,
+          status: crate::group_orchestrator::CommanderWorkerStatus {
+            quota_remaining_pct,
+            quota_depleted,
+            busy: in_flight || msg_busy,
+            in_cooldown,
+            video_cooldown,
+            note_hint,
+            completed_count,
+            activity_state,
+          },
         });
       }
       workers
+  }
+
+  pub(super) fn active_group_ledger_topics_locked(group: &GroupChatRecord) -> Vec<String> {
+    group
+      .task_cards
+      .iter()
+      .filter(|c| matches!(c.status, GroupTaskCardStatus::Todo | GroupTaskCardStatus::InProgress))
+      .rev()
+      .take(12)
+      .map(|c| {
+        let owner = c.current_owner_name.trim();
+        if owner.is_empty() {
+          c.title.trim().to_string()
+        } else {
+          format!("{}（负责：{}）", c.title.trim(), owner)
+        }
+      })
+      .filter(|s| !s.is_empty())
+      .collect()
   }
 
   #[allow(clippy::too_many_arguments)]
@@ -3849,7 +3944,7 @@ impl SessionManager {
     };
     let Ok(_run_guard) = run_lock.try_lock() else { return };
     let stop_ver = self.group_stop_version(&group_id);
-    let (max_rounds, commander_alias, workers, saved_instruction) = {
+    let (max_rounds, commander_alias, workers, saved_instruction, active_ledger_topics) = {
       let mut locked = self.inner.lock().await;
       let Some(group_index) = locked.store.group_chats.iter().position(|group| group.id == group_id)
       else {
@@ -3859,6 +3954,8 @@ impl SessionManager {
       let commander_alias = Self::resolve_member_alias_locked(&locked, &commander_key)
         .unwrap_or_else(|| "指挥官".to_string());
       let workers = Self::commander_workers(&locked, group_index, &commander_key);
+      let active_ledger_topics =
+        Self::active_group_ledger_topics_locked(&locked.store.group_chats[group_index]);
       let Some(task) = locked.store.group_chats[group_index].messages.iter_mut()
         .find(|message| message.id == initial_cmd_msg_id)
         .and_then(|message| message.task.as_mut())
@@ -3869,16 +3966,20 @@ impl SessionManager {
       if task.kind == GroupTaskKind::CommanderPlan && task.instruction.is_none() {
         task.await_dispatch = commander_key.provider_id.is_dot() && !workers.is_empty();
       }
-      (max_rounds, commander_alias, workers, task.instruction.clone())
+      (max_rounds, commander_alias, workers, task.instruction.clone(), active_ledger_topics)
     };
 
-    let init_stage = saved_instruction.unwrap_or_else(|| crate::group_orchestrator::build_commander_system_instruction(
-      1,
-      max_rounds,
-      &raw_user_content,
-      &workers,
-      commander_key.provider_id.is_hark(),
-    ));
+    let init_stage = saved_instruction.unwrap_or_else(|| {
+      crate::group_orchestrator::build_commander_system_instruction_with_ledger(
+        1,
+        max_rounds,
+        &raw_user_content,
+        &workers,
+        &active_ledger_topics,
+        commander_key.provider_id.is_hark(),
+      )
+    });
+    let is_recovered = recovered_reply.is_some();
     let (actual_cmd_key, first_reply, start_round) = if let Some((reply, completed_round)) = recovered_reply {
       (commander_key, reply, completed_round + 1)
     } else {
@@ -3914,6 +4015,97 @@ impl SessionManager {
     let mut pending_plan =
       crate::group_orchestrator::parse_commander_plan(&first_reply, &workers, &actual_cmd_key);
 
+    // Auto format-repair: if commander clearly intended to delegate but missed syntax, do 1 fast repair turn.
+    if !is_recovered
+      && self.group_stop_version(&group_id) == stop_ver
+      && matches!(pending_plan, crate::group_orchestrator::CommanderPlan::FinalAnswer(_))
+      && crate::group_orchestrator::reply_suggests_unparsed_dispatch(&first_reply, &workers)
+    {
+      let repair_inst = crate::group_orchestrator::build_commander_format_repair_instruction(
+        &workers,
+        actual_cmd_key.provider_id.is_hark(),
+      );
+      let repair_msg_id_opt = {
+        let mut locked = self.inner.lock().await;
+        if let Some(g_idx) = locked.store.group_chats.iter().position(|g| g.id == group_id) {
+          let rid = Uuid::new_v4().hyphenated().to_string();
+          let mut rtask = GroupReplyTask::new(&user_msg_id, &raw_user_content, GroupTaskKind::CommanderPlan);
+          rtask.instruction = Some(repair_inst.clone());
+          rtask.commander_round_limit = Some(max_rounds);
+          rtask.await_dispatch = actual_cmd_key.provider_id.is_dot();
+          locked.store.group_chats[g_idx].messages.push(GroupChatMessage {
+            id: rid.clone(),
+            role: "assistant".to_string(),
+            sender: Some(actual_cmd_key.clone()),
+            sender_name: commander_alias.clone(),
+            content: String::new(),
+            created_at_ms: now_ms(),
+            status: GroupReplyStatus::Queued,
+            targets: Vec::new(),
+            error: None,
+            stage_label: Some("派单格式修正".to_string()),
+            hop_depth: 0,
+            auto_routed_channel: None,
+            media: Vec::new(),
+            pending_approval: None,
+            remote_id: None,
+            note_actions: Vec::new(),
+            reply_to_id: Some(initial_cmd_msg_id.clone()),
+            task: Some(Box::new(rtask)),
+          });
+          if locked.persist_metadata().is_ok() {
+            self.emit_snapshot(&app, &Self::snapshot_from_locked(&locked));
+            Some(rid)
+          } else {
+            locked.store.group_chats[g_idx].messages.pop();
+            None
+          }
+        } else {
+          None
+        }
+      };
+      if let Some(repair_msg_id) = repair_msg_id_opt {
+        if let Some((_, repair_reply)) = Box::pin(self.run_group_member_turn_with_failover(
+          &app,
+          &group_id,
+          &actual_cmd_key,
+          &repair_msg_id,
+          &user_msg_id,
+          &raw_user_content,
+          Some(&repair_inst),
+          None,
+          None,
+          0,
+          None,
+        ))
+        .await
+        {
+          if actual_cmd_key.provider_id.is_hark() {
+            let display_repair =
+              crate::group_orchestrator::replace_slot_mentions_for_display(&repair_reply, &workers);
+            if display_repair != repair_reply {
+              self
+                .update_group_message_state(
+                  &app,
+                  &group_id,
+                  &repair_msg_id,
+                  GroupReplyStatus::Done,
+                  Some(display_repair),
+                  Some(None),
+                  true,
+                )
+                .await;
+            }
+          }
+          let repaired_plan =
+            crate::group_orchestrator::parse_commander_plan(&repair_reply, &workers, &actual_cmd_key);
+          if matches!(repaired_plan, crate::group_orchestrator::CommanderPlan::Dispatch { .. }) {
+            pending_plan = repaired_plan;
+          }
+        }
+      }
+    }
+
     for round in start_round..=max_rounds {
       if self.group_stop_version(&group_id) != stop_ver {
         break;
@@ -3923,8 +4115,8 @@ impl SessionManager {
         crate::group_orchestrator::CommanderPlan::FinalAnswer(_) => Vec::new(),
       };
 
-      let worker_jobs = {
-        let mut locked = self.inner.lock().await;
+      let already_dispatched_state = {
+        let locked = self.inner.lock().await;
         let Some(g_idx) = locked
           .store
           .group_chats
@@ -3945,88 +4137,151 @@ impl SessionManager {
         if messages.iter().any(|message| same_round(message, GroupTaskKind::CommanderSummary)) {
           return;
         }
-        let already_dispatched = messages.iter().any(|message| same_round(message, GroupTaskKind::CommanderWorker));
-        if already_dispatched && messages.iter().any(|message|
+        let already = messages.iter().any(|message| same_round(message, GroupTaskKind::CommanderWorker));
+        if already && messages.iter().any(|message|
           same_round(message, GroupTaskKind::CommanderWorker) &&
             matches!(message.status, GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming)
         ) {
           return;
         }
-        if already_dispatched {
-          None
-        } else {
+        already
+      };
+
+      if !already_dispatched_state {
         if tasks.is_empty() {
           break;
         }
-        let previous_len = messages.len();
-        let ts = now_ms();
-        let stage_label = format!("指挥派单 · R{round}");
-        let mut created = Vec::with_capacity(tasks.len());
-        for (offset, task) in tasks.into_iter().enumerate() {
-          let w_msg_id = Uuid::new_v4().hyphenated().to_string();
-          let inst = crate::group_orchestrator::build_worker_task_instruction(
-            &commander_alias,
-            &raw_user_content,
-            &task.instruction,
-            task.target_member.provider_id.is_hark(),
-          );
-          let mut reply_task = GroupReplyTask::new(&user_msg_id, &raw_user_content, GroupTaskKind::CommanderWorker);
-          reply_task.instruction = Some(inst.clone());
-          reply_task.worker_label = Some((task.target_slot, task.target_display_tag));
-          locked.store.group_chats[g_idx].messages.push(GroupChatMessage {
-            id: w_msg_id.clone(),
-            role: "assistant".to_string(),
-            sender: Some(task.target_member.clone()),
-            sender_name: task.target_alias.clone(),
-            content: String::new(),
-            created_at_ms: ts + (offset as u64) + 1,
-            status: GroupReplyStatus::Queued,
-            targets: Vec::new(),
-            error: None,
-            stage_label: Some(stage_label.clone()),
-            hop_depth: round,
-            auto_routed_channel: None,
-            media: Vec::new(),
-            pending_approval: None,
-            remote_id: None,
-            note_actions: Vec::new(),
-            reply_to_id: None,
-            task: Some(Box::new(reply_task)),
-          });
-          created.push((task.target_member, w_msg_id, inst));
-        }
-        if locked.persist_metadata().is_err() {
-          locked.store.group_chats[g_idx].messages.truncate(previous_len);
-          return;
-        }
-        Some((Self::snapshot_from_locked(&locked), created))
-        }
-      };
+        let layers = crate::group_orchestrator::partition_dispatch_layers(&tasks);
+        let total_layers = layers.len();
+        let mut upstream_outputs: HashMap<String, (String, String)> = HashMap::new();
+        let round_task_summaries: Vec<(String, String)> = tasks
+          .iter()
+          .map(|t| {
+            let short_task: String = t.instruction.trim().chars().take(60).collect();
+            (t.id.clone(), format!("{}：{}", t.target_alias, short_task))
+          })
+          .collect();
 
-      if let Some((snapshot, jobs)) = worker_jobs {
-        self.emit_snapshot(&app, &snapshot);
-        let worker_futs = jobs.into_iter().enumerate().map(|(idx, (member, msg_id, instruction))| {
-          let manager = &self;
-          let app = &app;
-          let group_id = &group_id;
-          let user_msg_id = &user_msg_id;
-          let prompt = &raw_user_content;
-        async move {
-          if idx > 0 {
-            tokio::time::sleep(std::time::Duration::from_millis((idx as u64) * 150)).await;
+        for (layer_idx, layer_tasks) in layers.into_iter().enumerate() {
+          if self.group_stop_version(&group_id) != stop_ver {
+            break;
           }
-          Box::pin(manager.run_group_member_turn_with_failover(
-              app, group_id, &member, &msg_id, user_msg_id, prompt,
-              Some(&instruction),
-              None,
-              None,
-              round,
-              None,
-            ))
-            .await
+          let layer_jobs = {
+            let mut locked = self.inner.lock().await;
+            let Some(g_idx) = locked
+              .store
+              .group_chats
+              .iter()
+              .position(|g| g.id == group_id)
+            else {
+              return;
+            };
+            let ledger_topics =
+              Self::active_group_ledger_topics_locked(&locked.store.group_chats[g_idx]);
+            let previous_len = locked.store.group_chats[g_idx].messages.len();
+            let ts = now_ms();
+            let stage_label = if total_layers > 1 {
+              format!("指挥派单 · R{round}·L{}", layer_idx + 1)
+            } else {
+              format!("指挥派单 · R{round}")
+            };
+            let mut created = Vec::with_capacity(layer_tasks.len());
+            for (offset, task) in layer_tasks.into_iter().enumerate() {
+              let w_msg_id = Uuid::new_v4().hyphenated().to_string();
+              let rendered_subtask =
+                crate::group_orchestrator::render_task_instruction_with_upstream(
+                  &task,
+                  &upstream_outputs,
+                );
+              let mut peer_topics: Vec<String> = round_task_summaries
+                .iter()
+                .filter(|(tid, _)| tid != &task.id)
+                .map(|(_, s)| s.clone())
+                .collect();
+              for lt in &ledger_topics {
+                if !peer_topics.contains(lt) {
+                  peer_topics.push(lt.clone());
+                }
+              }
+              let inst = crate::group_orchestrator::build_worker_task_instruction_with_ledger(
+                &commander_alias,
+                &raw_user_content,
+                &rendered_subtask,
+                &peer_topics,
+                task.target_member.provider_id.is_hark(),
+              );
+              let mut reply_task = GroupReplyTask::new(
+                &user_msg_id,
+                &raw_user_content,
+                GroupTaskKind::CommanderWorker,
+              );
+              reply_task.instruction = Some(inst.clone());
+              reply_task.worker_label = Some((task.target_slot.clone(), task.target_display_tag.clone()));
+              locked.store.group_chats[g_idx].messages.push(GroupChatMessage {
+                id: w_msg_id.clone(),
+                role: "assistant".to_string(),
+                sender: Some(task.target_member.clone()),
+                sender_name: task.target_alias.clone(),
+                content: String::new(),
+                created_at_ms: ts + (offset as u64) + 1,
+                status: GroupReplyStatus::Queued,
+                targets: Vec::new(),
+                error: None,
+                stage_label: Some(stage_label.clone()),
+                hop_depth: round,
+                auto_routed_channel: None,
+                media: Vec::new(),
+                pending_approval: None,
+                remote_id: None,
+                note_actions: Vec::new(),
+                reply_to_id: None,
+                task: Some(Box::new(reply_task)),
+              });
+              created.push((task.id, task.target_alias, task.target_member, w_msg_id, inst));
+            }
+            if locked.persist_metadata().is_err() {
+              locked.store.group_chats[g_idx].messages.truncate(previous_len);
+              return;
+            }
+            (Self::snapshot_from_locked(&locked), created)
+          };
+
+          let (snapshot, jobs) = layer_jobs;
+          self.emit_snapshot(&app, &snapshot);
+          let worker_futs = jobs.into_iter().enumerate().map(|(idx, (task_id, alias, member, msg_id, instruction))| {
+            let manager = &self;
+            let app = &app;
+            let group_id = &group_id;
+            let user_msg_id = &user_msg_id;
+            let prompt = &raw_user_content;
+            async move {
+              if idx > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis((idx as u64) * 150)).await;
+              }
+              let res = Box::pin(manager.run_group_member_turn_with_failover(
+                app,
+                group_id,
+                &member,
+                &msg_id,
+                user_msg_id,
+                prompt,
+                Some(&instruction),
+                None,
+                None,
+                round,
+                None,
+              ))
+              .await;
+              (task_id, alias, res)
+            }
+          });
+          let layer_results = futures_util::future::join_all(worker_futs).await;
+          for (task_id, alias, res) in layer_results {
+            if let Some((_, reply_text)) = res {
+              upstream_outputs.insert(task_id, (alias, reply_text));
+            }
+          }
         }
-        });
-        futures_util::future::join_all(worker_futs).await;
       }
 
       let (synth_msg_id, synth_inst) = {

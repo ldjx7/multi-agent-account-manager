@@ -333,6 +333,9 @@ export interface AppSettings {
   isolateSameProxyKeepAlive: boolean;
   keepAliveChitchatEnabled: boolean;
   sharedIpWarningEnabled?: boolean;
+  sharedIpWarningThreshold?: number;
+  fingerprintGuardEnabled?: boolean;
+  webrtcLeakGuardEnabled?: boolean;
   maxWarmDesktopViews?: number;
   idleReclaimMins?: number;
   silentSyncIntervalMins: number;

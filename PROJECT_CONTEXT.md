@@ -81,6 +81,8 @@
 | 3D 星链架构图与群 3D 子网图 | 全局星链 3D 拓扑点击跳号/跳群；群内 3D 子网图查看成员职责与 4 类任务板；账号顶栏显示所属群与个人「3D星网」入口；默认隐藏同 IP 提醒 | `src/muse-star-3d.ts`、`src/main.ts`、`src/styles.css`、`accounts_proxy.rs`、`storage.rs` |
 | 内置 `muse2api` 网关与 720p 短视频工坊 | `MuseLocalBus` 兼容 OpenAI/`muse2api` 路由；顶部独立「短视频工坊」标签页，内置《AI解华章 v2.3.12》5 阶段 720p 流水线（`edge-tts` 多音色音频驱动、角色基准锚点图垫图、`-an` 静音对齐、流金卡拉 OK ASS 字幕、本地照片目录实拍直出/垫图、动态注册表识别 FFmpeg/edge-tts、`open_short_video_output_dir`） | `src-tauri/src/short_video_studio.rs`、`src-tauri/src/muse_bus.rs`、`src/short-video-studio.ts`、`src/main.ts` |
 | 群聊多 Muse 电脑控制按成员隔离步数 | 群聊桌面控制 key 使用 `group:{group_id}:{provider}:{uuid}`，新回合按前缀重置，避免多号并行争抢步数上限 | `src-tauri/src/desktop_tools.rs`、`notes_desktop_tools.rs`、`group_chat.rs` |
+| 总管派活 DAG 引擎与「派单台」 | 副号实时状态画像（额度/冷却/忙碌）、多级宽容协议解析 + 格式自修复、拓扑分层 DAG + 上游传递、可视化 SVG DAG 节点画布、防撞车台账、半自动拆单/换号重派、60s 巡检催报、本地 `SKILL.md` 批量下发、独立副屏 OS 弹窗 | `src-tauri/src/group_orchestrator.rs`、`session_manager/group_execution.rs`、`session_manager/group_dispatch_console.rs`、`src/group-dispatch-console.ts`、`src/main.ts` |
+| 运营与防风控增强（AIHUB 借鉴） | `.webp -> .png` 自动转存定位、代理池 20+ 地区多选分配与 IP 对齐时区、同 IP 告警阈值可配、按 UUID 确定性 Canvas/WebGL/Audio 指纹保护 + WebRTC 防泄漏、本地桌面 AI 剪贴板置顶唤起桥 | `src-tauri/src/session_manager/aihub_enhancements.rs`、`media_cache.rs`、`webview_lifecycle.rs`、`storage.rs`、`Cargo.toml`、`src/group-dispatch-console.ts`、`src/types.ts` |
 | 快速构建与移动端小改 | `[profile.release-fast]` + `npm run build:fast`；Cue 相关 WebView 调整 | `src-tauri/Cargo.toml`、`package.json`、`AccountWebActivity.kt`、`AccountWebViewController.swift` |
 | 其他 | `build.rs` 命令清单、`capabilities/manager.json`、`storage.rs`、`tauri.conf.json`、`package.json` | — |
 

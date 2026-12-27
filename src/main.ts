@@ -25,6 +25,7 @@ import {
   ensureMuseRelayPolling,
   renderMuseRelaySection,
 } from "./muse-relay";
+import { openGroupDispatchConsoleModal } from "./group-dispatch-console";
 import { openGroupSubnet3DModal, openMuseStar3DModal } from "./muse-star-3d";
 import {
   bindShortVideoStudioEvents,
@@ -2212,6 +2213,14 @@ function totalUnreadCount(): number {
 function clearUnreadForTarget(key: string): boolean {
   if (!unreadCountsMap[key]) return false;
   delete unreadCountsMap[key];
+  saveUnreadCountsMap();
+  return true;
+}
+
+function clearAllUnreadCounts(): boolean {
+  const keys = Object.keys(unreadCountsMap);
+  if (keys.length === 0) return false;
+  for (const k of keys) delete unreadCountsMap[k];
   saveUnreadCountsMap();
   return true;
 }
@@ -4854,6 +4863,8 @@ function applyChatOrderReorder(visibleIds: string[], reorderedVisible: string[])
 const desktopCollapsedGroups = new Set<string>(loadStringSetStorage(DESKTOP_COLLAPSED_GROUPS_KEY));
 const desktopPinnedIds = new Set<string>(loadStringSetStorage(DESKTOP_PINNED_IDS_KEY));
 let desktopChatSortMode: DesktopChatSortMode = loadDesktopChatSortMode();
+type DesktopRecentContactsMode = "all" | "recent" | "unread";
+let desktopRecentContactsMode: DesktopRecentContactsMode = "all";
 let desktopChatOrder: string[] = loadDesktopChatOrder();
 let draggingChatEntryId: string | null = null;
 let draggingChatEntryPinned = false;
@@ -7917,7 +7928,7 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
     return {
       hasAlert: Boolean(p.hasUnread || p.hasAlert || (p.id === "all" && unreadTotal > 0)),
       html: `
-        <button class="wx-rail-btn ${active ? "active" : ""} ${unsupported ? "is-unsupported" : ""}" data-chat-filter="${escapeHtml(p.id)}" title="${escapeHtml(tip)}" type="button" ${unsupported ? `disabled aria-disabled="true"` : ""}>
+        <button ${p.id === "all" ? 'id="rail-all-messages-btn"' : ""} class="wx-rail-btn ${active ? "active" : ""} ${unsupported ? "is-unsupported" : ""}" data-chat-filter="${escapeHtml(p.id)}" title="${escapeHtml(p.id === "all" && unreadTotal > 0 ? `${tip} · 点击查看 ${unreadTotal} 条未读或最近联系人` : tip)}" type="button" ${unsupported ? `disabled aria-disabled="true"` : ""}>
           <span class="wx-rail-icon">${iconInner}</span>
         </button>
       `,
@@ -8162,10 +8173,8 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           <button class="lg-topbar-chip ${desktopTab === "short_video" ? "active" : ""}" data-desktop-tab="short_video" type="button">${tHtml("短视频工坊")}${getRunningShortVideoCount() > 0 ? ` (${getRunningShortVideoCount()})` : ""}</button>
           <button id="topbar-multigrid-btn" class="lg-topbar-chip ${isMultiGridActive() ? "active" : ""}" title="${tHtml("灵活多宫格工作台：同屏并行查看多个账号，可拖动调整大小")}" type="button">${tHtml("多宫格")}${isMultiGridActive() && getMultiGridPaneCount() > 0 ? ` (${getMultiGridPaneCount()})` : ""}</button>
           ${extTabsHtml}
-          <button id="topbar-thanks-btn" class="lg-topbar-chip thanks-chip ${modal.kind === "thanks" ? "active" : ""}" title="${tHtml("特别感谢 · 赞赏支持名单")}" type="button">♥ ${tHtml("特别感谢")}</button>
           ${renderSponsorsTopbarChip()}
           ${renderWelfareTopbarChip()}
-          ${renderAnnouncementsTopbarBtn(false)}
           ${splitModeControlHtml}
         </div>
       </div>
@@ -8200,7 +8209,9 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
               ? t("当前 Muse 正在控制电脑（点击取消控制）")
               : t("当前 Muse 未控制电脑（点击立即开启）")
             : t("当前非 Muse 窗口（点击打开节点面板）");
-          return `<button id="rail-muse-node-btn" class="glass-icon-pill muse-pc-toggle-pill ${pillCls}" title="${escapeHtml(mainTitle)}" aria-label="${escapeHtml(mainTitle)}" type="button">${ICON_COMPUTER_CONTROL}${currentRunning ? `<span class="muse-pc-dot" aria-hidden="true"></span>` : ""}</button>`;
+          const museNodeSvg = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`;
+          const labelText = currentRunning ? t("控机中") : t("控机");
+          return `<button id="rail-muse-node-btn" class="glass-cmd-pill muse-pc-toggle-pill ${pillCls}" title="${escapeHtml(mainTitle)}" aria-label="${escapeHtml(mainTitle)}" type="button">${museNodeSvg}<span>${escapeHtml(labelText)}</span>${currentRunning ? `<span class="muse-pc-dot" aria-hidden="true"></span>` : ""}</button>`;
         })()}
         <button id="topbar-refresh-btn" class="glass-icon-pill ${topbarRefreshing ? "spinning" : ""}" title="${tHtml("立即刷新云端配置（赞助商 / 福利活动 / 账号状态）")}" type="button" ${topbarRefreshing ? "disabled" : ""}>${ICON_REFRESH}</button>
         <button id="glass-cmd-palette-btn" class="glass-cmd-pill" title="${tHtml("打开快速命令与搜索")}" type="button">
@@ -8654,6 +8665,8 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     orderRank: number;
     timeMs: number;
     activityMs: number;
+    lastMsgMs: number;
+    unread: number;
     html: string;
   };
 
@@ -8700,6 +8713,8 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       orderRank: 0,
       timeMs: lastTs,
       activityMs,
+      lastMsgMs: latestGroupTs,
+      unread,
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-select-group-id="${escapeHtml(g.id)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
           <div class="wx-chat-avatar wx-group-avatar-wrap">
@@ -8820,6 +8835,8 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       orderRank: 1,
       timeMs,
       activityMs,
+      lastMsgMs: latestDirectTs,
+      unread,
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${pinned ? "pinned" : ""} ${isSelected ? "is-selected" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
           <button class="wx-row-select-check ${isSelected ? "checked" : ""}" data-chat-select-key="${escapeHtml(selKey)}" type="button" title="${tHtml("选择账号")}" aria-label="${tHtml("选择账号")}" aria-pressed="${isSelected}"></button>
@@ -8834,7 +8851,6 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
-              ${acc.groupName ? `<span class="wx-group-pill" title="${escapeHtml(acc.groupName)}">${escapeHtml(acc.groupName)}</span>` : ""}
               ${renderVideoCooldownPillHtml(acc)}
               <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡协议") : t(" · 网页")}</span>
               ${proxyWarnBadgeHtml}${ipRiskBadgeHtml}
@@ -8899,6 +8915,8 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       orderRank: 2,
       timeMs,
       activityMs,
+      lastMsgMs: latestDirectTs,
+      unread,
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""}" data-desktop-ext-id="${escapeHtml(ext.id)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
           <div class="wx-chat-avatar wx-ext-avatar${ext.avatarUrl?.trim() ? " has-photo" : ""}">
@@ -8923,7 +8941,38 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     });
   }
 
-  sortChatEntries(entries);
+  const unreadEntriesCount = entries.filter((e) => e.unread > 0).length;
+  const totalUnreadInScope = entries.reduce((sum, e) => sum + e.unread, 0);
+  let displayEntries = entries;
+  if (desktopRecentContactsMode === "unread") {
+    displayEntries = entries
+      .filter((e) => e.unread > 0)
+      .sort((a, b) => {
+        if (b.lastMsgMs !== a.lastMsgMs) return b.lastMsgMs - a.lastMsgMs;
+        if (b.unread !== a.unread) return b.unread - a.unread;
+        return b.activityMs - a.activityMs;
+      });
+  } else if (desktopRecentContactsMode === "recent") {
+    displayEntries = [...entries].sort((a, b) => {
+      const aHasMsg = a.lastMsgMs > 0 ? 1 : 0;
+      const bHasMsg = b.lastMsgMs > 0 ? 1 : 0;
+      if (bHasMsg !== aHasMsg) return bHasMsg - aHasMsg;
+      if (b.lastMsgMs !== a.lastMsgMs) return b.lastMsgMs - a.lastMsgMs;
+      if (b.unread !== a.unread) return b.unread - a.unread;
+      return b.activityMs - a.activityMs;
+    });
+  } else {
+    sortChatEntries(displayEntries);
+  }
+
+  const qqRecentBarHtml = `
+    <div class="wx-qq-recent-bar">
+      <button class="wx-qq-tab ${desktopRecentContactsMode === "all" ? "active" : ""}" data-qq-recent-mode="all" type="button">${tHtml("全部")}</button>
+      <button class="wx-qq-tab ${desktopRecentContactsMode === "recent" ? "active" : ""}" data-qq-recent-mode="recent" type="button" title="${tHtml("按最近发送或收到消息时间倒序排列（类似手机 QQ 最近联系人）")}">${tHtml("最近联系")}</button>
+      <button class="wx-qq-tab ${desktopRecentContactsMode === "unread" ? "active" : ""} ${totalUnreadInScope > 0 ? "has-unread" : ""}" data-qq-recent-mode="unread" type="button" title="${tHtml("仅查看有未读消息的账号与群聊")}">${tHtml("未读")}${totalUnreadInScope > 0 ? ` (${totalUnreadInScope})` : ""}</button>
+      ${totalUnreadInScope > 0 ? `<button class="wx-qq-clear-unread" data-qq-clear-unread="1" title="${tHtml("将所有 {0} 个会话的未读标记清零", String(unreadEntriesCount))}" type="button">${tHtml("全部已读")}</button>` : ""}
+    </div>
+  `;
 
   const searchHits = q
     ? searchAllMessages(state, query).filter((h) => matchesChatFilterForHit(h, effectiveFilter))
@@ -8989,7 +9038,18 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     `;
   }
 
-  return `${accGroupBarHtml}${renderChatMultiSelectBar(visibleAccountKeys, "desktop")}${ipRiskBannerHtml}<div class="wx-chat-list ${chatMultiSelectMode ? "is-multi-select" : ""}">${entries.map((e) => e.html).join("")}${hitsHtml}</div>`;
+  if (desktopRecentContactsMode === "unread" && displayEntries.length === 0) {
+    return `${accGroupBarHtml}${qqRecentBarHtml}
+      <div class="wx-empty-col">
+        <div class="wx-empty-text">${tHtml("当前没有未读消息")}</div>
+        <div class="wx-empty-actions">
+          <button class="wx-pill-btn primary" data-qq-recent-mode="recent" type="button">${tHtml("查看最近联系人")}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  return `${accGroupBarHtml}${qqRecentBarHtml}${renderChatMultiSelectBar(visibleAccountKeys, "desktop")}${ipRiskBannerHtml}<div class="wx-chat-list ${chatMultiSelectMode ? "is-multi-select" : ""}">${displayEntries.map((e) => e.html).join("")}${hitsHtml}</div>`;
 }
 
 function renderDesktopContactsTab(
@@ -16398,7 +16458,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       filterTerms.length === 0 || filterTerms.some((term) => name.toLowerCase().includes(term));
     const visibleSubNodes = ppModal.subNodes.filter((n) => matchesSubFilter(n.name));
     const enabledSubCount = ppModal.subNodes.filter((n) => n.enabled).length;
-    const hasSubLatencies = Object.keys(ppModal.subTestMap ?? {}).length > 0;
+    const subTestValues = Object.values(ppModal.subTestMap ?? {});
+    const hasSubLatencies = subTestValues.length > 0;
+    const subOkCount = subTestValues.filter((r) => r.ok).length;
     const renderSubLatency = (n: SubscriptionNode) => {
       if (testing && n.enabled) {
         return `<span class="pool-sub-latency pending">${tHtml("测速中")}</span>`;
@@ -16547,7 +16609,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   activeTab === "sub"
                     ? `
                       <div class="sync-inline-row">
-                        <input id="pool-sub-url-input" class="modal-input" maxlength="2048" placeholder="${tHtml("粘贴机场订阅链接（Clash / Base64）或 vless:// / ss:// 节点链接")}" value="${escapeHtml(ppModal.subUrlDraft)}" autocomplete="off" spellcheck="false" ${busyPool ? "disabled" : ""} />
+                        <textarea id="pool-sub-url-input" class="modal-input" rows="2" maxlength="8192" placeholder="${tHtml("粘贴一条或多条机场订阅链接（每行一条，Clash / Base64）或 vless:// / ss:// 节点链接")}" autocomplete="off" spellcheck="false" ${busyPool ? "disabled" : ""}>${escapeHtml(ppModal.subUrlDraft)}</textarea>
                         <button id="pool-sub-fetch-btn" class="btn mini-test-btn" type="button" ${busyPool ? "disabled" : ""}>${subFetching ? t("解析中...") : t("拉取解析")}</button>
                       </div>
                       ${
@@ -16563,7 +16625,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                               <button id="pool-sub-select-matched-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("仅选匹配")}</button>
                               <button id="pool-sub-select-all-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("全选")}</button>
                               <button id="pool-sub-clear-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("清空")}</button>
-                              ${hasSubLatencies ? `<button id="pool-sub-keep-ok-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("仅留可用")}</button><button id="pool-sub-sort-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("按延迟")}</button>` : ""}
+                              ${hasSubLatencies ? `<span class="modal-hint" style="margin:0 6px 0 0">${tHtml("可用 {0}/{1}", subOkCount, subTestValues.length)}</span><button id="pool-sub-keep-ok-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("仅留可用")}</button><button id="pool-sub-sort-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("按延迟")}</button>` : ""}
                             </div>
                             <div class="pool-sub-list">
                               ${
@@ -22602,6 +22664,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
         <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
         <button id="group-files-btn" class="wx-hdr-btn ${sharedFilesCount > 0 ? "active" : ""}" type="button" title="${tHtml("查看并转发本群已缓存的图片、视频与文件")}">${tHtml("群文件{0}", sharedFilesCount > 0 ? ` (${sharedFilesCount})` : "")}</button>
         <button id="group-knowledge-btn" class="wx-hdr-btn ${knowledgeCount > 0 ? "active" : ""}" type="button" title="${tHtml("共享上下文与技能")}">${tHtml("知识库{0}", knowledgeCount > 0 ? ` (${knowledgeCount})` : "")}</button>
+        <button id="group-dispatch-console-btn" class="wx-hdr-btn" type="button" title="${tHtml("打开总管派单台（拆单派发 / 防撞车台账 / 60s 巡检 / 本地技能批量下发）")}">${tHtml("派单台")}</button>
         <button id="group-subnet-3d-btn" class="wx-hdr-btn" type="button" title="${tHtml("查看本群 3D 关系结构、成员职责及已办/待办/正办/需审批任务")}">${tHtml("3D子网图")}</button>
       </div>
     </div>
@@ -23918,6 +23981,66 @@ function bindGroupMessageRegionEvents(
 }
 
 function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+  document.getElementById("group-dispatch-console-btn")?.addEventListener("click", () => {
+    const activeGroup = resolveEffectiveActiveGroup(state);
+    if (!activeGroup) return;
+    void openGroupDispatchConsoleModal({
+      group: activeGroup,
+      state,
+      onSnapshot: (snap) => {
+        snapshot = snap;
+        render();
+      },
+    });
+  });
+
+  document.getElementById("rail-all-messages-btn")?.addEventListener(
+    "click",
+    (e) => {
+      const unreadNow = totalUnreadCount();
+      const alreadyAllChats =
+        desktopTab === "chats" &&
+        chatPlatformFilter === "all" &&
+        desktopSidebarLayout.listVisible;
+      if (alreadyAllChats) {
+        e.stopImmediatePropagation();
+        if (unreadNow > 0) {
+          desktopRecentContactsMode =
+            desktopRecentContactsMode === "unread" ? "recent" : "unread";
+        } else {
+          desktopRecentContactsMode =
+            desktopRecentContactsMode === "recent" ? "all" : "recent";
+        }
+        render();
+      } else if (unreadNow > 0) {
+        desktopRecentContactsMode = "unread";
+      } else {
+        desktopRecentContactsMode = "recent";
+      }
+    },
+    true
+  );
+
+  document.querySelectorAll<HTMLButtonElement>("[data-qq-recent-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.qqRecentMode as DesktopRecentContactsMode | undefined;
+      if (!next) return;
+      desktopRecentContactsMode = next;
+      render();
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-qq-clear-unread]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (clearAllUnreadCounts()) {
+        if (desktopRecentContactsMode === "unread") {
+          desktopRecentContactsMode = "recent";
+        }
+        render();
+      }
+    });
+  });
+
   const openAccountModal = async () => {
     if (modal.kind !== "none") return;
     const acct = snapshot?.cloudAccount;
@@ -30324,9 +30447,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
-    document.querySelector<HTMLInputElement>("#pool-sub-url-input")?.addEventListener("input", (ev) => {
+    document.querySelector<HTMLTextAreaElement | HTMLInputElement>("#pool-sub-url-input")?.addEventListener("input", (ev) => {
       if (modal.kind === "proxy-pool") {
-        modal.subUrlDraft = (ev.currentTarget as HTMLInputElement).value;
+        modal.subUrlDraft = (ev.currentTarget as HTMLTextAreaElement | HTMLInputElement).value;
         modal.subError = undefined;
         modal.error = undefined;
       }
@@ -30339,8 +30462,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     document.querySelector("#pool-sub-fetch-btn")?.addEventListener("click", async () => {
       const cur = modal;
       if (cur.kind !== "proxy-pool" || cur.subFetching || cur.saving || cur.testing) return;
-      const source = cur.subUrlDraft.trim();
-      if (!source) {
+      const rawSource = cur.subUrlDraft.trim();
+      if (!rawSource) {
         cur.subError = t("请先输入订阅链接或分享节点内容");
         render();
         return;
@@ -30350,32 +30473,61 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cur.error = undefined;
       render();
       try {
-        let timerId: ReturnType<typeof setTimeout> | undefined;
-        const fetched = await Promise.race([
-          invoke<SubscriptionNode[]>("fetch_subscription_nodes", { source }),
-          new Promise<never>((_, reject) => {
-            timerId = setTimeout(
-              () => reject(new Error(t("拉取订阅超时（30秒），请检查网络或订阅链接"))),
-              30000
-            );
-          }),
-        ]).finally(() => {
-          if (timerId !== undefined) clearTimeout(timerId);
-        });
+        const lines = rawSource
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const allHttpLines = lines.length > 1 && lines.every((l) => /^https?:\/\//i.test(l));
+        const sources = allHttpLines ? lines : [rawSource];
+
+        const fetched: SubscriptionNode[] = [];
+        const seenKeys = new Set<string>();
+        const errors: string[] = [];
+
+        for (const src of sources) {
+          let timerId: ReturnType<typeof setTimeout> | undefined;
+          try {
+            const list = await Promise.race([
+              invoke<SubscriptionNode[]>("fetch_subscription_nodes", { source: src }),
+              new Promise<never>((_, reject) => {
+                timerId = setTimeout(
+                  () => reject(new Error(t("拉取订阅超时（30秒），请检查网络或订阅链接"))),
+                  30000
+                );
+              }),
+            ]).finally(() => {
+              if (timerId !== undefined) clearTimeout(timerId);
+            });
+            for (const n of list) {
+              const dedupKey = `${n.protocol}:${n.server}:${n.port}:${n.name}`;
+              if (seenKeys.has(dedupKey)) continue;
+              seenKeys.add(dedupKey);
+              fetched.push(n);
+            }
+          } catch (err) {
+            errors.push(`${src.slice(0, 48)}: ${String(err)}`);
+          }
+        }
+
         const terms = cur.subFilterDraft
           .split(/[|,，\s]+/)
           .map((s) => s.trim().toLowerCase())
           .filter(Boolean);
-        const mapped = fetched.map((n, idx) => ({
+        const mapped = fetched.map((n) => ({
           ...n,
           enabled:
             terms.length > 0
               ? terms.some((t) => n.name.toLowerCase().includes(t))
-              : idx < 40,
+              : true,
         }));
         if (modal === cur) {
-          cur.subNodes = mapped;
-          cur.subTestMap = undefined;
+          if (mapped.length > 0) {
+            cur.subNodes = mapped;
+            cur.subTestMap = undefined;
+          }
+          if (errors.length > 0) {
+            cur.subError = errors.join(" | ");
+          }
         }
       } catch (err) {
         if (modal === cur) cur.subError = String(err);
@@ -40068,14 +40220,38 @@ function bindImChannelEvents(): void {
     return false;
   };
 
-const cueCloudViewerMode =
-  new URLSearchParams(location.search).get("cueCloudViewer") === "1";
+const urlParams = new URLSearchParams(location.search);
+const cueCloudViewerMode = urlParams.get("cueCloudViewer") === "1";
+const detachedViewMode = urlParams.get("detached");
 
 if (cueCloudViewerMode) {
   void import("./cue-cloud-viewer")
     .then((module) => module.bootstrapCueCloudViewer())
     .catch((error) => {
       document.body.textContent = `云电脑窗口加载失败：${String(error)}`;
+    });
+} else if (detachedViewMode === "dispatch-console") {
+  const targetGroupId = urlParams.get("groupId") || "";
+  void invoke<ManagerSnapshot>("get_manager_state")
+    .then((snap) => {
+      snapshot = snap;
+      const grp =
+        snap.groupChats.find((g) => g.id === targetGroupId) ?? snap.groupChats[0];
+      if (!grp) {
+        document.body.textContent = "未找到对应的群聊，请先在主窗口创建群聊。";
+        return;
+      }
+      return openGroupDispatchConsoleModal({
+        group: grp,
+        state: snap,
+        detached: true,
+        onSnapshot: (nextSnap) => {
+          snapshot = nextSnap;
+        },
+      });
+    })
+    .catch((error) => {
+      document.body.textContent = `独立派单台加载失败：${String(error)}`;
     });
 } else {
   void bootstrap();

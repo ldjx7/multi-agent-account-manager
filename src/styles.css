@@ -20619,5 +20619,109 @@ html[data-theme="dark"] .muse-relogin-card textarea {
   gap: 3px;
 }
 
+/* QQ-style Recent Contacts & Unread Filter Strip */
+.wx-qq-recent-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px 6px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--wx-border, rgba(255, 255, 255, 0.08));
+}
+
+.wx-qq-tab {
+  border: 1px solid transparent;
+  background: rgba(127, 127, 127, 0.1);
+  color: var(--wx-text-sub, #94a3b8);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.wx-qq-tab:hover {
+  color: var(--wx-text, #f1f5f9);
+  background: rgba(127, 127, 127, 0.18);
+}
+
+.wx-qq-tab.active {
+  background: color-mix(in srgb, var(--primary, #3b82f6) 18%, transparent);
+  color: var(--primary, #60a5fa);
+  border-color: color-mix(in srgb, var(--primary, #3b82f6) 42%, transparent);
+}
+
+.wx-qq-tab.has-unread:not(.active) {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.wx-qq-clear-unread {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  color: var(--wx-text-sub, #94a3b8);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.wx-qq-clear-unread:hover {
+  color: var(--primary, #60a5fa);
+  background: rgba(127, 127, 127, 0.12);
+}
+
+/* Muse PC Node Topbar Toggle Pill */
+.muse-pc-toggle-pill {
+  position: relative;
+  gap: 5px;
+  padding: 0 10px;
+  font-weight: 600;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.muse-pc-toggle-pill.is-muted {
+  opacity: 0.55;
+}
+
+.muse-pc-toggle-pill.is-controlling {
+  background: rgba(16, 185, 129, 0.2) !important;
+  border-color: rgba(16, 185, 129, 0.72) !important;
+  color: #10b981 !important;
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.22), 0 0 12px rgba(16, 185, 129, 0.28);
+}
+
+:root[data-theme="dark"] .muse-pc-toggle-pill.is-controlling {
+  background: rgba(16, 185, 129, 0.24) !important;
+  border-color: rgba(52, 211, 153, 0.8) !important;
+  color: #34d399 !important;
+}
+
+.muse-pc-toggle-pill .muse-pc-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.9);
+  display: inline-block;
+  flex-shrink: 0;
+  animation: muse-pc-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes muse-pc-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
 
 

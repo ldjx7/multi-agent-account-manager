@@ -89,6 +89,12 @@ pub use accounts_proxy::{
   BatchImportAccountItem, BatchImportAccountsResult, CustomProfilesDirStatus,
   TrimWebviewCachesResult,
 };
+mod aihub_enhancements;
+#[cfg(desktop)]
+pub use aihub_enhancements::build_account_fingerprint_guard_js;
+pub use aihub_enhancements::{
+  DesktopAiTarget, ProxyRegionSummary, RegionAssignResult, TimezoneAlignResult,
+};
 mod auth_providers;
 mod bridges_im;
 mod cloud_sync;
@@ -96,6 +102,10 @@ mod direct_chat;
 #[cfg(has_local_extensions)]
 pub(crate) use direct_chat::ResolvedBrainTarget;
 mod group_chat;
+mod group_dispatch_console;
+pub use group_dispatch_console::{
+  BatchDispatchItemInput, CommanderDispatchPreview, GroupPatrolReport, LocalSkillEntry,
+};
 mod group_execution;
 mod media_cache;
 mod notes_desktop_tools;

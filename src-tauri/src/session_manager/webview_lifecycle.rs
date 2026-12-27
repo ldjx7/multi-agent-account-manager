@@ -2979,11 +2979,19 @@ impl SessionManager {
         } else {
           None
         };
-        let bridge_js = crate::desktop_tools::build_webview_desktop_bridge_js(
+        let mut bridge_js = crate::desktop_tools::build_webview_desktop_bridge_js(
           local_os,
           &remote_hosts,
           true,
         );
+        if locked.store.settings.fingerprint_guard_enabled {
+          let fp_js = crate::session_manager::build_account_fingerprint_guard_js(
+            &key.uuid,
+            locked.store.settings.webrtc_leak_guard_enabled,
+          );
+          bridge_js.push('\n');
+          bridge_js.push_str(&fp_js);
+        }
         (
           Self::resolve_account_effective_proxy(&locked.store, account)?,
           account.timezone.clone(),

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-commander-dispatch-from-last-reply"
+description = "Enables the preview_commander_dispatch_from_last_reply command without any pre-configured scope."
+commands.allow = ["preview_commander_dispatch_from_last_reply"]
+
+[[permission]]
+identifier = "deny-preview-commander-dispatch-from-last-reply"
+description = "Denies the preview_commander_dispatch_from_last_reply command without any pre-configured scope."
+commands.deny = ["preview_commander_dispatch_from_last_reply"]

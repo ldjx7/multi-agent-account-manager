@@ -216,6 +216,168 @@ async fn list_muse_pc_nodes(
 }
 
 #[tauri::command]
+async fn preview_commander_dispatch_from_last_reply(
+  mgr: State<'_, Arc<SessionManager>>,
+  group_id: String,
+) -> Result<crate::session_manager::CommanderDispatchPreview, String> {
+  mgr.preview_commander_dispatch_from_last_reply(group_id).await
+}
+
+#[tauri::command]
+async fn batch_dispatch_group_tasks(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  group_id: String,
+  items: Vec<crate::session_manager::BatchDispatchItemInput>,
+  attach_anti_collision: bool,
+  register_task_cards: bool,
+) -> Result<ManagerSnapshot, String> {
+  mgr
+    .batch_dispatch_group_tasks(&app, group_id, items, attach_anti_collision, register_task_cards)
+    .await
+}
+
+#[tauri::command]
+async fn reassign_group_task_message(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  group_id: String,
+  msg_id: String,
+  new_member: AccountKey,
+  new_instruction: Option<String>,
+) -> Result<ManagerSnapshot, String> {
+  mgr
+    .reassign_group_task_message(&app, group_id, msg_id, new_member, new_instruction)
+    .await
+}
+
+#[tauri::command]
+async fn patrol_and_nudge_group_tasks(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  group_id: String,
+  summarize_to_commander: bool,
+) -> Result<crate::session_manager::GroupPatrolReport, String> {
+  mgr
+    .patrol_and_nudge_group_tasks(&app, group_id, summarize_to_commander)
+    .await
+}
+
+#[tauri::command]
+async fn scan_local_skills() -> Result<Vec<crate::session_manager::LocalSkillEntry>, String> {
+  SessionManager::scan_local_skills()
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn batch_deploy_skill_to_members(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  group_id: String,
+  members: Vec<AccountKey>,
+  skill_name: String,
+  skill_description: String,
+  skill_content: String,
+  notify_members: bool,
+) -> Result<ManagerSnapshot, String> {
+  mgr
+    .batch_deploy_skill_to_members(
+      &app,
+      group_id,
+      members,
+      skill_name,
+      skill_description,
+      skill_content,
+      notify_members,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn list_proxy_pool_regions(
+  mgr: State<'_, Arc<SessionManager>>,
+  pool_id: String,
+) -> Result<Vec<crate::session_manager::ProxyRegionSummary>, String> {
+  mgr.list_proxy_pool_regions(pool_id).await
+}
+
+#[tauri::command]
+async fn assign_proxy_pool_by_regions(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  pool_id: String,
+  provider_id: String,
+  regions: Vec<String>,
+  only_unassigned: bool,
+  align_timezone: bool,
+) -> Result<crate::session_manager::RegionAssignResult, String> {
+  mgr
+    .assign_proxy_pool_by_regions(
+      &app,
+      pool_id,
+      provider_id,
+      regions,
+      only_unassigned,
+      align_timezone,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn align_account_timezones_from_proxies(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  provider_id: Option<String>,
+) -> Result<crate::session_manager::TimezoneAlignResult, String> {
+  mgr
+    .align_account_timezones_from_proxies(&app, provider_id)
+    .await
+}
+
+#[tauri::command]
+async fn update_aihub_guard_settings(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  shared_ip_warning_enabled: Option<bool>,
+  shared_ip_warning_threshold: Option<u8>,
+  fingerprint_guard_enabled: Option<bool>,
+  webrtc_leak_guard_enabled: Option<bool>,
+) -> Result<ManagerSnapshot, String> {
+  mgr
+    .update_aihub_guard_settings(
+      &app,
+      shared_ip_warning_enabled,
+      shared_ip_warning_threshold,
+      fingerprint_guard_enabled,
+      webrtc_leak_guard_enabled,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn open_detached_tool_window(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  view: String,
+  group_id: Option<String>,
+  title: Option<String>,
+) -> Result<String, String> {
+  mgr
+    .open_detached_tool_window(&app, view, group_id, title)
+    .await
+}
+
+#[tauri::command]
+async fn list_desktop_ai_targets() -> Result<Vec<crate::session_manager::DesktopAiTarget>, String> {
+  Ok(SessionManager::list_desktop_ai_targets())
+}
+
+#[tauri::command]
+async fn send_text_to_desktop_ai(app_id: String, text: String) -> Result<String, String> {
+  SessionManager::send_text_to_desktop_ai(app_id, text)
+}
+
+#[tauri::command]
 async fn set_extra_desktop_webviews(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -5298,6 +5460,19 @@ pub fn run() {
       convert_heic_to_jpeg,
       update_group_workflow,
       stop_group_relay,
+      preview_commander_dispatch_from_last_reply,
+      batch_dispatch_group_tasks,
+      reassign_group_task_message,
+      patrol_and_nudge_group_tasks,
+      scan_local_skills,
+      batch_deploy_skill_to_members,
+      list_proxy_pool_regions,
+      assign_proxy_pool_by_regions,
+      align_account_timezones_from_proxies,
+      update_aihub_guard_settings,
+      open_detached_tool_window,
+      list_desktop_ai_targets,
+      send_text_to_desktop_ai,
       reset_group_thread_binding,
       get_site_adapters,
       save_site_adapter_overrides,

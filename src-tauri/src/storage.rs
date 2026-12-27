@@ -772,6 +772,10 @@ fn default_muse_video_max_switches() -> u8 {
   3
 }
 
+fn default_shared_ip_warning_threshold() -> u8 {
+  3
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -797,8 +801,14 @@ pub struct AppSettings {
   pub isolate_same_proxy_keep_alive: bool,
   #[serde(default = "default_true")]
   pub keep_alive_chitchat_enabled: bool,
-  #[serde(default = "default_true")]
+  #[serde(default)]
   pub shared_ip_warning_enabled: bool,
+  #[serde(default = "default_shared_ip_warning_threshold")]
+  pub shared_ip_warning_threshold: u8,
+  #[serde(default = "default_true")]
+  pub fingerprint_guard_enabled: bool,
+  #[serde(default = "default_true")]
+  pub webrtc_leak_guard_enabled: bool,
   #[serde(default = "default_max_warm_desktop_views")]
   pub max_warm_desktop_views: u8,
   #[serde(default = "default_idle_reclaim_mins")]
@@ -878,6 +888,9 @@ impl Default for AppSettings {
       isolate_same_proxy_keep_alive: false,
       keep_alive_chitchat_enabled: true,
       shared_ip_warning_enabled: false,
+      shared_ip_warning_threshold: default_shared_ip_warning_threshold(),
+      fingerprint_guard_enabled: true,
+      webrtc_leak_guard_enabled: true,
       max_warm_desktop_views: default_max_warm_desktop_views(),
       idle_reclaim_mins: default_idle_reclaim_mins(),
       silent_sync_interval_mins: default_silent_sync_interval_mins(),

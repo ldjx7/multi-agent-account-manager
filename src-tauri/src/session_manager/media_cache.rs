@@ -1557,6 +1557,33 @@ impl SessionManager {
         .or_else(|| app.path().app_data_dir().ok())
         .ok_or_else(|| "无法获取下载目录".to_string())?;
       let dest = tauri::async_runtime::spawn_blocking(move || {
+        let is_webp = filename.to_ascii_lowercase().ends_with(".webp")
+          || std::fs::read(&src_path)
+            .ok()
+            .is_some_and(|b| b.len() >= 12 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP");
+        if is_webp {
+          if let Ok(img) = image::open(&src_path) {
+            let png_name = if let Some((stem, _)) = filename.rsplit_once('.') {
+              format!("{stem}.png")
+            } else {
+              format!("{filename}.png")
+            };
+            let mut candidate = directory.join(&png_name);
+            if candidate.exists() {
+              let stem = png_name.trim_end_matches(".png");
+              for idx in 1..=999u32 {
+                let next = directory.join(format!("{stem} ({idx}).png"));
+                if !next.exists() {
+                  candidate = next;
+                  break;
+                }
+              }
+            }
+            if img.save_with_format(&candidate, image::ImageFormat::Png).is_ok() {
+              return Ok(candidate);
+            }
+          }
+        }
         Self::copy_download_file(&src_path, &directory, &filename)
       })
       .await
