@@ -477,6 +477,7 @@ export interface AccountRecord {
   alias: string;
   accountEmail?: string | null;
   remoteUserId?: string | null;
+  totpSecret?: string | null;
   groupName?: string | null;
   createdAtMs: number;
   autoAlias: boolean;

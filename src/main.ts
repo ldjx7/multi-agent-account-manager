@@ -25,6 +25,13 @@ import {
   ensureMuseRelayPolling,
   renderMuseRelaySection,
 } from "./muse-relay";
+import { openGroupSubnet3DModal, openMuseStar3DModal } from "./muse-star-3d";
+import {
+  bindShortVideoStudioEvents,
+  ensureShortVideoStudioPolling,
+  getRunningShortVideoCount,
+  renderShortVideoStudioStage,
+} from "./short-video-studio";
 import type { MuseNetworkCommResult, MusePeerContact } from "./types";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
@@ -469,7 +476,7 @@ function classifySameIpRiskLevel(count: number): SameIpRiskLevel {
 }
 
 function computeSameIpRiskMap(snapshot: ManagerSnapshot): Map<string, SameIpRiskInfo> {
-  if (snapshot.settings.sharedIpWarningEnabled === false) {
+  if (snapshot.settings.sharedIpWarningEnabled !== true) {
     return new Map();
   }
   const poolMap = new Map((snapshot.proxyPools ?? []).map((p) => [p.id, p]));
@@ -4519,7 +4526,7 @@ function setChatPlatformFilter(next: string): void {
 }
 
 const mobileCollapsedGroups = new Set<string>(loadStringSetStorage(MOBILE_COLLAPSED_GROUPS_KEY));
-type DesktopTab = "chats" | "contacts" | "pools" | "notes" | (string & {});
+type DesktopTab = "chats" | "contacts" | "pools" | "notes" | "short_video" | (string & {});
 let desktopTab: DesktopTab = "chats";
 let desktopSearchQuery = "";
 let desktopSearchComposing = false;
@@ -4939,6 +4946,7 @@ function computeDesktopOverlayShouldHide(): boolean {
     appLocked ||
     modal.kind !== "none" ||
     hasActiveExtensionModal() ||
+    desktopTab === "short_video" ||
     Boolean(findDesktopExtensionTab(desktopTab)?.hidesNativeWebview) ||
     !isDesktopSplitLeftVisible() ||
     isMultiGridActive()
@@ -8151,6 +8159,7 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           <button class="lg-topbar-chip ${desktopTab === "contacts" ? "active" : ""}" data-desktop-tab="contacts" type="button">${tHtml("通讯录")}</button>
           <button class="lg-topbar-chip ${desktopTab === "pools" ? "active" : ""}" data-desktop-tab="pools" type="button">${tHtml("代理池")}</button>
           <button class="lg-topbar-chip ${desktopTab === "notes" ? "active" : ""}" data-desktop-tab="notes" type="button">${tHtml("笔记本")}</button>
+          <button class="lg-topbar-chip ${desktopTab === "short_video" ? "active" : ""}" data-desktop-tab="short_video" type="button">${tHtml("短视频工坊")}${getRunningShortVideoCount() > 0 ? ` (${getRunningShortVideoCount()})` : ""}</button>
           <button id="topbar-multigrid-btn" class="lg-topbar-chip ${isMultiGridActive() ? "active" : ""}" title="${tHtml("灵活多宫格工作台：同屏并行查看多个账号，可拖动调整大小")}" type="button">${tHtml("多宫格")}${isMultiGridActive() && getMultiGridPaneCount() > 0 ? ` (${getMultiGridPaneCount()})` : ""}</button>
           ${extTabsHtml}
           <button id="topbar-thanks-btn" class="lg-topbar-chip thanks-chip ${modal.kind === "thanks" ? "active" : ""}" title="${tHtml("特别感谢 · 赞赏支持名单")}" type="button">♥ ${tHtml("特别感谢")}</button>
@@ -9275,6 +9284,8 @@ function renderDesktopContactsTab(
       <button id="export-quota-btn" class="wx-tool-chip" title="${tHtml("导出所有账号额度明细 (CSV)")}" type="button">${ICON_UPDATE}<span>${tHtml("导出额度")}</span></button>
       <button id="open-dashboard-btn" class="wx-tool-chip ${alertCount > 0 ? "has-alert" : ""}" title="${tHtml("额度与登录态总览看板")}" type="button"><span>${tHtml("总览")}</span>${alertCount > 0 ? `<span class="wx-tool-alert-dot">${alertCount > 99 ? "99+" : alertCount}</span>` : ""}</button>
       <button id="open-muse-network-btn" class="wx-tool-chip" title="${tHtml("选择本机 Muse 账号完成官方 Muse Network / 共享空间互联确认")}" type="button"><span>${tHtml("Muse 互联")}</span></button>
+      <button id="open-muse-star-3d-btn" class="wx-tool-chip" title="${tHtml("打开 3D 星链组织架构图，查看每个 Muse 所属位置并一键跳转账号或群聊")}" type="button"><span>${tHtml("3D星链图")}</span></button>
+      <button id="open-short-video-studio-btn" class="wx-tool-chip" title="${tHtml("短视频自动化工坊与内置 muse2api 网关（直连 MoonReel）")}" type="button"><span>${tHtml("短视频工坊")}</span></button>
       <button class="wx-tool-chip" data-open-account-groups="all" title="${tHtml("账号分组与批量管理")}" type="button"><span>${tHtml("批量管理")}</span></button>
       <button class="wx-tool-chip" data-desktop-quick-action="custom-provider" title="${tHtml("添加自定义隔离网页站点")}" type="button">${ICON_PLUS}<span>${tHtml("自定义站点")}</span></button>
     </div>
@@ -9950,6 +9961,17 @@ function renderDesktopStageArea(
       </main>
     `;
   }
+  if (desktopTab === "short_video") {
+    return `
+      <main class="wx-stage">
+        <div class="wx-stage-split">
+          <div class="wx-stage-primary">
+            ${renderShortVideoStudioStage(state.accounts)}
+          </div>
+        </div>
+      </main>
+    `;
+  }
   if (isMultiGridActive()) {
     return renderMultiGridStage(buildMultiGridCallbacks());
   }
@@ -9994,6 +10016,25 @@ function renderDesktopStageArea(
         </div>
       `
       : `<span class="wx-stage-mode-pill webview">${tHtml("网页隔离")}</span>`;
+    const memberGroups = state.groupChats.filter((g) =>
+      g.members.some((m) => m.providerId === activeAcc.providerId && m.uuid === activeAcc.uuid)
+    );
+    const stageGroupStripHtml =
+      memberGroups.length > 0 || activeAcc.providerId === "muse"
+        ? `<div class="wx-stage-group-strip" data-wx-drag="0">
+            ${memberGroups
+              .map(
+                (g) =>
+                  `<button class="wx-stage-group-chip" data-stage-jump-group="${escapeHtml(g.id)}" type="button" title="${tHtml("快速切换到群聊：{0}", escapeHtml(g.name))}">${escapeHtml(g.name)}</button>`
+              )
+              .join("")}
+            ${
+              activeAcc.providerId === "muse"
+                ? `<button class="wx-stage-group-chip is-star3d" data-stage-open-star3d-uuid="${escapeHtml(activeAcc.uuid)}" type="button" title="${tHtml("查看该用户的 3D 星网关系图，可点击切换到星网群内任一用户或群聊")}">${tHtml("3D星网")}</button>`
+                : ""
+            }
+          </div>`
+        : "";
     return `
       <main class="wx-stage wx-stage-webview">
         <header class="wx-stage-header" data-wx-drag="1">
@@ -10011,6 +10052,7 @@ function renderDesktopStageArea(
                   : ""
             }
             ${routeLabel ? `<span class="wx-stage-route-pill">${escapeHtml(routeLabel)}</span>` : ""}
+            ${stageGroupStripHtml}
           </div>
           <div class="wx-stage-actions">
             ${
@@ -16672,7 +16714,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                             !ppModal.dynamicRotatingDraft &&
                             checked &&
                             selectedNodeId &&
-                            state.settings.sharedIpWarningEnabled !== false
+                            state.settings.sharedIpWarningEnabled === true
                               ? classifySameIpRiskLevel(assignedCnt)
                               : "none";
                           const nodeSelectHtml =
@@ -16688,7 +16730,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                                     .map((opt) => {
                                       const cnt = nodeAssignCounts.get(opt.id) ?? 0;
                                       const mark =
-                                        state.settings.sharedIpWarningEnabled !== false && cnt >= 4
+                                        state.settings.sharedIpWarningEnabled === true && cnt >= 4
                                           ? ` · ${t("{0}号", cnt)}`
                                           : cnt > 0
                                             ? ` (${cnt})`
@@ -17121,6 +17163,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 <button id="muse-net-proto-pair-btn" class="btn primary" type="button" ${mNet.busy || batchRunning || activePeers.length === 0 || !mNet.hostUuid ? "disabled" : ""}>${tHtml("后台星型批量互连 ({0} 个号)", String(activePeers.length))}</button>
                 <button id="muse-net-topo-123-btn" class="btn" type="button" ${mNet.busy || batchRunning ? "disabled" : ""} title="${tHtml("按三层抗风险星型拓扑（若无自定义配置则按当前已登录 Muse 自动生成）全自动分批建网，支持断点续传")}">${tHtml("一键建立分层星型网")}</button>
                 <button id="muse-net-sync-groups-btn" class="btn" type="button" ${mNet.busy || batchRunning ? "disabled" : ""} title="${tHtml("按星型拓扑自动创建/更新 L0 总控环、L1 主管指挥部与各业务小组群，并同步成员角色与账号分组")}">${tHtml("按星网一键建群")}</button>
+                <button id="muse-net-open-3d-btn" class="btn" type="button" ${mNet.busy || batchRunning ? "disabled" : ""}>${tHtml("3D星链图")}</button>
                 <button id="muse-net-regen-topo-btn" class="mini-btn" type="button" ${mNet.busy || batchRunning ? "disabled" : ""} title="${tHtml("按当前全部已登录 Muse 账号重新动态计算并保存通用星型拓扑（muse-network-topology.json）")}">${tHtml("重算星网拓扑")}</button>
               </div>
               <div class="muse-net-row muse-net-row-wrap muse-net-mt8">
@@ -20268,6 +20311,25 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           <span class="cue-direct-name">${escapeHtml(cfg.displayName)}</span>
           ${cfg.modeSegHtml ?? cfg.badgeHtml}
           ${cfg.quotaPillHtml ?? ""}
+          ${(() => {
+            const directGroups = state.groupChats.filter((g) =>
+              g.members.some((m) => m.providerId === cfg.providerId && m.uuid === cfg.uuid)
+            );
+            if (directGroups.length === 0 && cfg.providerId !== "muse") return "";
+            return `<div class="wx-stage-group-strip" data-wx-drag="0">
+              ${directGroups
+                .map(
+                  (g) =>
+                    `<button class="wx-stage-group-chip" data-stage-jump-group="${escapeHtml(g.id)}" type="button" title="${tHtml("快速切换到群聊：{0}", escapeHtml(g.name))}">${escapeHtml(g.name)}</button>`
+                )
+                .join("")}
+              ${
+                cfg.providerId === "muse"
+                  ? `<button class="wx-stage-group-chip is-star3d" data-stage-open-star3d-uuid="${escapeHtml(cfg.uuid)}" type="button" title="${tHtml("查看该用户的 3D 星网关系图，可点击切换到星网群内任一用户或群聊")}">${tHtml("3D星网")}</button>`
+                  : ""
+              }
+            </div>`;
+          })()}
         </div>
         <div class="group-header-actions cue-direct-actions">
           <button id="direct-search-toggle-btn" class="btn ${directSearchOpen ? "primary" : ""}" type="button" title="${tHtml("搜索当前对话")}">${ICON_SEARCH}</button>
@@ -22540,6 +22602,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
         <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
         <button id="group-files-btn" class="wx-hdr-btn ${sharedFilesCount > 0 ? "active" : ""}" type="button" title="${tHtml("查看并转发本群已缓存的图片、视频与文件")}">${tHtml("群文件{0}", sharedFilesCount > 0 ? ` (${sharedFilesCount})` : "")}</button>
         <button id="group-knowledge-btn" class="wx-hdr-btn ${knowledgeCount > 0 ? "active" : ""}" type="button" title="${tHtml("共享上下文与技能")}">${tHtml("知识库{0}", knowledgeCount > 0 ? ` (${knowledgeCount})` : "")}</button>
+        <button id="group-subnet-3d-btn" class="wx-hdr-btn" type="button" title="${tHtml("查看本群 3D 关系结构、成员职责及已办/待办/正办/需审批任务")}">${tHtml("3D子网图")}</button>
       </div>
     </div>
   `;
@@ -25584,6 +25647,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.kind === "settings" && modal.tab === "broadcast",
       () => rerenderPreservingScroll()
     );
+    if (desktopTab === "short_video") {
+      bindShortVideoStudioEvents(
+        (msg) => showInlineNotice(msg),
+        () => rerenderPreservingScroll()
+      );
+    }
+    ensureShortVideoStudioPolling(
+      desktopTab === "short_video",
+      () => rerenderPreservingScroll()
+    );
     document.querySelectorAll<HTMLButtonElement>("[data-muse-relogin-uuid]").forEach((btn) => {
       btn.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -26234,6 +26307,26 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (activeGroup) {
       await openGroupKnowledgeModal(activeGroup);
     }
+  });
+
+  document.querySelector("#group-subnet-3d-btn")?.addEventListener("click", () => {
+    const activeGroup = state.activeGroupId
+      ? state.groupChats.find((g) => g.id === state.activeGroupId)
+      : undefined;
+    if (!activeGroup) return;
+    void invoke("set_modal_active", { active: true }).catch(() => {});
+    void openGroupSubnet3DModal({
+      group: activeGroup,
+      accounts: state.accounts,
+      onJumpAccount: async (providerId, uuid) => {
+        desktopTab = "chats";
+        viewMode = "provider";
+        await callCommand("switch_account", { providerId, uuid });
+      },
+      onClose: () => {
+        void invoke("set_modal_active", { active: false }).catch(() => {});
+      },
+    });
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-pin-msg-id]").forEach((btn) => {
@@ -27775,7 +27868,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
       keepAliveChitchatEnabled: Boolean(state.settings.keepAliveChitchatEnabled),
       autoHideAccountList: desktopSidebarLayout.autoHideList,
-      sharedIpWarningEnabled: state.settings.sharedIpWarningEnabled ?? true,
+      sharedIpWarningEnabled: state.settings.sharedIpWarningEnabled === true,
       maxWarmDesktopViews: Math.max(
         2,
         Math.min(
@@ -36349,6 +36442,72 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#open-dashboard-btn")?.addEventListener("click", () => {
     void openDashboardModal();
+  });
+  const launchMuseStar3D = (targetUuid?: string | null, focusUserGroup = false) => {
+    const prevModal = modal.kind !== "none";
+    if (prevModal) {
+      modal = { kind: "none" };
+      render();
+    }
+    void invoke("set_modal_active", { active: true }).catch(() => {});
+    void openMuseStar3DModal({
+      accounts: state.accounts,
+      groupChats: state.groupChats,
+      activeAccountUuid:
+        targetUuid ??
+        (state.activeAccount?.providerId === "muse" ? state.activeAccount.uuid : null),
+      focusUserGroup,
+      onJumpAccount: async (uuid) => {
+        desktopTab = "chats";
+        viewMode = "provider";
+        await callCommand("switch_account", { providerId: "muse", uuid });
+      },
+      onJumpGroup: async (groupId) => {
+        desktopTab = "chats";
+        viewMode = "groups";
+        await callCommand("select_group_chat", { groupId });
+      },
+      onSyncGroups: async () => {
+        try {
+          await invoke("sync_muse_topology_groups");
+          snapshot = await invoke<ManagerSnapshot>("get_manager_state");
+          render();
+          showInlineNotice(t("已同步星网群聊"));
+        } catch (err) {
+          showInlineNotice(t("同步星网群聊失败：{0}", String(err)));
+        }
+      },
+      onClose: () => {
+        void invoke("set_modal_active", { active: false }).catch(() => {});
+      },
+    });
+  };
+  document.querySelector("#open-muse-star-3d-btn")?.addEventListener("click", () => launchMuseStar3D());
+  document.querySelector("#open-short-video-studio-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "none") {
+      modal = { kind: "none" };
+    }
+    changeDesktopTab("short_video");
+    lastSyncedDesktopLayoutKey = "";
+    syncDesktopOverlayActive();
+    rerenderPreservingScroll();
+    syncDesktopLeftPaneWidthToBackend(true);
+  });
+  document.querySelector("#muse-net-open-3d-btn")?.addEventListener("click", () => launchMuseStar3D());
+  document.querySelectorAll<HTMLElement>("[data-stage-jump-group]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const gid = btn.dataset.stageJumpGroup || "";
+      if (!gid) return;
+      desktopTab = "chats";
+      viewMode = "groups";
+      await callCommand("select_group_chat", { groupId: gid });
+    });
+  });
+  document.querySelectorAll<HTMLElement>("[data-stage-open-star3d-uuid]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const uid = btn.dataset.stageOpenStar3dUuid || "";
+      launchMuseStar3D(uid || null, true);
+    });
   });
   document.querySelector("#open-muse-network-btn")?.addEventListener("click", () => {
     const museAccs = state.accounts.filter((a) => a.providerId === "muse");

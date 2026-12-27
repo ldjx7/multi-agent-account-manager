@@ -841,6 +841,13 @@ impl SessionManager {
           {
             existing.remote_user_id = incoming.remote_user_id.clone();
           }
+          if incoming.totp_secret.is_some()
+            && (existing.totp_secret.is_none()
+              || accept_cookie
+              || incoming.auth_updated_at_ms >= existing.auth_updated_at_ms)
+          {
+            existing.totp_secret = incoming.totp_secret.clone();
+          }
           let incoming_group = incoming
             .group_name
             .as_deref()

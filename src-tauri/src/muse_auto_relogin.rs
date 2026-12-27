@@ -176,6 +176,7 @@ struct ReloginRuntimeState {
   recent: Vec<MuseReloginAttempt>,
   cached_mail_token: String,
   cached_mail_channels: Option<(Instant, HashMap<String, String>)>,
+  disk_path: Option<std::path::PathBuf>,
 }
 
 pub struct MuseAutoReloginManager {
@@ -195,10 +196,25 @@ impl MuseAutoReloginManager {
           recent: Vec::new(),
           cached_mail_token: String::new(),
           cached_mail_channels: None,
+          disk_path: None,
         }),
         semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_RELOGINS)),
       })
     })
+  }
+
+  pub fn init_storage(&self, app_data_dir: &std::path::Path) {
+    let path = app_data_dir.join("muse-auto-relogin.json");
+    let loaded = std::fs::read_to_string(&path)
+      .ok()
+      .and_then(|s| serde_json::from_str::<MuseAutoReloginConfig>(&s).ok())
+      .map(MuseAutoReloginConfig::sanitized);
+    let mut locked = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+    locked.disk_path = Some(path);
+    if let Some(cfg) = loaded {
+      locked.cached_mail_token = cfg.mail_api_token.clone();
+      locked.config = cfg;
+    }
   }
 
   pub fn semaphore(&self) -> Arc<tokio::sync::Semaphore> {
@@ -206,10 +222,15 @@ impl MuseAutoReloginManager {
   }
 
   pub fn set_config(&self, cfg: MuseAutoReloginConfig) -> MuseAutoReloginStatus {
-    let mut locked = self.inner.lock().unwrap();
+    let mut locked = self.inner.lock().unwrap_or_else(|e| e.into_inner());
     locked.config = cfg.sanitized();
     locked.cached_mail_token = locked.config.mail_api_token.clone();
     locked.cached_mail_channels = None;
+    if let Some(ref path) = locked.disk_path {
+      if let Ok(json_str) = serde_json::to_string_pretty(&locked.config) {
+        let _ = std::fs::write(path, json_str);
+      }
+    }
     Self::status_from_locked(&locked)
   }
 
@@ -1028,6 +1049,58 @@ impl UlifeMailClient {
     None
   }
 
+  /// Fallback via Oracle x-blog `GET /muse-accounts/:id/email-code` (handles QQ/Foxmail/163/yeah & 4 self-hosted domains).
+  async fn fetch_remote_muse_email_code(&self, email: &str) -> Option<(String, String)> {
+    let target_low = email.trim().to_ascii_lowercase();
+    let data = self.get_json("/muse-accounts").await.ok()?;
+    let arr = data
+      .as_array()
+      .or_else(|| data.get("accounts").and_then(|v| v.as_array()))
+      .or_else(|| data.get("items").and_then(|v| v.as_array()))
+      .or_else(|| data.get("data").and_then(|v| v.as_array()))?;
+    let muse_id = arr.iter().find_map(|acc| {
+      let acc_email = acc
+        .get("email")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+      if acc_email == target_low {
+        acc
+          .get("id")
+          .and_then(|v| {
+            v.as_str()
+              .map(str::to_string)
+              .or_else(|| v.as_i64().map(|n| n.to_string()))
+          })
+          .filter(|s| !s.is_empty())
+      } else {
+        None
+      }
+    })?;
+    let resp = self
+      .get_json(&format!("/muse-accounts/{muse_id}/email-code"))
+      .await
+      .ok()?;
+    let code = resp
+      .get("code")
+      .or_else(|| resp.get("otp"))
+      .or_else(|| resp.get("data").and_then(|d| d.get("code")))
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| s.len() == 6 && s.chars().all(|c| c.is_ascii_digit()))?
+      .to_string();
+    let received_at = resp
+      .get("receivedAt")
+      .or_else(|| resp.get("received_at"))
+      .or_else(|| resp.get("date"))
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_string();
+    Some((code, format!("muse_email_code:{muse_id}:{received_at}")))
+  }
+
   async fn snapshot_uids(&self, channel: &MailboxChannel) -> HashSet<String> {
     let mut out = HashSet::new();
     let path = channel.list_path();
@@ -1068,13 +1141,16 @@ impl UlifeMailClient {
   /// Wait for a new 6-digit OTP email not in `checked`, returning `(otp_code, matched_uid)`.
   async fn wait_for_otp(
     &self,
+    email: &str,
     channel: &MailboxChannel,
     checked: &mut HashSet<String>,
     deadline: Instant,
   ) -> Option<(String, String)> {
     let list_path = channel.list_path();
+    let mut poll_round = 0u32;
 
     while Instant::now() < deadline {
+      poll_round += 1;
       if let Ok(data) = self.get_json(&list_path).await {
         let items = data
           .get("messages")
@@ -1129,6 +1205,14 @@ impl UlifeMailClient {
               }
             }
             checked.insert(uid);
+          }
+        }
+      }
+      if poll_round % 4 == 0 {
+        if let Some((code, marker)) = self.fetch_remote_muse_email_code(email).await {
+          if !checked.contains(&marker) {
+            checked.insert(marker.clone());
+            return Some((code, marker));
           }
         }
       }
@@ -1427,7 +1511,7 @@ pub async fn relogin_muse_via_protocol(
   let mut confirmed = false;
   for confirm_try in 0..2 {
     let Some((otp_code, _matched_uid)) = mail
-      .wait_for_otp(&mail_channel, &mut checked_uids, otp_deadline)
+      .wait_for_otp(email, &mail_channel, &mut checked_uids, otp_deadline)
       .await
     else {
       return Err((

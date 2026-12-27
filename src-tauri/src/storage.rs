@@ -877,7 +877,7 @@ impl Default for AppSettings {
       auto_approve_always: false,
       isolate_same_proxy_keep_alive: false,
       keep_alive_chitchat_enabled: true,
-      shared_ip_warning_enabled: true,
+      shared_ip_warning_enabled: false,
       max_warm_desktop_views: default_max_warm_desktop_views(),
       idle_reclaim_mins: default_idle_reclaim_mins(),
       silent_sync_interval_mins: default_silent_sync_interval_mins(),
@@ -1056,6 +1056,8 @@ pub struct AccountRecord {
   pub account_email: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub remote_user_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub totp_secret: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub group_name: Option<String>,
   pub created_at_ms: u64,
@@ -2358,6 +2360,13 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         .map(str::trim)
         .filter(|s| !s.is_empty() && s.len() <= 120)
         .map(ToString::to_string);
+      let totp_secret = item_obj
+        .get("totpSecret")
+        .or_else(|| item_obj.get("totp_secret"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 512)
+        .map(ToString::to_string);
       let group_name = item_obj
         .get("groupName")
         .or_else(|| item_obj.get("group_name"))
@@ -2375,6 +2384,7 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         alias,
         account_email,
         remote_user_id,
+        totp_secret,
         group_name,
         created_at_ms,
         auto_alias,

@@ -8,7 +8,9 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:fast": "tauri build --no-bundle -- --profile release-fast",
+    "build:fast:bundle": "tauri build -- --profile release-fast"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.5",

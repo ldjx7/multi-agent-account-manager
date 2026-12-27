@@ -312,6 +312,7 @@ impl SessionManager {
         alias,
         account_email: None,
         remote_user_id: None,
+      totp_secret: None,
         group_name,
         created_at_ms: now_ms(),
         auto_alias,
@@ -3801,7 +3802,7 @@ impl SessionManager {
     manual: bool,
   ) -> Result<crate::muse_auto_relogin::MuseReloginAttempt, String> {
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
-    let (alias, email, proxy_url, proxy_hint) = {
+    let (alias, email, proxy_url, proxy_hint, account_totp_secret) = {
       let locked = self.inner.lock().await;
       let acc = locked
         .store
@@ -3824,11 +3825,25 @@ impl SessionManager {
         .clone()
         .or_else(|| acc.proxy_url.clone())
         .unwrap_or_default();
-      (acc.alias.clone(), email, proxy_url, proxy_hint)
+      let account_totp_secret = acc
+        .totp_secret
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+      (acc.alias.clone(), email, proxy_url, proxy_hint, account_totp_secret)
     };
 
     let mgr = crate::muse_auto_relogin::MuseAutoReloginManager::global();
-    let cfg = mgr.try_begin(&uuid, manual)?;
+    let mut cfg = mgr.try_begin(&uuid, manual)?;
+    if let Some(secret) = account_totp_secret {
+      cfg
+        .totp_secrets
+        .insert(email.trim().to_ascii_lowercase(), secret.clone());
+      cfg
+        .totp_secrets
+        .insert(uuid.trim().to_ascii_lowercase(), secret);
+    }
     let _in_flight_guard = mgr.in_flight_guard(uuid.clone());
     let _permit = mgr
       .semaphore()
@@ -4736,6 +4751,23 @@ impl SessionManager {
     }))
   }
 
+  pub async fn get_muse_star_topology(&self) -> Result<serde_json::Value, String> {
+    let (mut val, path, source) = self
+      .load_or_generate_muse_topology(false, None, None)
+      .await?;
+    if let Some(obj) = val.as_object_mut() {
+      obj.insert(
+        "path".to_string(),
+        serde_json::Value::String(path.display().to_string()),
+      );
+      obj.insert(
+        "source".to_string(),
+        serde_json::Value::String(source.to_string()),
+      );
+    }
+    Ok(val)
+  }
+
   pub async fn start_muse_topology_file_connect(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -4804,7 +4836,22 @@ impl SessionManager {
     let mut account_tags: std::collections::HashMap<String, String> =
       std::collections::HashMap::new();
 
-    // 1. L0 总控环 (3人)
+    let total_accounts = val
+      .get("totalAccounts")
+      .and_then(|v| v.as_u64())
+      .unwrap_or(0);
+    let group_count = groups_arr.len();
+    let l0_aliases: Vec<String> = l0_arr
+      .iter()
+      .filter_map(|item| item.get("alias").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string))
+      .collect();
+    let l0_summary = if l0_aliases.is_empty() {
+      "总控环".to_string()
+    } else {
+      l0_aliases.join("/")
+    };
+
+    // 1. L0 总控环
     let mut l0_members = Vec::new();
     let mut l0_roles = Vec::new();
     let mut c1_key: Option<AccountKey> = None;
@@ -4832,7 +4879,9 @@ impl SessionManager {
       members: l0_members.clone(),
       commander: c1_key.clone(),
       roles: l0_roles.clone(),
-      shared_context: "123人星型网络顶层总控环（云歌为主总控、云梦为热备总控、云舒为额度与资产调度官）。负责顶层任务拆解、跨组协调与异常接管。".to_string(),
+      shared_context: format!(
+        "{total_accounts}人星型网络顶层总控环（{l0_summary}）。负责顶层任务拆解、跨组协调与异常接管。"
+      ),
     });
 
     // 2. L1 主管指挥部 (3位总控 + 10位主管 = 13人)
@@ -4857,7 +4906,9 @@ impl SessionManager {
       members: l1_members,
       commander: c1_key,
       roles: l1_roles,
-      shared_context: "123人星型网络中枢指挥群（L0总控环 + 10个业务组主管）。用于顶层一键派发跨组任务、同步各组额度/进度与结果汇总。".to_string(),
+      shared_context: format!(
+        "{total_accounts}人星型网络中枢指挥群（L0总控环 + {group_count}个业务组主管）。用于顶层一键派发跨组任务、同步各组额度/进度与结果汇总。"
+      ),
     });
 
     // 3. 10 个业务小组群（每组 12 人：主管 + 副主管 + 10 组员）
@@ -4915,7 +4966,7 @@ impl SessionManager {
         commander,
         roles,
         shared_context: format!(
-          "123人星型网络【{gid} · {raw_name}】专属工作群。主管：{mgr_alias}（对接总控云歌/云梦）；副主管：{dep_alias}（主管异常时顶替并具备跨组逃生边）。组内成员均已通过 Muse Network 两两全互联直连，可直接 1 跳对话；跨组协作经由主管/总控星型路由。"
+          "{total_accounts}人星型网络【{gid} · {raw_name}】专属工作群。主管：{mgr_alias}（对接总控 {l0_summary}）；副主管：{dep_alias}（主管异常时顶替并具备跨组逃生边）。组内成员均已通过 Muse Network 两两全互联直连，可直接 1 跳对话；跨组协作经由主管/总控星型路由。"
         ),
       });
     }

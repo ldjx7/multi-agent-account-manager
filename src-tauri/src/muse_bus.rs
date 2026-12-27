@@ -549,6 +549,7 @@ pub struct MuseBusInfo {
 
 pub struct MuseLocalBus {
   info: Mutex<Option<(String, String)>>,
+  started: std::sync::atomic::AtomicBool,
 }
 
 impl MuseLocalBus {
@@ -557,12 +558,13 @@ impl MuseLocalBus {
     INSTANCE.get_or_init(|| {
       Arc::new(Self {
         info: Mutex::new(None),
+        started: std::sync::atomic::AtomicBool::new(false),
       })
     })
   }
 
   pub fn info(&self) -> MuseBusInfo {
-    let guard = self.info.lock().unwrap();
+    let guard = self.info.lock().unwrap_or_else(|e| e.into_inner());
     match guard.as_ref() {
       Some((url, token)) => MuseBusInfo {
         running: true,
@@ -580,11 +582,14 @@ impl MuseLocalBus {
   }
 
   pub fn url_and_token(&self) -> Option<(String, String)> {
-    self.info.lock().unwrap().clone()
+    self.info.lock().unwrap_or_else(|e| e.into_inner()).clone()
   }
 
   pub fn start(&self, app: AppHandle, mgr: Arc<SessionManager>) {
-    if self.info.lock().unwrap().is_some() {
+    if self
+      .started
+      .swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
       return;
     }
     let token = format!(
@@ -595,13 +600,20 @@ impl MuseLocalBus {
     let bus_arc = Arc::clone(Self::global());
     tauri::async_runtime::spawn(async move {
       let Ok(listener) = TcpListener::bind("127.0.0.1:0").await else {
+        bus_arc
+          .started
+          .store(false, std::sync::atomic::Ordering::SeqCst);
         return;
       };
       let Ok(addr) = listener.local_addr() else {
+        bus_arc
+          .started
+          .store(false, std::sync::atomic::Ordering::SeqCst);
         return;
       };
       let base_url = format!("http://127.0.0.1:{}", addr.port());
-      *bus_arc.info.lock().unwrap() = Some((base_url, token.clone()));
+      *bus_arc.info.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((base_url, token.clone()));
 
       loop {
         let Ok((stream, _)) = listener.accept().await else {
@@ -696,9 +708,6 @@ async fn write_json_response(stream: &mut TcpStream, status: u16, body: &Value) 
   let resp = format!(
     "HTTP/1.1 {status} {status_text}\r\n\
      Content-Type: application/json; charset=utf-8\r\n\
-     Access-Control-Allow-Origin: *\r\n\
-     Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
-     Access-Control-Allow-Headers: Content-Type, Authorization, X-Diehao-Bus-Token\r\n\
      Content-Length: {}\r\n\
      Connection: close\r\n\r\n",
     payload.len()
@@ -708,6 +717,15 @@ async fn write_json_response(stream: &mut TcpStream, status: u16, body: &Value) 
     let _ = stream.write_all(&payload).await;
   }
   let _ = stream.shutdown().await;
+}
+
+fn mask_bus_email(raw: &str) -> String {
+  let trimmed = raw.trim();
+  let Some((local, domain)) = trimmed.split_once('@') else {
+    return String::new();
+  };
+  let prefix: String = local.chars().take(2).collect();
+  format!("{prefix}***@{domain}")
 }
 
 fn verify_bus_token(headers: &HashMap<String, String>, expected: &str) -> bool {
@@ -759,7 +777,7 @@ async fn handle_bus_connection(
             "alias": a.alias,
             "provider_id": a.provider_id.as_str(),
             "remote_user_id": a.remote_user_id,
-            "email": a.account_email,
+            "email": a.account_email.as_deref().map(mask_bus_email).filter(|s| !s.is_empty()),
             "quota_text": a.quota_text,
             "authenticated": a.auth_state == AuthState::Authenticated,
           })
@@ -932,6 +950,276 @@ async fn handle_bus_connection(
         &json!({ "ok": true, "count": results.len(), "results": results }),
       )
       .await;
+    }
+    // ----- OpenAI / muse2api compatible endpoints (MoonReel / external clients) -----
+    ("GET", "/v1/models") => {
+      let now = now_unix_secs();
+      write_json_response(
+        &mut stream,
+        200,
+        &json!({
+          "object": "list",
+          "data": [
+            { "id": "muse-chat", "object": "model", "created": now, "owned_by": "diehao-muse-pool" },
+            { "id": "muse-image", "object": "model", "created": now, "owned_by": "diehao-muse-pool" },
+            { "id": "muse-video", "object": "model", "created": now, "owned_by": "diehao-muse-pool" }
+          ]
+        }),
+      )
+      .await;
+    }
+    ("POST", "/v1/chat/completions") => {
+      let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+      let model = parsed
+        .get("model")
+        .and_then(|v| v.as_str())
+        .unwrap_or("muse-chat")
+        .to_string();
+      let group_filter = parsed
+        .get("group")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+      let messages = parsed
+        .get("messages")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+      let mut prompt_parts = Vec::new();
+      for m in &messages {
+        let role = m.get("role").and_then(|v| v.as_str()).unwrap_or("user");
+        let content_str = if let Some(s) = m.get("content").and_then(|v| v.as_str()) {
+          s.to_string()
+        } else if let Some(arr) = m.get("content").and_then(|v| v.as_array()) {
+          arr
+            .iter()
+            .filter_map(|part| part.get("text").and_then(|t| t.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n")
+        } else {
+          String::new()
+        };
+        if !content_str.trim().is_empty() {
+          if role == "system" {
+            prompt_parts.push(format!("[System]\n{}", content_str.trim()));
+          } else {
+            prompt_parts.push(content_str.trim().to_string());
+          }
+        }
+      }
+      let prompt = prompt_parts.join("\n\n");
+      if prompt.is_empty() {
+        write_json_response(
+          &mut stream,
+          400,
+          &json!({ "error": { "message": "messages cannot be empty", "type": "invalid_request_error" } }),
+        )
+        .await;
+        return;
+      }
+      let for_video = model.to_ascii_lowercase().contains("video");
+      match crate::short_video_studio::dispatch_muse_pool_task(
+        &app,
+        &mgr,
+        &prompt,
+        None,
+        group_filter,
+        for_video,
+        180,
+        None,
+      )
+      .await
+      {
+        Ok(res) => {
+          let now = now_unix_secs();
+          write_json_response(
+            &mut stream,
+            200,
+            &json!({
+              "id": format!("chatcmpl-{}", &Uuid::new_v4().simple().to_string()[..12]),
+              "object": "chat.completion",
+              "created": now,
+              "model": model,
+              "choices": [{
+                "index": 0,
+                "message": { "role": "assistant", "content": res.reply_text },
+                "finish_reason": "stop"
+              }],
+              "diehao_meta": {
+                "account_uuid": res.account_uuid,
+                "account_alias": res.account_alias,
+                "image_paths": res.image_paths,
+                "video_paths": res.video_paths,
+                "elapsed_ms": res.elapsed_ms
+              }
+            }),
+          )
+          .await;
+        }
+        Err(err) => {
+          write_json_response(
+            &mut stream,
+            500,
+            &json!({ "error": { "message": err, "type": "server_error" } }),
+          )
+          .await;
+        }
+      }
+    }
+    ("POST", "/v1/images/generations") => {
+      let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+      let prompt = parsed
+        .get("prompt")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+      if prompt.is_empty() {
+        write_json_response(
+          &mut stream,
+          400,
+          &json!({ "error": { "message": "prompt is required", "type": "invalid_request_error" } }),
+        )
+        .await;
+        return;
+      }
+      let group_filter = parsed
+        .get("group")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+      let resp_fmt = parsed
+        .get("response_format")
+        .and_then(|v| v.as_str())
+        .unwrap_or("b64_json");
+      let full_prompt = format!("请根据以下描述直接生成高清图片：\n{prompt}");
+      match crate::short_video_studio::dispatch_muse_pool_task(
+        &app,
+        &mgr,
+        &full_prompt,
+        None,
+        group_filter,
+        false,
+        180,
+        None,
+      )
+      .await
+      {
+        Ok(res) => {
+          let mut data_arr = Vec::new();
+          for p in &res.image_paths {
+            if resp_fmt == "b64_json" {
+              if let Ok(bytes) = std::fs::read(p) {
+                let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
+                data_arr.push(json!({ "b64_json": b64, "local_path": p }));
+                continue;
+              }
+            }
+            data_arr.push(json!({ "url": format!("file://{p}"), "local_path": p }));
+          }
+          write_json_response(
+            &mut stream,
+            200,
+            &json!({
+              "created": now_unix_secs(),
+              "data": data_arr,
+              "diehao_meta": {
+                "account_uuid": res.account_uuid,
+                "account_alias": res.account_alias,
+                "reply_text": res.reply_text
+              }
+            }),
+          )
+          .await;
+        }
+        Err(err) => {
+          write_json_response(
+            &mut stream,
+            500,
+            &json!({ "error": { "message": err, "type": "server_error" } }),
+          )
+          .await;
+        }
+      }
+    }
+    ("POST", "/v1/videos") => {
+      let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+      let prompt = parsed
+        .get("prompt")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+      if prompt.is_empty() {
+        write_json_response(
+          &mut stream,
+          400,
+          &json!({ "error": { "message": "prompt is required", "type": "invalid_request_error" } }),
+        )
+        .await;
+        return;
+      }
+      let image_b64 = parsed
+        .get("image_b64")
+        .or_else(|| parsed.get("image_base64"))
+        .and_then(|v| v.as_str())
+        .map(ToString::to_string);
+      let image_path = parsed
+        .get("image_path")
+        .and_then(|v| v.as_str())
+        .map(ToString::to_string);
+      let aspect_ratio = parsed
+        .get("aspect_ratio")
+        .and_then(|v| v.as_str())
+        .map(ToString::to_string);
+      let group_filter = parsed
+        .get("group")
+        .and_then(|v| v.as_str())
+        .map(ToString::to_string);
+      let task = crate::short_video_studio::MuseVideoApiManager::global().spawn_video_task(
+        app.clone(),
+        Arc::clone(&mgr),
+        prompt,
+        image_b64,
+        image_path,
+        aspect_ratio,
+        group_filter,
+      );
+      write_json_response(
+        &mut stream,
+        200,
+        &serde_json::to_value(&task).unwrap_or(Value::Null),
+      )
+      .await;
+    }
+    ("GET", "/v1/videos") => {
+      let list = crate::short_video_studio::MuseVideoApiManager::global().list();
+      write_json_response(
+        &mut stream,
+        200,
+        &json!({ "object": "list", "data": list }),
+      )
+      .await;
+    }
+    ("GET", p) if p.starts_with("/v1/videos/") => {
+      let id = p.trim_start_matches("/v1/videos/").trim();
+      match crate::short_video_studio::MuseVideoApiManager::global().get(id) {
+        Some(task) => {
+          write_json_response(
+            &mut stream,
+            200,
+            &serde_json::to_value(&task).unwrap_or(Value::Null),
+          )
+          .await;
+        }
+        None => {
+          write_json_response(
+            &mut stream,
+            404,
+            &json!({ "error": { "message": format!("video task not found: {id}"), "type": "not_found" } }),
+          )
+          .await;
+        }
+      }
     }
     _ => {
       write_json_response(

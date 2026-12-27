@@ -50,6 +50,7 @@ let cachedStatus: MuseAutoReloginStatus = {
 let mailTestFeedback = "";
 let mailTestBusy = false;
 let batchReloginBusy = false;
+let cachedConfig: MuseAutoReloginConfig | null = null;
 
 const manualInFlight = new Set<string>();
 
@@ -68,10 +69,16 @@ export function defaultMuseAutoReloginConfig(): MuseAutoReloginConfig {
 }
 
 export function loadMuseAutoReloginConfig(): MuseAutoReloginConfig {
+  if (cachedConfig) {
+    return { ...cachedConfig, totpSecrets: { ...cachedConfig.totpSecrets } };
+  }
   const def = defaultMuseAutoReloginConfig();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return def;
+    if (!raw) {
+      cachedConfig = def;
+      return def;
+    }
     const p = JSON.parse(raw) as Partial<MuseAutoReloginConfig>;
     const totpSecrets: Record<string, string> = {};
     if (p.totpSecrets && typeof p.totpSecrets === "object") {
@@ -81,7 +88,7 @@ export function loadMuseAutoReloginConfig(): MuseAutoReloginConfig {
         }
       }
     }
-    return {
+    const loaded: MuseAutoReloginConfig = {
       enabled: Boolean(p.enabled),
       mailApiBaseUrl: typeof p.mailApiBaseUrl === "string" && p.mailApiBaseUrl.trim() ? p.mailApiBaseUrl.trim() : def.mailApiBaseUrl,
       mailApiEmail: typeof p.mailApiEmail === "string" ? p.mailApiEmail.trim() : "",
@@ -92,16 +99,20 @@ export function loadMuseAutoReloginConfig(): MuseAutoReloginConfig {
       cooldownSecs: Math.max(60, Math.min(86400, Number(p.cooldownSecs ?? def.cooldownSecs) || def.cooldownSecs)),
       totpSecrets,
     };
+    cachedConfig = loaded;
+    return { ...loaded, totpSecrets: { ...loaded.totpSecrets } };
   } catch {
+    cachedConfig = def;
     return def;
   }
 }
 
 export function saveMuseAutoReloginConfig(cfg: MuseAutoReloginConfig): void {
+  cachedConfig = { ...cfg, totpSecrets: { ...cfg.totpSecrets } };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
   } catch {
-    // ignore storage errors
+    // ignore storage errors; in-memory cachedConfig still holds latest values
   }
 }
 
@@ -310,9 +321,37 @@ export function bindMuseAutoReloginSettingsEvents(
     onRerender();
   });
 
+  const persistDraft = () => {
+    const cfg = readFormConfig();
+    saveMuseAutoReloginConfig(cfg);
+    return cfg;
+  };
+  [
+    "#muse-relogin-enabled",
+    "#muse-relogin-api-url",
+    "#muse-relogin-api-email",
+    "#muse-relogin-api-pass",
+    "#muse-relogin-api-token",
+    "#muse-relogin-ssh-host",
+    "#muse-relogin-otp-timeout",
+    "#muse-relogin-cooldown",
+    "#muse-relogin-totp-secrets",
+  ].forEach((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return;
+    el.addEventListener("input", () => {
+      persistDraft();
+    });
+    el.addEventListener("change", () => {
+      const cfg = persistDraft();
+      void syncMuseAutoReloginConfigToBackend(cfg);
+    });
+  });
+
   document.querySelector("#muse-relogin-test-btn")?.addEventListener("click", async () => {
     if (mailTestBusy) return;
-    const cfg = readFormConfig();
+    const cfg = persistDraft();
+    await syncMuseAutoReloginConfigToBackend(cfg);
     mailTestBusy = true;
     mailTestFeedback = "正在测试邮局 API / 2FA 连通性...";
     onRerender();
@@ -331,8 +370,7 @@ export function bindMuseAutoReloginSettingsEvents(
 
   document.querySelector("#muse-relogin-batch-btn")?.addEventListener("click", async () => {
     if (batchReloginBusy) return;
-    const cfg = readFormConfig();
-    saveMuseAutoReloginConfig(cfg);
+    const cfg = persistDraft();
     await syncMuseAutoReloginConfigToBackend(cfg);
     batchReloginBusy = true;
     onRerender();
@@ -353,6 +391,7 @@ export function bindMuseAutoReloginSettingsEvents(
   });
 
   document.querySelector("#muse-relogin-refresh-btn")?.addEventListener("click", async () => {
+    persistDraft();
     await refreshMuseAutoReloginStatus();
     onRerender();
   });

@@ -22,6 +22,7 @@ mod muse_auto_relogin;
 mod muse_bus;
 mod muse_node;
 mod muse_relay;
+mod short_video_studio;
 mod protocol_muse;
 mod protocol_xiaodou;
 mod providers;
@@ -1812,6 +1813,74 @@ async fn generate_muse_star_topology(
   mgr
     .generate_muse_star_topology(force_regenerate, group_size, l0_count)
     .await
+}
+
+#[tauri::command]
+async fn get_muse_star_topology(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以查看星型网络拓扑".to_string());
+  }
+  mgr.get_muse_star_topology().await
+}
+
+#[tauri::command]
+async fn start_short_video_job(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  config: crate::short_video_studio::ShortVideoJobConfig,
+) -> Result<crate::short_video_studio::ShortVideoJobStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以启动短视频流水线".to_string());
+  }
+  crate::short_video_studio::ShortVideoStudioManager::global()
+    .start_job(app, Arc::clone(&mgr), config)
+    .await
+}
+
+#[tauri::command]
+async fn stop_short_video_job(
+  webview: tauri::Webview,
+  job_id: String,
+) -> Result<crate::short_video_studio::ShortVideoJobStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以停止短视频流水线".to_string());
+  }
+  crate::short_video_studio::ShortVideoStudioManager::global().stop(&job_id)
+}
+
+#[tauri::command]
+async fn get_short_video_job(
+  job_id: String,
+) -> Result<crate::short_video_studio::ShortVideoJobStatus, String> {
+  crate::short_video_studio::ShortVideoStudioManager::global()
+    .get(&job_id)
+    .ok_or_else(|| format!("未找到短视频任务: {job_id}"))
+}
+
+#[tauri::command]
+async fn list_short_video_jobs() -> Result<Vec<crate::short_video_studio::ShortVideoJobStatus>, String> {
+  Ok(crate::short_video_studio::ShortVideoStudioManager::global().list())
+}
+
+#[tauri::command]
+async fn check_ffmpeg_available() -> Result<serde_json::Value, String> {
+  Ok(crate::short_video_studio::check_ffmpeg_available())
+}
+
+#[tauri::command]
+async fn open_short_video_output_dir(
+  app: AppHandle,
+  webview: tauri::Webview,
+  path: String,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以打开短视频输出目录".to_string());
+  }
+  crate::short_video_studio::open_output_path(&app, &path)
 }
 
 #[tauri::command]
@@ -5040,6 +5109,7 @@ pub fn run() {
       }
       if let Ok(bus_data_dir) = app.path().app_data_dir() {
         crate::muse_bus::MusePeerGraph::global().init_storage(&bus_data_dir);
+        crate::muse_auto_relogin::MuseAutoReloginManager::global().init_storage(&bus_data_dir);
       }
       crate::muse_bus::MuseLocalBus::global().start(app.handle().clone(), Arc::clone(&session_mgr));
       session_mgr.start_observability_loop();
@@ -5155,6 +5225,13 @@ pub fn run() {
       start_muse_topology_file_connect,
       sync_muse_topology_groups,
       generate_muse_star_topology,
+      get_muse_star_topology,
+      start_short_video_job,
+      stop_short_video_job,
+      get_short_video_job,
+      list_short_video_jobs,
+      check_ffmpeg_available,
+      open_short_video_output_dir,
       assign_muse_topology_proxies,
       set_ui_zoom,
       set_desktop_drawer_open,

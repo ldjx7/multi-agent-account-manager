@@ -8,6 +8,7 @@
       alias: alias.to_string(),
       account_email: None,
       remote_user_id: None,
+    totp_secret: None,
       group_name: None,
       created_at_ms: 1,
       auto_alias: false,
