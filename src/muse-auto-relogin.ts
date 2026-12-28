@@ -51,8 +51,36 @@ let mailTestFeedback = "";
 let mailTestBusy = false;
 let batchReloginBusy = false;
 let cachedConfig: MuseAutoReloginConfig | null = null;
+let reloginStatusTimer: number | null = null;
 
 const manualInFlight = new Set<string>();
+
+function ensureReloginStatusPolling(onRerender: () => void): void {
+  if (cachedStatus.inFlightUuids.length === 0) {
+    if (reloginStatusTimer !== null) {
+      window.clearInterval(reloginStatusTimer);
+      reloginStatusTimer = null;
+    }
+    return;
+  }
+  if (reloginStatusTimer !== null) return;
+  reloginStatusTimer = window.setInterval(() => {
+    if (!document.querySelector("#muse-relogin-refresh-btn")) {
+      if (reloginStatusTimer !== null) {
+        window.clearInterval(reloginStatusTimer);
+        reloginStatusTimer = null;
+      }
+      return;
+    }
+    void refreshMuseAutoReloginStatus().then(() => {
+      if (cachedStatus.inFlightUuids.length === 0 && reloginStatusTimer !== null) {
+        window.clearInterval(reloginStatusTimer);
+        reloginStatusTimer = null;
+      }
+      onRerender();
+    });
+  }, 2500);
+}
 
 export function defaultMuseAutoReloginConfig(): MuseAutoReloginConfig {
   return {
@@ -377,6 +405,7 @@ export function bindMuseAutoReloginSettingsEvents(
     try {
       const queued = await invoke<number>("relogin_all_expired_muse_accounts");
       await refreshMuseAutoReloginStatus();
+      ensureReloginStatusPolling(onRerender);
       onNotice(
         queued > 0
           ? `已将 ${queued} 个已失效 Muse 账号加入自动重登队列（最大并发 2，后台排队执行）`
@@ -393,6 +422,8 @@ export function bindMuseAutoReloginSettingsEvents(
   document.querySelector("#muse-relogin-refresh-btn")?.addEventListener("click", async () => {
     persistDraft();
     await refreshMuseAutoReloginStatus();
+    ensureReloginStatusPolling(onRerender);
     onRerender();
   });
+  ensureReloginStatusPolling(onRerender);
 }

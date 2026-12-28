@@ -34,7 +34,7 @@ jobs:
       matrix:
         include:
           - name: macOS
-            runner: macos-15-intel
+            runner: macos-15
             targets: aarch64-apple-darwin,x86_64-apple-darwin
             build: --target universal-apple-darwin --bundles app
             artifact: macos-universal-dmg
@@ -232,7 +232,6 @@ jobs:
 
   desktop-community:
     name: ${{ matrix.name }} (Community)
-    needs: [ios]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 70
     strategy:
@@ -240,7 +239,7 @@ jobs:
       matrix:
         include:
           - name: macOS
-            runner: macos-15-intel
+            runner: macos-15
             targets: aarch64-apple-darwin,x86_64-apple-darwin
             build: --target universal-apple-darwin --bundles app
             artifact: community-macos-universal-dmg
@@ -586,17 +585,30 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           umask 077
-          : "${ANDROID_KEYSTORE_BASE64:?Missing release keystore}"
           keystore="$RUNNER_TEMP/android-release.keystore"
           aligned="$RUNNER_TEMP/account-manager-aligned.apk"
           trap 'rm -f "$keystore" "$aligned"' EXIT
-          printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            ks_alias="$ANDROID_KEY_ALIAS"
+            ks_pass="$ANDROID_KEYSTORE_PASSWORD"
+            key_pass="$ANDROID_KEY_PASSWORD"
+          else
+            echo "ANDROID_KEYSTORE_BASE64 not set; generating ephemeral self-signed keystore for fork release"
+            ks_alias="diehao-fork"
+            ks_pass="diehao123456"
+            key_pass="diehao123456"
+            keytool -genkeypair -v -keystore "$keystore" -storetype PKCS12 \
+              -alias "$ks_alias" -keyalg RSA -keysize 2048 -validity 3650 \
+              -storepass "$ks_pass" -keypass "$key_pass" \
+              -dname "CN=Diehao Fork, O=OpenSource, C=US"
+          fi
           unsigned=$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*-unsigned.apk' | head -n 1)
           : "${unsigned:?Missing unsigned APK}"
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -P 16 -f 4 "$unsigned" "$aligned"
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
-            --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
-            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --ks "$keystore" --ks-key-alias "$ks_alias" \
+            --ks-pass "pass:$ks_pass" --key-pass "pass:$key_pass" \
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
@@ -799,17 +811,30 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           umask 077
-          : "${ANDROID_KEYSTORE_BASE64:?Missing release keystore}"
           keystore="$RUNNER_TEMP/android-release.keystore"
           aligned="$RUNNER_TEMP/account-manager-community-aligned.apk"
           trap 'rm -f "$keystore" "$aligned"' EXIT
-          printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            printf %s "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            ks_alias="$ANDROID_KEY_ALIAS"
+            ks_pass="$ANDROID_KEYSTORE_PASSWORD"
+            key_pass="$ANDROID_KEY_PASSWORD"
+          else
+            echo "ANDROID_KEYSTORE_BASE64 not set; generating ephemeral self-signed keystore for fork release"
+            ks_alias="diehao-fork"
+            ks_pass="diehao123456"
+            key_pass="diehao123456"
+            keytool -genkeypair -v -keystore "$keystore" -storetype PKCS12 \
+              -alias "$ks_alias" -keyalg RSA -keysize 2048 -validity 3650 \
+              -storepass "$ks_pass" -keypass "$key_pass" \
+              -dname "CN=Diehao Fork, O=OpenSource, C=US"
+          fi
           unsigned=$(find src-tauri/gen/android/app/build/outputs/apk -path '*/release/*-unsigned.apk' | head -n 1)
           : "${unsigned:?Missing unsigned APK}"
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/zipalign" -P 16 -f 4 "$unsigned" "$aligned"
           "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" sign \
-            --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
-            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --ks "$keystore" --ks-key-alias "$ks_alias" \
+            --ks-pass "pass:$ks_pass" --key-pass "pass:$key_pass" \
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
@@ -856,7 +881,7 @@ jobs:
 
   ios:
     name: iOS (Unsigned IPA)
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 60
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1

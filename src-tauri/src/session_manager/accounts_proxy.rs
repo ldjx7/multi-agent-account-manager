@@ -4455,14 +4455,25 @@ impl SessionManager {
       .map_err(|_| "自动重登队列已关闭".to_string())?;
     let started = std::time::Instant::now();
 
-    let res = crate::muse_auto_relogin::relogin_muse_via_protocol(
-      &uuid,
-      &email,
-      proxy_url.as_ref().map(|u| u.as_str()),
-      &proxy_hint,
-      &cfg,
+    let overall_timeout = std::time::Duration::from_secs(cfg.otp_timeout_secs.saturating_add(60));
+    let res = match tokio::time::timeout(
+      overall_timeout,
+      crate::muse_auto_relogin::relogin_muse_via_protocol(
+        &uuid,
+        &email,
+        proxy_url.as_ref().map(|u| u.as_str()),
+        &proxy_hint,
+        &cfg,
+      ),
     )
-    .await;
+    .await
+    {
+      Ok(r) => r,
+      Err(_) => Err((
+        "relogin_timeout".to_string(),
+        format!("自动重登总耗时超过 {}s 已强制中断", overall_timeout.as_secs()),
+      )),
+    };
 
     let finished_at_secs = std::time::SystemTime::now()
       .duration_since(std::time::UNIX_EPOCH)
@@ -4537,7 +4548,7 @@ impl SessionManager {
         .iter()
         .filter(|a| {
           a.provider_id.is_muse()
-            && a.auth_state == AuthState::LoggedOut
+            && matches!(a.auth_state, AuthState::LoggedOut | AuthState::Unknown)
             && a
               .account_email
               .as_deref()

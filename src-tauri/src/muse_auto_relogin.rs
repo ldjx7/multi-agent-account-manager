@@ -28,7 +28,7 @@ const HATCH_API_ORIGIN: &str = "https://hatch-api.meta.ai";
 const HATCH_API_VERSION: &str = "1.0.0";
 /// 7.19 官方桌面端 UA 前缀（`Muse.Root`/`Muse.Auth` 中的 `HatchWindows/`）。
 const HATCH_NATIVE_UA: &str = "HatchWindows/7.19.0.0";
-const MAX_CONCURRENT_RELOGINS: usize = 2;
+const MAX_CONCURRENT_RELOGINS: usize = 3;
 
 #[derive(Debug, Clone, Copy)]
 struct BrowserProfile {
@@ -2087,6 +2087,12 @@ async fn relogin_via_legacy_native(
   .await
   .map_err(|e| ("restart_error".to_string(), e))?;
 
+  if matches!(st_restart.as_u16(), 400 | 404 | 405) {
+    return Err((
+      "fallback_hatch".to_string(),
+      format!("native/restart HTTP {}: {}", st_restart.as_u16(), snippet(&txt_restart, 200)),
+    ));
+  }
   if !st_restart.is_success() {
     return Err((
       format!("restart_http_{}", st_restart.as_u16()),
@@ -2135,6 +2141,12 @@ async fn relogin_via_legacy_native(
   .await
   .map_err(|e| ("send_otp_error".to_string(), e))?;
 
+  if matches!(st_otp.as_u16(), 400 | 404 | 405) {
+    return Err((
+      "fallback_hatch".to_string(),
+      format!("native/send-otp HTTP {}: {}", st_otp.as_u16(), snippet(&txt_otp, 200)),
+    ));
+  }
   if st_otp.as_u16() == 403 {
     return Err(("checkpoint".to_string(), snippet(&txt_otp, 240)));
   }
@@ -2263,11 +2275,13 @@ pub async fn relogin_muse_via_protocol(
   let profile = select_browser_profile(account_uuid);
   let region = region_from_hint(proxy_node_hint);
 
-  // 1-5. 优先 7.19 原生认证（hatch-api.meta.ai /hatch/auth/*）；接口形态不匹配时回退旧 muse.ai /api/auth/native/*
-  let conf_json = match relogin_via_hatch_native(
+  // 1-5. 优先 Web 端原生认证（muse.ai/api/auth/native/*，直接产出有效网页 hatch_sess，避免 hatch-api 7.19 令牌在 /api/auth/check 触发 hatchAdmissionInvalidated）；
+  // 若 muse.ai/api/auth/native/* 返回 400/404/405 再回退 7.19 hatch-api.meta.ai。
+  let conf_json = match relogin_via_legacy_native(
     &client,
     &mail,
     &mut jar,
+    profile,
     account_uuid,
     email,
     region,
@@ -2276,13 +2290,31 @@ pub async fn relogin_muse_via_protocol(
   .await
   {
     Ok(v) => v,
-    Err((code, detail)) if code == "fallback_legacy" => {
-      eprintln!("[muse-relogin] 7.19 原生认证不可用，回退旧认证链路: {detail}");
-      relogin_via_legacy_native(
+    Err((code, detail)) if code == "fallback_hatch" => {
+      eprintln!("[muse-relogin] Web 原生认证不可用，回退 7.19 hatch-api 链路: {detail}");
+      // 确保 jar 具备 muse.ai 基础 Cookie（datr/consent）后再走 bootstrap
+      let _ = send_with_jar(
+        &client,
+        &mut jar,
+        reqwest::Method::GET,
+        &format!("{MUSE_ORIGIN}/"),
+        nav_headers(profile, "none"),
+        None,
+      )
+      .await;
+      let _ = send_with_jar(
+        &client,
+        &mut jar,
+        reqwest::Method::GET,
+        &format!("{MUSE_ORIGIN}/api/consent/status"),
+        base_muse_headers(profile),
+        None,
+      )
+      .await;
+      relogin_via_hatch_native(
         &client,
         &mail,
         &mut jar,
-        profile,
         account_uuid,
         email,
         region,
