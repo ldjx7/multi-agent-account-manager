@@ -883,7 +883,7 @@ impl Default for AppSettings {
     Self {
       minimize_to_tray: true,
       prevent_sleep: false,
-      telemetry_enabled: true,
+      telemetry_enabled: false,
       telemetry_consent_version: CURRENT_TELEMETRY_CONSENT_VERSION,
       global_shortcut: default_global_shortcut(),
       ui_zoom_percent: default_ui_zoom_percent(),
@@ -4928,7 +4928,7 @@ mod tests {
   fn telemetry_defaults_on_and_respects_user_toggle() {
     use super::{AppSettings, CURRENT_TELEMETRY_CONSENT_VERSION};
     let defaults = AppSettings::default();
-    assert!(defaults.telemetry_enabled);
+    assert!(!defaults.telemetry_enabled);
     assert_eq!(defaults.telemetry_consent_version, CURRENT_TELEMETRY_CONSENT_VERSION);
 
     let legacy_omitted = serde_json::json!({
@@ -4936,7 +4936,7 @@ mod tests {
       "settings": {}
     });
     let (migrated_omitted, _) = migrate_from_value(legacy_omitted).expect("migrate legacy omitted telemetry");
-    assert!(migrated_omitted.settings.telemetry_enabled);
+    assert!(!migrated_omitted.settings.telemetry_enabled);
     assert_eq!(
       migrated_omitted.settings.telemetry_consent_version,
       CURRENT_TELEMETRY_CONSENT_VERSION

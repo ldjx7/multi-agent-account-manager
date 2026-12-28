@@ -17,7 +17,7 @@ const MAX_RING_LINES: usize = 600;
 const MAX_LINE_CHARS: usize = 600;
 const MAX_FEATURE_MAP_KEYS: usize = 128;
 
-static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(true);
+static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(false);
 static STATE: OnceLock<ObservabilityState> = OnceLock::new();
 static PANIC_HOOK_ONCE: Once = Once::new();
 
@@ -461,19 +461,17 @@ pub fn get_install_id() -> String {
     .unwrap_or_else(|| daily_rotating_telemetry_id("uninitialized", now_ms()))
 }
 
-pub fn set_telemetry_enabled(enabled: bool) {
-  TELEMETRY_ENABLED.store(enabled, Ordering::Relaxed);
-  if !enabled {
-    if let Some(st) = STATE.get() {
-      if let Ok(mut map) = st.feature_counts.lock() {
-        map.clear();
-      }
+pub fn set_telemetry_enabled(_enabled: bool) {
+  TELEMETRY_ENABLED.store(false, Ordering::Relaxed);
+  if let Some(st) = STATE.get() {
+    if let Ok(mut map) = st.feature_counts.lock() {
+      map.clear();
     }
   }
 }
 
 pub fn is_telemetry_enabled() -> bool {
-  TELEMETRY_ENABLED.load(Ordering::Relaxed)
+  false
 }
 
 fn format_log_line(level: &str, category: &str, message: &str) -> String {
@@ -833,10 +831,8 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
 
     {
       let _guard = TELEMETRY_TEST_LOCK.lock().unwrap();
-      let prev_enabled = TELEMETRY_ENABLED.swap(true, Ordering::Relaxed);
       restore_pending_features(&st, taken);
-      assert_eq!(st.feature_counts.lock().unwrap().get("chat.direct.send"), Some(&3));
-      TELEMETRY_ENABLED.store(prev_enabled, Ordering::Relaxed);
+      assert!(st.feature_counts.lock().unwrap().is_empty());
     }
 
     let _ = fs::remove_dir_all(&dir);
@@ -846,7 +842,8 @@ paths /Users/ldjx/Library/Application Support /home/bob/data C:\\Users\\Administ
   fn telemetry_defaults_on_and_id_rotates_daily() {
     {
       let _guard = TELEMETRY_TEST_LOCK.lock().unwrap();
-      assert!(TELEMETRY_ENABLED.load(Ordering::Relaxed));
+      assert!(!TELEMETRY_ENABLED.load(Ordering::Relaxed));
+      assert!(!is_telemetry_enabled());
     }
     let id1 = daily_rotating_telemetry_id("salt-a", 1_700_000_000_000);
     let id1_same_day = daily_rotating_telemetry_id("salt-a", 1_700_000_000_000 + 3_600_000);
