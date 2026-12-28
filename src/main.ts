@@ -5,9 +5,11 @@ import { escapeHtml, getLanguage, setLanguage, t, tBackend, tHtml } from "./i18n
 import {
   bindMultiGridEvents,
   clearExtraDesktopWebviews,
+  clearMultiGridDragAccount,
   getMultiGridPaneCount,
   isMultiGridActive,
   renderMultiGridStage,
+  setMultiGridDragAccount,
   syncMultiGridWebviews,
   toggleMultiGrid,
   type MultiGridAccountOption,
@@ -9256,7 +9258,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       lastMsgMs: latestDirectTs,
       unread,
       html: `
-        <div class="wx-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${pinned ? "pinned" : ""} ${isSelected ? "is-selected" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
+        <div class="wx-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${pinned ? "pinned" : ""} ${isSelected ? "is-selected" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" data-chat-reorderable="${canDragChatRow(pinned) ? "1" : "0"}" ${canDragChatRow(pinned) || (isMultiGridActive() && !usesNativeDirectStage(acc)) ? `draggable="true"` : ""}>
           <button class="wx-row-select-check ${isSelected ? "checked" : ""}" data-chat-select-key="${escapeHtml(selKey)}" type="button" title="${tHtml("选择账号")}" aria-label="${tHtml("选择账号")}" aria-pressed="${isSelected}"></button>
           ${(() => {
             const av = resolveAccountAvatarUrl(acc);
@@ -9536,7 +9538,7 @@ function renderDesktopContactsTab(
           usesNativeDirectStage(acc) ? t("⚡协议") : t("网页"),
         ].filter(Boolean);
         return `
-          <div class="wx-contact-row account-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" ${allowReorder ? `draggable="true"` : ""}>
+          <div class="wx-contact-row account-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-account-reorderable="${allowReorder ? "1" : "0"}" ${allowReorder || (isMultiGridActive() && !usesNativeDirectStage(acc)) ? `draggable="true"` : ""}>
             ${(() => {
               const av = resolveAccountAvatarUrl(acc);
               return `<div class="wx-contact-avatar ${av ? "has-photo" : ""} ${isAlertSub ? "warn" : ""}">
@@ -10453,6 +10455,9 @@ function renderDesktopStageArea(
   provider: ProviderInfo,
   isGroupsView: boolean
 ): string {
+  if (isMultiGridActive()) {
+    return renderMultiGridStage(buildMultiGridCallbacks());
+  }
   const extTab = findDesktopExtensionTab(desktopTab);
   if (extTab) {
     const extCtx = buildDesktopExtensionContext(state);
@@ -10476,9 +10481,6 @@ function renderDesktopStageArea(
         </div>
       </main>
     `;
-  }
-  if (isMultiGridActive()) {
-    return renderMultiGridStage(buildMultiGridCallbacks());
   }
   const drawerOpen = canShowDesktopDrawer();
   const switchingKey = effectiveSwitchingKey(state);
@@ -25402,6 +25404,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const next = btn.dataset.desktopTab as DesktopTab | undefined;
       if (!next) return;
       trackFeature(`tab.${next}`);
+      if (isMultiGridActive() && (next === "short_video" || Boolean(findDesktopExtensionTab(next)))) {
+        toggleMultiGrid(buildMultiGridCallbacks(), false);
+      }
       changeDesktopTab(next);
       desktopRailAiPage = 0;
       desktopQuickMenuOpen = false;
@@ -26147,15 +26152,26 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         return;
       }
       const entryId = row.dataset.chatEntryId;
-      if (!entryId) {
+      const canReorder = row.dataset.chatReorderable !== "0";
+      const pid = row.dataset.providerId;
+      const uuid = row.dataset.switchUuid;
+      const canDropMultiGrid = isMultiGridActive() && Boolean(pid && uuid);
+      if (!entryId && !canDropMultiGrid) {
         ev.preventDefault();
         return;
       }
-      draggingChatEntryId = entryId;
-      draggingChatEntryPinned = row.dataset.chatPinned === "1";
+      if (canReorder && entryId) {
+        draggingChatEntryId = entryId;
+        draggingChatEntryPinned = row.dataset.chatPinned === "1";
+      }
       if (ev.dataTransfer) {
-        ev.dataTransfer.effectAllowed = "move";
-        ev.dataTransfer.setData("text/plain", entryId);
+        ev.dataTransfer.effectAllowed = canDropMultiGrid ? "copyMove" : "move";
+        if (entryId) {
+          ev.dataTransfer.setData("text/plain", entryId);
+        }
+      }
+      if (canDropMultiGrid && pid && uuid) {
+        setMultiGridDragAccount({ providerId: pid, uuid }, buildMultiGridCallbacks(), ev.dataTransfer);
       }
       requestAnimationFrame(() => row.classList.add("dragging"));
     });
@@ -26213,6 +26229,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
     row.addEventListener("dragend", () => {
       draggingChatEntryId = null;
+      clearMultiGridDragAccount(buildMultiGridCallbacks());
       document
         .querySelectorAll<HTMLElement>(".wx-chat-row.dragging, .wx-chat-row.drag-over-top, .wx-chat-row.drag-over-bottom")
         .forEach((el) => el.classList.remove("dragging", "drag-over-top", "drag-over-bottom"));
@@ -26722,6 +26739,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector("#topbar-multigrid-btn")?.addEventListener("click", () => {
+    if (!isMultiGridActive()) {
+      if (
+        desktopTab === "short_video" ||
+        desktopTab === "muse-nodes" ||
+        Boolean(findDesktopExtensionTab(desktopTab))
+      ) {
+        changeDesktopTab("chats");
+      }
+      if (isDesktopSplitWorkspaceActive() && !isDesktopSplitLeftVisible()) {
+        desktopSplitViewMode = "both";
+        saveDesktopSplitSocialState();
+      }
+    }
     toggleMultiGrid(buildMultiGridCallbacks());
   });
 
@@ -33489,11 +33519,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         ev.preventDefault();
         return;
       }
-      draggingAccountUuid = uuid;
-      draggingAccountProviderId = resolveElementProviderId(row, provider.id);
+      const pid = resolveElementProviderId(row, provider.id);
+      const canReorder = row.dataset.accountReorderable !== "0";
+      const canDropMultiGrid = isMultiGridActive() && Boolean(pid && uuid);
+      if (canReorder) {
+        draggingAccountUuid = uuid;
+        draggingAccountProviderId = pid;
+      }
       if (ev.dataTransfer) {
-        ev.dataTransfer.effectAllowed = "move";
+        ev.dataTransfer.effectAllowed = canDropMultiGrid ? "copyMove" : "move";
         ev.dataTransfer.setData("text/plain", uuid);
+      }
+      if (canDropMultiGrid && pid) {
+        setMultiGridDragAccount({ providerId: pid, uuid }, buildMultiGridCallbacks(), ev.dataTransfer);
       }
       requestAnimationFrame(() => row.classList.add("dragging"));
     });
@@ -33550,6 +33588,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     row.addEventListener("dragend", () => {
       draggingAccountUuid = null;
       draggingAccountProviderId = null;
+      clearMultiGridDragAccount(buildMultiGridCallbacks());
       document
         .querySelectorAll<HTMLElement>(".account-row.dragging, .account-row.drag-over-top, .account-row.drag-over-bottom")
         .forEach((el) => {
@@ -35983,7 +36022,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#rail-muse-node-panel-btn")?.addEventListener("click", async (ev) => {
     ev.stopPropagation();
-    desktopTab = desktopTab === "muse-nodes" ? "chats" : "muse-nodes";
+    const nextTab: DesktopTab = desktopTab === "muse-nodes" ? "chats" : "muse-nodes";
+    if (nextTab === "muse-nodes" && isMultiGridActive()) {
+      toggleMultiGrid(buildMultiGridCallbacks(), false);
+    }
+    desktopTab = nextTab;
     if (desktopTab === "muse-nodes") {
       await refreshMuseNodeStatus(false);
     }

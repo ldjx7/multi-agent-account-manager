@@ -24,6 +24,7 @@ export interface MultiGridColumn {
 export interface MultiGridState {
   enabled: boolean;
   columns: MultiGridColumn[];
+  maximizedKey?: string | null;
 }
 
 export type MultiGridPreset = "2col" | "3col" | "2x2" | "1+2" | "1+1+2";
@@ -62,6 +63,7 @@ let pickerQuery = "";
 let lastSentSignature = "";
 let syncTimer: number | null = null;
 let resizeObserver: ResizeObserver | null = null;
+let draggingExternalAccount: { providerId: string; uuid: string } | null = null;
 
 function clampZoom(v: number): number {
   if (!Number.isFinite(v)) return DEFAULT_ZOOM;
@@ -104,9 +106,12 @@ function loadState(): MultiGridState {
     return {
       enabled: Boolean(parsed.enabled),
       columns,
+      maximizedKey: typeof parsed.maximizedKey === "string" && parsed.maximizedKey.trim()
+        ? parsed.maximizedKey
+        : null,
     };
   } catch {
-    return { enabled: false, columns: [] };
+    return { enabled: false, columns: [], maximizedKey: null };
   }
 }
 
@@ -259,12 +264,96 @@ export function addAccountToMultiGrid(providerId: string, uuid: string, cb: Mult
   return true;
 }
 
+function findMaximizedPane(): { colIdx: number; paneIdx: number; pane: MultiGridPane } | null {
+  const key = state.maximizedKey;
+  if (!key) return null;
+  for (let colIdx = 0; colIdx < state.columns.length; colIdx++) {
+    const col = state.columns[colIdx];
+    for (let paneIdx = 0; paneIdx < col.panes.length; paneIdx++) {
+      const pane = col.panes[paneIdx];
+      if (paneKey(pane.providerId, pane.uuid) === key) {
+        return { colIdx, paneIdx, pane };
+      }
+    }
+  }
+  return null;
+}
+
+export function setMultiGridDragAccount(
+  acc: { providerId: string; uuid: string } | null,
+  cb: MultiGridCallbacks,
+  dt?: DataTransfer | null
+): void {
+  draggingExternalAccount = acc;
+  if (acc && dt) {
+    try {
+      dt.setData("application/x-maam-mg-account", JSON.stringify(acc));
+      dt.effectAllowed = "copyMove";
+    } catch {
+      // ignore
+    }
+  }
+  const ws = document.querySelector<HTMLElement>(".mg-workspace");
+  if (ws) {
+    ws.classList.toggle("is-drop-active", Boolean(acc));
+  }
+  if (state.enabled) {
+    syncMultiGridWebviews(cb, true);
+  }
+}
+
+export function clearMultiGridDragAccount(cb: MultiGridCallbacks): void {
+  if (!draggingExternalAccount) return;
+  draggingExternalAccount = null;
+  const ws = document.querySelector<HTMLElement>(".mg-workspace");
+  if (ws) {
+    ws.classList.remove("is-drop-active");
+    ws.querySelectorAll(".mg-pane.is-drop-target").forEach((el) => el.classList.remove("is-drop-target"));
+  }
+  if (state.enabled) {
+    syncMultiGridWebviews(cb, true);
+  }
+}
+
+function findPaneLocation(providerId: string, uuid: string): { colIdx: number; paneIdx: number } | null {
+  for (let colIdx = 0; colIdx < state.columns.length; colIdx++) {
+    const panes = state.columns[colIdx].panes;
+    for (let paneIdx = 0; paneIdx < panes.length; paneIdx++) {
+      if (panes[paneIdx].providerId === providerId && panes[paneIdx].uuid === uuid) {
+        return { colIdx, paneIdx };
+      }
+    }
+  }
+  return null;
+}
+
+function maximizePane(providerId: string, uuid: string, cb: MultiGridCallbacks): void {
+  const key = paneKey(providerId, uuid);
+  if (state.maximizedKey === key) {
+    state.maximizedKey = null;
+  } else {
+    state.maximizedKey = key;
+  }
+  saveState();
+  cb.onStateChanged();
+}
+
+function restoreMultiGridLayout(cb: MultiGridCallbacks): void {
+  if (!state.maximizedKey) return;
+  state.maximizedKey = null;
+  saveState();
+  cb.onStateChanged();
+}
+
 function removePaneAt(colIdx: number, paneIdx: number, cb: MultiGridCallbacks): void {
   const col = state.columns[colIdx];
   if (!col) return;
-  col.panes.splice(paneIdx, 1);
+  const [removed] = col.panes.splice(paneIdx, 1);
   if (col.panes.length === 0) {
     state.columns.splice(colIdx, 1);
+  }
+  if (removed && state.maximizedKey === paneKey(removed.providerId, removed.uuid)) {
+    state.maximizedKey = null;
   }
   saveState();
   cb.onStateChanged();
@@ -380,7 +469,7 @@ export function syncMultiGridWebviews(cb: MultiGridCallbacks, immediate = false)
       void clearExtraDesktopWebviews();
       return;
     }
-    const hidden = cb.shouldHideWebviews();
+    const hidden = cb.shouldHideWebviews() || draggingExternalAccount !== null;
     const specs: DesktopWebviewRectSpecPayload[] = [];
     const bodies = document.querySelectorAll<HTMLElement>(".mg-pane-body[data-mg-provider][data-mg-uuid]");
     bodies.forEach((el) => {
@@ -433,6 +522,11 @@ export function renderMultiGridStage(cb: MultiGridCallbacks): string {
   const activeKeys = new Set(flattenPanes().map((p) => paneKey(p.providerId, p.uuid)));
   const webviewAccounts = accounts.filter((a) => a.isWebView);
   const paneCount = activeKeys.size;
+  const maxMatch = findMaximizedPane();
+  if (state.maximizedKey && !maxMatch) {
+    state.maximizedKey = null;
+    saveState();
+  }
 
   const pickerHtml = pickerOpen
     ? (() => {
@@ -487,101 +581,144 @@ export function renderMultiGridStage(cb: MultiGridCallbacks): string {
       })()
     : "";
 
+  const renderPaneCard = (
+    colIdx: number,
+    paneIdx: number,
+    pane: MultiGridPane,
+    isMaxMode: boolean,
+    canSplitOut: boolean,
+    canMerge: boolean
+  ): string => {
+    const info = accountMap.get(paneKey(pane.providerId, pane.uuid));
+    const alias = info?.alias ?? pane.uuid.slice(0, 8);
+    const provName = info?.providerShortName ?? pane.providerId;
+    const authCls = info?.authenticated ? "is-on" : "";
+    const moveBtnTitle = canSplitOut ? "拆分为独立列" : "合并到相邻列";
+    const moveBtnLabel = canSplitOut ? "拆列" : "并列";
+    const isMuse = pane.providerId === "muse";
+    const pcRunning = isMuse && cb.isMusePcControlRunning(pane.uuid);
+    const pcBusy = cb.isMusePcControlBusy();
+    const pcBtnHtml = isMuse
+      ? `<button
+          type="button"
+          class="mg-pc-btn ${pcRunning ? "is-on" : ""}"
+          data-mg-pc-uuid="${esc(pane.uuid)}"
+          data-mg-pc-alias="${esc(alias)}"
+          data-mg-pc-running="${pcRunning ? "1" : "0"}"
+          ${pcBusy ? "disabled" : ""}
+          title="${pcRunning ? "正在控制电脑，点击取消控制" : "点击为该 Muse 开启电脑控制"}"
+        >
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          <span>${pcRunning ? "控制中" : "控电脑"}</span>
+        </button>`
+      : "";
+    const maxToggleHtml = isMaxMode
+      ? `<button type="button" class="mg-pane-btn mg-pane-btn-text active" data-mg-action="restore-grid" title="切回多宫格布局">返回多宫格</button>`
+      : `<button type="button" class="mg-pane-btn mg-pane-btn-text" data-mg-maximize="${esc(pane.providerId)}::${esc(pane.uuid)}" title="占满多宫格区域放大显示（可随时切回）">放大</button>`;
+    return `
+      <section
+        class="mg-pane ${isMaxMode ? "is-maximized" : ""}"
+        data-mg-col-idx="${colIdx}"
+        data-mg-pane-idx="${paneIdx}"
+      >
+        <header class="mg-pane-header">
+          <div class="mg-pane-title">
+            <span class="mg-dot ${authCls}"></span>
+            <span class="mg-pane-alias" title="${esc(alias)}">${esc(alias)}</span>
+            <span class="mg-pane-prov">${esc(provName)}</span>
+            ${pcBtnHtml}
+          </div>
+          <div class="mg-pane-actions">
+            <button type="button" class="mg-pane-btn" data-mg-zoom="${colIdx}:${paneIdx}:-10" title="缩小">−</button>
+            <button type="button" class="mg-pane-zoom-val" data-mg-zoom="${colIdx}:${paneIdx}:reset" title="点击重置为 100%">${pane.zoomPercent}%</button>
+            <button type="button" class="mg-pane-btn" data-mg-zoom="${colIdx}:${paneIdx}:10" title="放大">+</button>
+            ${
+              !isMaxMode && (canSplitOut || canMerge)
+                ? `<button type="button" class="mg-pane-btn mg-pane-btn-text" data-mg-split-toggle="${colIdx}:${paneIdx}" title="${esc(moveBtnTitle)}">${moveBtnLabel}</button>`
+                : ""
+            }
+            ${maxToggleHtml}
+            <button type="button" class="mg-pane-btn mg-pane-btn-text" data-mg-focus="${esc(pane.providerId)}::${esc(pane.uuid)}" title="退出多宫格并切换到普通单窗模式">单窗</button>
+            <button type="button" class="mg-pane-btn is-close" data-mg-remove="${colIdx}:${paneIdx}" title="移出多宫格">×</button>
+          </div>
+        </header>
+        <div
+          class="mg-pane-body"
+          data-mg-provider="${esc(pane.providerId)}"
+          data-mg-uuid="${esc(pane.uuid)}"
+          data-mg-zoom="${pane.zoomPercent}"
+        >
+          <span class="mg-pane-placeholder">正在加载 ${esc(alias)} ...</span>
+        </div>
+      </section>
+    `;
+  };
+
   const gridBodyHtml =
     state.columns.length === 0
       ? `
         <div class="mg-empty">
           <div class="mg-empty-title">多宫格工作台</div>
-          <div class="mg-empty-sub">添加多个网页模式账号，同屏并行查看和交互，拖动分隔条可自由调整大小。</div>
+          <div class="mg-empty-sub">添加多个网页模式账号（或从左侧账号列表直接拖入），同屏并行查看和交互。</div>
           <button type="button" class="mg-tool-btn is-primary" data-mg-action="toggle-picker">+ 添加账号</button>
         </div>
       `
-      : state.columns
-          .map((col, colIdx) => {
-            const panesHtml = col.panes
-              .map((pane, paneIdx) => {
-                const info = accountMap.get(paneKey(pane.providerId, pane.uuid));
-                const alias = info?.alias ?? pane.uuid.slice(0, 8);
-                const provName = info?.providerShortName ?? pane.providerId;
-                const authCls = info?.authenticated ? "is-on" : "";
-                const canSplitOut = col.panes.length > 1;
-                const canMerge = col.panes.length === 1 && state.columns.length > 1;
-                const moveBtnTitle = canSplitOut ? "拆分为独立列" : "合并到相邻列";
-                const moveBtnLabel = canSplitOut ? "拆列" : "并列";
-                const isMuse = pane.providerId === "muse";
-                const pcRunning = isMuse && cb.isMusePcControlRunning(pane.uuid);
-                const pcBusy = cb.isMusePcControlBusy();
-                const pcBtnHtml = isMuse
-                  ? `<button
-                      type="button"
-                      class="mg-pc-btn ${pcRunning ? "is-on" : ""}"
-                      data-mg-pc-uuid="${esc(pane.uuid)}"
-                      data-mg-pc-alias="${esc(alias)}"
-                      data-mg-pc-running="${pcRunning ? "1" : "0"}"
-                      ${pcBusy ? "disabled" : ""}
-                      title="${pcRunning ? "正在控制电脑，点击取消控制" : "点击为该 Muse 开启电脑控制"}"
-                    >
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-                      <span>${pcRunning ? "控制中" : "控电脑"}</span>
-                    </button>`
+      : maxMatch
+        ? `<div class="mg-col is-maximized" data-mg-col="${maxMatch.colIdx}">
+            ${renderPaneCard(maxMatch.colIdx, maxMatch.paneIdx, maxMatch.pane, true, false, false)}
+          </div>`
+        : state.columns
+            .map((col, colIdx) => {
+              const panesHtml = col.panes
+                .map((pane, paneIdx) => {
+                  const canSplitOut = col.panes.length > 1;
+                  const canMerge = col.panes.length === 1 && state.columns.length > 1;
+                  const hSplitter =
+                    paneIdx < col.panes.length - 1
+                      ? `<div class="mg-splitter-h" data-mg-split-row="${colIdx}:${paneIdx}" title="拖动调整上下高度"><span class="mg-splitter-grip"></span></div>`
+                      : "";
+                  return `
+                    ${renderPaneCard(colIdx, paneIdx, pane, false, canSplitOut, canMerge)}
+                    ${hSplitter}
+                  `;
+                })
+                .join("");
+
+              const vSplitter =
+                colIdx < state.columns.length - 1
+                  ? `<div class="mg-splitter-v" data-mg-split-col="${colIdx}" title="拖动调整左右宽度"><span class="mg-splitter-grip"></span></div>`
                   : "";
-                const hSplitter =
-                  paneIdx < col.panes.length - 1
-                    ? `<div class="mg-splitter-h" data-mg-split-row="${colIdx}:${paneIdx}" title="拖动调整上下高度"><span class="mg-splitter-grip"></span></div>`
-                    : "";
-                return `
-                  <section
-                    class="mg-pane"
-                    data-mg-col-idx="${colIdx}"
-                    data-mg-pane-idx="${paneIdx}"
-                  >
-                    <header class="mg-pane-header">
-                      <div class="mg-pane-title">
-                        <span class="mg-dot ${authCls}"></span>
-                        <span class="mg-pane-alias" title="${esc(alias)}">${esc(alias)}</span>
-                        <span class="mg-pane-prov">${esc(provName)}</span>
-                        ${pcBtnHtml}
-                      </div>
-                      <div class="mg-pane-actions">
-                        <button type="button" class="mg-pane-btn" data-mg-zoom="${colIdx}:${paneIdx}:-10" title="缩小">−</button>
-                        <button type="button" class="mg-pane-zoom-val" data-mg-zoom="${colIdx}:${paneIdx}:reset" title="点击重置为 100%">${pane.zoomPercent}%</button>
-                        <button type="button" class="mg-pane-btn" data-mg-zoom="${colIdx}:${paneIdx}:10" title="放大">+</button>
-                        ${
-                          canSplitOut || canMerge
-                            ? `<button type="button" class="mg-pane-btn mg-pane-btn-text" data-mg-split-toggle="${colIdx}:${paneIdx}" title="${esc(moveBtnTitle)}">${moveBtnLabel}</button>`
-                            : ""
-                        }
-                        <button type="button" class="mg-pane-btn mg-pane-btn-text" data-mg-focus="${esc(pane.providerId)}::${esc(pane.uuid)}" title="切换到单窗专注模式">单窗</button>
-                        <button type="button" class="mg-pane-btn is-close" data-mg-remove="${colIdx}:${paneIdx}" title="移出多宫格">×</button>
-                      </div>
-                    </header>
-                    <div
-                      class="mg-pane-body"
-                      data-mg-provider="${esc(pane.providerId)}"
-                      data-mg-uuid="${esc(pane.uuid)}"
-                      data-mg-zoom="${pane.zoomPercent}"
-                    >
-                      <span class="mg-pane-placeholder">正在加载 ${esc(alias)} ...</span>
-                    </div>
-                  </section>
-                  ${hSplitter}
-                `;
-              })
-              .join("");
 
-            const vSplitter =
-              colIdx < state.columns.length - 1
-                ? `<div class="mg-splitter-v" data-mg-split-col="${colIdx}" title="拖动调整左右宽度"><span class="mg-splitter-grip"></span></div>`
-                : "";
+              return `
+                <div class="mg-col" data-mg-col="${colIdx}">
+                  ${panesHtml}
+                </div>
+                ${vSplitter}
+              `;
+            })
+            .join("");
 
-            return `
-              <div class="mg-col" data-mg-col="${colIdx}">
-                ${panesHtml}
-              </div>
-              ${vSplitter}
-            `;
-          })
-          .join("");
+  const maxSwitcherHtml = maxMatch
+    ? `<button type="button" class="mg-tool-btn is-primary" data-mg-action="restore-grid" title="恢复全部多宫格布局">↩ 返回多宫格</button>
+       <div class="mg-max-switcher" role="group" aria-label="多宫格快速切换">
+         ${flattenPanes()
+           .map((p) => {
+             const k = paneKey(p.providerId, p.uuid);
+             const info = accountMap.get(k);
+             const alias = info?.alias ?? p.uuid.slice(0, 8);
+             const isCur = k === state.maximizedKey;
+             return `<button type="button" class="mg-tool-btn mg-max-chip ${isCur ? "active" : ""}" data-mg-maximize="${esc(p.providerId)}::${esc(p.uuid)}" title="${isCur ? "点击返回多宫格" : `放大查看 ${esc(alias)}`}">${esc(alias)}</button>`;
+           })
+           .join("")}
+       </div>`
+    : `<div class="mg-preset-group" role="group" aria-label="布局预设">
+         <button type="button" class="mg-tool-btn" data-mg-preset="2col" title="两列并排">2列</button>
+         <button type="button" class="mg-tool-btn" data-mg-preset="3col" title="三列并排">3列</button>
+         <button type="button" class="mg-tool-btn" data-mg-preset="2x2" title="四宫格">2×2</button>
+         <button type="button" class="mg-tool-btn" data-mg-preset="1+2" title="左 1 右 2">左1右2</button>
+         <button type="button" class="mg-tool-btn" data-mg-preset="1+1+2" title="左两列 + 右上下两格">1+1+2</button>
+         <button type="button" class="mg-tool-btn" data-mg-action="equalize" title="重置所有分隔比例为均分">均分</button>
+       </div>`;
 
   return `
     <main class="wx-stage mg-workspace">
@@ -589,14 +726,7 @@ export function renderMultiGridStage(cb: MultiGridCallbacks): string {
         <div class="mg-toolbar-left">
           <span class="mg-toolbar-title">多宫格</span>
           <span class="mg-toolbar-count">${paneCount}/${MAX_PANES}</span>
-          <div class="mg-preset-group" role="group" aria-label="布局预设">
-            <button type="button" class="mg-tool-btn" data-mg-preset="2col" title="两列并排">2列</button>
-            <button type="button" class="mg-tool-btn" data-mg-preset="3col" title="三列并排">3列</button>
-            <button type="button" class="mg-tool-btn" data-mg-preset="2x2" title="四宫格">2×2</button>
-            <button type="button" class="mg-tool-btn" data-mg-preset="1+2" title="左 1 右 2">左1右2</button>
-            <button type="button" class="mg-tool-btn" data-mg-preset="1+1+2" title="左两列 + 右上下两格">1+1+2</button>
-            <button type="button" class="mg-tool-btn" data-mg-action="equalize" title="重置所有分隔比例为均分">均分</button>
-          </div>
+          ${maxSwitcherHtml}
         </div>
         <div class="mg-toolbar-right">
           <button type="button" class="mg-tool-btn is-primary ${pickerOpen ? "active" : ""}" data-mg-action="toggle-picker">+ 添加账号</button>
@@ -607,6 +737,7 @@ export function renderMultiGridStage(cb: MultiGridCallbacks): string {
       <div id="mg-grid-canvas" class="mg-grid">
         ${gridBodyHtml}
       </div>
+      <div class="mg-drop-overlay" aria-hidden="true">松手将账号加入多宫格（悬停已有格子可互换或替换）</div>
     </main>
   `;
 }
@@ -622,20 +753,28 @@ export function bindMultiGridEvents(cb: MultiGridCallbacks): void {
   }
 
   // Apply persisted column/pane flex weights via CSSOM (Tauri release CSP strips inline style="..." attributes)
-  state.columns.forEach((col, colIdx) => {
-    const colEl = document.querySelector<HTMLElement>(`.mg-col[data-mg-col="${colIdx}"]`);
-    if (colEl) {
-      colEl.style.flex = `${col.weight} 1 0px`;
-    }
-    col.panes.forEach((pane, paneIdx) => {
-      const paneEl = document.querySelector<HTMLElement>(
-        `.mg-pane[data-mg-col-idx="${colIdx}"][data-mg-pane-idx="${paneIdx}"]`
-      );
-      if (paneEl) {
-        paneEl.style.flex = `${pane.weight} 1 0px`;
+  const maxMatch = findMaximizedPane();
+  if (maxMatch) {
+    const colEl = document.querySelector<HTMLElement>(`.mg-col.is-maximized`);
+    if (colEl) colEl.style.flex = "1 1 0px";
+    const paneEl = document.querySelector<HTMLElement>(`.mg-pane.is-maximized`);
+    if (paneEl) paneEl.style.flex = "1 1 0px";
+  } else {
+    state.columns.forEach((col, colIdx) => {
+      const colEl = document.querySelector<HTMLElement>(`.mg-col[data-mg-col="${colIdx}"]`);
+      if (colEl) {
+        colEl.style.flex = `${col.weight} 1 0px`;
       }
+      col.panes.forEach((pane, paneIdx) => {
+        const paneEl = document.querySelector<HTMLElement>(
+          `.mg-pane[data-mg-col-idx="${colIdx}"][data-mg-pane-idx="${paneIdx}"]`
+        );
+        if (paneEl) {
+          paneEl.style.flex = `${pane.weight} 1 0px`;
+        }
+      });
     });
-  });
+  }
 
   const canvas = document.querySelector<HTMLElement>("#mg-grid-canvas");
   if (canvas && typeof ResizeObserver !== "undefined") {
@@ -657,11 +796,134 @@ export function bindMultiGridEvents(cb: MultiGridCallbacks): void {
         cb.onStateChanged();
       } else if (action === "equalize") {
         equalizeWeights(cb);
+      } else if (action === "restore-grid") {
+        restoreMultiGridLayout(cb);
       } else if (action === "exit") {
         toggleMultiGrid(cb, false);
       }
     });
   });
+
+  // Maximize / switch maximized pane inside multi-grid
+  document.querySelectorAll<HTMLButtonElement>("[data-mg-maximize]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const raw = btn.dataset.mgMaximize ?? "";
+      const sep = raw.indexOf("::");
+      if (sep <= 0) return;
+      const providerId = raw.slice(0, sep);
+      const uuid = raw.slice(sep + 2);
+      maximizePane(providerId, uuid, cb);
+    });
+  });
+
+  // Drag & drop from left account list into multi-grid workspace
+  const workspaceEl = document.querySelector<HTMLElement>(".mg-workspace");
+  if (workspaceEl) {
+    const readDragAccount = (dt: DataTransfer | null): { providerId: string; uuid: string } | null => {
+      if (dt) {
+        try {
+          const raw = dt.getData("application/x-maam-mg-account");
+          if (raw) {
+            const parsed = JSON.parse(raw) as Partial<{ providerId: string; uuid: string }>;
+            if (typeof parsed.providerId === "string" && typeof parsed.uuid === "string" && parsed.providerId && parsed.uuid) {
+              return { providerId: parsed.providerId, uuid: parsed.uuid };
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return draggingExternalAccount;
+    };
+
+    const isAccountDragEvent = (ev: DragEvent): boolean => {
+      if (draggingExternalAccount) return true;
+      const types = ev.dataTransfer?.types;
+      return Boolean(types && Array.from(types).includes("application/x-maam-mg-account"));
+    };
+
+    workspaceEl.addEventListener("dragover", (ev: DragEvent) => {
+      if (!isAccountDragEvent(ev)) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) {
+        ev.dataTransfer.dropEffect = "copy";
+      }
+      workspaceEl.classList.add("is-drop-active");
+      const hoverPane = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".mg-pane[data-mg-col-idx][data-mg-pane-idx]");
+      workspaceEl.querySelectorAll<HTMLElement>(".mg-pane.is-drop-target").forEach((el) => {
+        if (el !== hoverPane) el.classList.remove("is-drop-target");
+      });
+      if (hoverPane) {
+        hoverPane.classList.add("is-drop-target");
+      }
+    });
+
+    workspaceEl.addEventListener("dragleave", (ev: DragEvent) => {
+      if (workspaceEl.contains(ev.relatedTarget as Node | null)) return;
+      workspaceEl.querySelectorAll<HTMLElement>(".mg-pane.is-drop-target").forEach((el) => {
+        el.classList.remove("is-drop-target");
+      });
+    });
+
+    workspaceEl.addEventListener("drop", (ev: DragEvent) => {
+      if (!isAccountDragEvent(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const acc = readDragAccount(ev.dataTransfer);
+      const hoverPane = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".mg-pane[data-mg-col-idx][data-mg-pane-idx]");
+      const targetColIdx = hoverPane ? Number(hoverPane.dataset.mgColIdx) : NaN;
+      const targetPaneIdx = hoverPane ? Number(hoverPane.dataset.mgPaneIdx) : NaN;
+      clearMultiGridDragAccount(cb);
+      if (!acc) return;
+      const validAcc = cb.getAccounts().find((a) => a.providerId === acc.providerId && a.uuid === acc.uuid && a.isWebView);
+      if (!validAcc) return;
+
+      if (state.maximizedKey) {
+        state.maximizedKey = null;
+      }
+      const existingLoc = findPaneLocation(acc.providerId, acc.uuid);
+      if (existingLoc) {
+        if (
+          Number.isInteger(targetColIdx) &&
+          Number.isInteger(targetPaneIdx) &&
+          state.columns[targetColIdx]?.panes[targetPaneIdx] &&
+          (existingLoc.colIdx !== targetColIdx || existingLoc.paneIdx !== targetPaneIdx)
+        ) {
+          const srcPane = state.columns[existingLoc.colIdx].panes[existingLoc.paneIdx];
+          const dstPane = state.columns[targetColIdx].panes[targetPaneIdx];
+          state.columns[existingLoc.colIdx].panes[existingLoc.paneIdx] = { ...dstPane, weight: srcPane.weight };
+          state.columns[targetColIdx].panes[targetPaneIdx] = { ...srcPane, weight: dstPane.weight };
+          saveState();
+          cb.onStateChanged();
+        } else {
+          saveState();
+          cb.onStateChanged();
+        }
+        return;
+      }
+
+      if (getMultiGridPaneCount() < MAX_PANES) {
+        addAccountToMultiGrid(acc.providerId, acc.uuid, cb);
+        return;
+      }
+
+      if (
+        Number.isInteger(targetColIdx) &&
+        Number.isInteger(targetPaneIdx) &&
+        state.columns[targetColIdx]?.panes[targetPaneIdx]
+      ) {
+        const oldPane = state.columns[targetColIdx].panes[targetPaneIdx];
+        state.columns[targetColIdx].panes[targetPaneIdx] = {
+          providerId: acc.providerId,
+          uuid: acc.uuid,
+          zoomPercent: oldPane.zoomPercent,
+          weight: oldPane.weight,
+        };
+        saveState();
+        cb.onStateChanged();
+      }
+    });
+  }
 
   // Layout presets
   document.querySelectorAll<HTMLButtonElement>("[data-mg-preset]").forEach((btn) => {
