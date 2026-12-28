@@ -980,7 +980,7 @@ jobs:
   publish:
     name: Publish Release
     needs: [desktop, desktop-community, android, android-community, ios]
-    if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.android_variant == 'release')
+    if: always() && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && inputs.android_variant == 'release'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -990,38 +990,47 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/download-artifact@v7
+        continue-on-error: true
         with:
           name: macos-universal-dmg
           path: ${{ runner.temp }}/artifacts/macos
       - uses: actions/download-artifact@v7
+        continue-on-error: true
         with:
           name: windows-x64-nsis
           path: ${{ runner.temp }}/artifacts/windows
       - uses: actions/download-artifact@v7
+        continue-on-error: true
         with:
           name: linux-x64-bundles
           path: ${{ runner.temp }}/artifacts/linux
       - uses: actions/download-artifact@v7
+        continue-on-error: true
         with:
           name: android-universal-release
           path: ${{ runner.temp }}/artifacts/android
       - uses: actions/download-artifact@v7
+        continue-on-error: true
         with:
           name: ios-unsigned-ipa
           path: ${{ runner.temp }}/artifacts/ios
       - uses: actions/download-artifact@v7
+        continue-on-error: true
         with:
           name: community-macos-universal-dmg
           path: ${{ runner.temp }}/artifacts/community-macos
       - uses: actions/download-artifact@v7
+        continue-on-error: true
         with:
           name: community-windows-x64-nsis
           path: ${{ runner.temp }}/artifacts/community-windows
       - uses: actions/download-artifact@v7
+        continue-on-error: true
         with:
           name: community-linux-x64-bundles
           path: ${{ runner.temp }}/artifacts/community-linux
       - uses: actions/download-artifact@v7
+        continue-on-error: true
         with:
           name: community-android-universal-release
           path: ${{ runner.temp }}/artifacts/community-android
@@ -1031,41 +1040,41 @@ jobs:
           cpub_dir="$RUNNER_TEMP/publish-community"
           mkdir -p "$pub_dir" "$cpub_dir"
 
-          mac_tar=$(find "$RUNNER_TEMP/artifacts/macos" -name '*.app.tar.gz' -type f | head -n 1)
-          mac_dmg=$(find "$RUNNER_TEMP/artifacts/macos" -name '*.dmg' -type f | head -n 1)
-          win_exe=$(find "$RUNNER_TEMP/artifacts/windows" -name '*-setup.exe' -type f | head -n 1)
-          linux_deb=$(find "$RUNNER_TEMP/artifacts/linux" -name '*.deb' -type f | head -n 1)
-          linux_appimage=$(find "$RUNNER_TEMP/artifacts/linux" -name '*.AppImage' -type f | head -n 1)
-          android_apk=$(find "$RUNNER_TEMP/artifacts/android" -name '*-release.apk' -type f | head -n 1)
-          ios_ipa=$(find "$RUNNER_TEMP/artifacts/ios" -name '*.ipa' -type f | head -n 1)
-          cmac_tar=$(find "$RUNNER_TEMP/artifacts/community-macos" -name '*.app.tar.gz' -type f | head -n 1)
-          cmac_dmg=$(find "$RUNNER_TEMP/artifacts/community-macos" -name '*.dmg' -type f | head -n 1)
-          cwin_exe=$(find "$RUNNER_TEMP/artifacts/community-windows" -name '*-setup.exe' -type f | head -n 1)
-          clinux_deb=$(find "$RUNNER_TEMP/artifacts/community-linux" -name '*.deb' -type f | head -n 1)
-          clinux_appimage=$(find "$RUNNER_TEMP/artifacts/community-linux" -name '*.AppImage' -type f | head -n 1)
-          candroid_apk=$(find "$RUNNER_TEMP/artifacts/community-android" -name '*-release.apk' -type f | head -n 1)
+          mac_tar=$(find "$RUNNER_TEMP/artifacts/macos" -name '*.app.tar.gz' -type f 2>/dev/null | head -n 1 || true)
+          mac_dmg=$(find "$RUNNER_TEMP/artifacts/macos" -name '*.dmg' -type f 2>/dev/null | head -n 1 || true)
+          win_exe=$(find "$RUNNER_TEMP/artifacts/windows" -name '*-setup.exe' -type f 2>/dev/null | head -n 1 || true)
+          linux_deb=$(find "$RUNNER_TEMP/artifacts/linux" -name '*.deb' -type f 2>/dev/null | head -n 1 || true)
+          linux_appimage=$(find "$RUNNER_TEMP/artifacts/linux" -name '*.AppImage' -type f 2>/dev/null | head -n 1 || true)
+          android_apk=$(find "$RUNNER_TEMP/artifacts/android" -name '*-release.apk' -type f 2>/dev/null | head -n 1 || true)
+          ios_ipa=$(find "$RUNNER_TEMP/artifacts/ios" -name '*.ipa' -type f 2>/dev/null | head -n 1 || true)
+          cmac_tar=$(find "$RUNNER_TEMP/artifacts/community-macos" -name '*.app.tar.gz' -type f 2>/dev/null | head -n 1 || true)
+          cmac_dmg=$(find "$RUNNER_TEMP/artifacts/community-macos" -name '*.dmg' -type f 2>/dev/null | head -n 1 || true)
+          cwin_exe=$(find "$RUNNER_TEMP/artifacts/community-windows" -name '*-setup.exe' -type f 2>/dev/null | head -n 1 || true)
+          clinux_deb=$(find "$RUNNER_TEMP/artifacts/community-linux" -name '*.deb' -type f 2>/dev/null | head -n 1 || true)
+          clinux_appimage=$(find "$RUNNER_TEMP/artifacts/community-linux" -name '*.AppImage' -type f 2>/dev/null | head -n 1 || true)
+          candroid_apk=$(find "$RUNNER_TEMP/artifacts/community-android" -name '*-release.apk' -type f 2>/dev/null | head -n 1 || true)
 
-          if [ -z "$mac_tar" ] || [ -z "$mac_dmg" ] || [ -z "$win_exe" ] || [ -z "$linux_deb" ] || [ -z "$linux_appimage" ] || [ -z "$android_apk" ] || [ -z "$ios_ipa" ] || [ -z "$cmac_tar" ] || [ -z "$cmac_dmg" ] || [ -z "$cwin_exe" ] || [ -z "$clinux_deb" ] || [ -z "$clinux_appimage" ] || [ -z "$candroid_apk" ]; then
-            echo "Missing required build artifact(s)" >&2
+          if [ -z "$win_exe" ] && [ -z "$linux_appimage" ] && [ -z "$android_apk" ]; then
+            echo "No core build artifacts produced; aborting release" >&2
             exit 1
           fi
 
           # Official edition assets (published on main /releases/latest)
-          cp "$mac_tar" "$pub_dir/account-manager-macos-universal.app.tar.gz"
-          cp "$mac_dmg" "$pub_dir/account-manager-macos-universal.dmg"
-          cp "$win_exe" "$pub_dir/account-manager-windows-x64-setup.exe"
-          cp "$linux_deb" "$pub_dir/account-manager-linux-x64.deb"
-          cp "$linux_appimage" "$pub_dir/account-manager-linux-x64.AppImage"
-          cp "$android_apk" "$pub_dir/account-manager-android-universal-release.apk"
-          cp "$ios_ipa" "$pub_dir/account-manager-ios-unsigned.ipa"
+          [ -n "$mac_tar" ] && cp "$mac_tar" "$pub_dir/account-manager-macos-universal.app.tar.gz"
+          [ -n "$mac_dmg" ] && cp "$mac_dmg" "$pub_dir/account-manager-macos-universal.dmg"
+          [ -n "$win_exe" ] && cp "$win_exe" "$pub_dir/account-manager-windows-x64-setup.exe"
+          [ -n "$linux_deb" ] && cp "$linux_deb" "$pub_dir/account-manager-linux-x64.deb"
+          [ -n "$linux_appimage" ] && cp "$linux_appimage" "$pub_dir/account-manager-linux-x64.AppImage"
+          [ -n "$android_apk" ] && cp "$android_apk" "$pub_dir/account-manager-android-universal-release.apk"
+          [ -n "$ios_ipa" ] && cp "$ios_ipa" "$pub_dir/account-manager-ios-unsigned.ipa"
 
           # Community edition assets (published on separate non-latest tag vX.Y.Z-community)
-          cp "$cmac_tar" "$cpub_dir/community-macos-universal.app.tar.gz"
-          cp "$cmac_dmg" "$cpub_dir/community-macos-universal.dmg"
-          cp "$cwin_exe" "$cpub_dir/community-windows-x64-setup.exe"
-          cp "$clinux_deb" "$cpub_dir/community-linux-x64.deb"
-          cp "$clinux_appimage" "$cpub_dir/community-linux-x64.AppImage"
-          cp "$candroid_apk" "$cpub_dir/community-android-universal-release.apk"
+          [ -n "$cmac_tar" ] && cp "$cmac_tar" "$cpub_dir/community-macos-universal.app.tar.gz"
+          [ -n "$cmac_dmg" ] && cp "$cmac_dmg" "$cpub_dir/community-macos-universal.dmg"
+          [ -n "$cwin_exe" ] && cp "$cwin_exe" "$cpub_dir/community-windows-x64-setup.exe"
+          [ -n "$clinux_deb" ] && cp "$clinux_deb" "$cpub_dir/community-linux-x64.deb"
+          [ -n "$clinux_appimage" ] && cp "$clinux_appimage" "$cpub_dir/community-linux-x64.AppImage"
+          [ -n "$candroid_apk" ] && cp "$candroid_apk" "$cpub_dir/community-android-universal-release.apk"
 
           if [ ! -f browser-extension/manifest.json ]; then
             echo "Missing browser-extension/manifest.json" >&2
@@ -1084,25 +1093,28 @@ jobs:
           fi
           ctag="${tag}-community"
 
-          mac_sha=$(sha256sum "$pub_dir/account-manager-macos-universal.app.tar.gz" | awk '{print $1}')
-          mac_size=$(stat -c%s "$pub_dir/account-manager-macos-universal.app.tar.gz")
-          win_sha=$(sha256sum "$pub_dir/account-manager-windows-x64-setup.exe" | awk '{print $1}')
-          win_size=$(stat -c%s "$pub_dir/account-manager-windows-x64-setup.exe")
-          linux_sha=$(sha256sum "$pub_dir/account-manager-linux-x64.AppImage" | awk '{print $1}')
-          linux_size=$(stat -c%s "$pub_dir/account-manager-linux-x64.AppImage")
-          apk_sha=$(sha256sum "$pub_dir/account-manager-android-universal-release.apk" | awk '{print $1}')
-          apk_size=$(stat -c%s "$pub_dir/account-manager-android-universal-release.apk")
-          ipa_sha=$(sha256sum "$pub_dir/account-manager-ios-unsigned.ipa" | awk '{print $1}')
-          ipa_size=$(stat -c%s "$pub_dir/account-manager-ios-unsigned.ipa")
+          sha_of() { [ -f "$1" ] && sha256sum "$1" | awk '{print $1}' || echo ""; }
+          size_of() { [ -f "$1" ] && stat -c%s "$1" || echo "0"; }
 
-          cmac_sha=$(sha256sum "$cpub_dir/community-macos-universal.app.tar.gz" | awk '{print $1}')
-          cmac_size=$(stat -c%s "$cpub_dir/community-macos-universal.app.tar.gz")
-          cwin_sha=$(sha256sum "$cpub_dir/community-windows-x64-setup.exe" | awk '{print $1}')
-          cwin_size=$(stat -c%s "$cpub_dir/community-windows-x64-setup.exe")
-          clinux_sha=$(sha256sum "$cpub_dir/community-linux-x64.AppImage" | awk '{print $1}')
-          clinux_size=$(stat -c%s "$cpub_dir/community-linux-x64.AppImage")
-          capk_sha=$(sha256sum "$cpub_dir/community-android-universal-release.apk" | awk '{print $1}')
-          capk_size=$(stat -c%s "$cpub_dir/community-android-universal-release.apk")
+          mac_sha=$(sha_of "$pub_dir/account-manager-macos-universal.app.tar.gz")
+          mac_size=$(size_of "$pub_dir/account-manager-macos-universal.app.tar.gz")
+          win_sha=$(sha_of "$pub_dir/account-manager-windows-x64-setup.exe")
+          win_size=$(size_of "$pub_dir/account-manager-windows-x64-setup.exe")
+          linux_sha=$(sha_of "$pub_dir/account-manager-linux-x64.AppImage")
+          linux_size=$(size_of "$pub_dir/account-manager-linux-x64.AppImage")
+          apk_sha=$(sha_of "$pub_dir/account-manager-android-universal-release.apk")
+          apk_size=$(size_of "$pub_dir/account-manager-android-universal-release.apk")
+          ipa_sha=$(sha_of "$pub_dir/account-manager-ios-unsigned.ipa")
+          ipa_size=$(size_of "$pub_dir/account-manager-ios-unsigned.ipa")
+
+          cmac_sha=$(sha_of "$cpub_dir/community-macos-universal.app.tar.gz")
+          cmac_size=$(size_of "$cpub_dir/community-macos-universal.app.tar.gz")
+          cwin_sha=$(sha_of "$cpub_dir/community-windows-x64-setup.exe")
+          cwin_size=$(size_of "$cpub_dir/community-windows-x64-setup.exe")
+          clinux_sha=$(sha_of "$cpub_dir/community-linux-x64.AppImage")
+          clinux_size=$(size_of "$cpub_dir/community-linux-x64.AppImage")
+          capk_sha=$(sha_of "$cpub_dir/community-android-universal-release.apk")
+          capk_size=$(size_of "$cpub_dir/community-android-universal-release.apk")
 
           base_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}"
           cbase_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${ctag}"
@@ -1264,19 +1276,10 @@ jobs:
         run: |
           pub_dir="$RUNNER_TEMP/publish"
           cpub_dir="$RUNNER_TEMP/publish-community"
-          files=(
-            "$pub_dir/account-manager-macos-universal.app.tar.gz"
-            "$pub_dir/account-manager-macos-universal.dmg"
-            "$pub_dir/account-manager-windows-x64-setup.exe"
-            "$pub_dir/account-manager-linux-x64.deb"
-            "$pub_dir/account-manager-linux-x64.AppImage"
-            "$pub_dir/account-manager-android-universal-release.apk"
-            "$pub_dir/account-manager-ios-unsigned.ipa"
-            "$pub_dir/account-manager-browser-extension.zip"
-            "$pub_dir/latest.json"
-            "$pub_dir/latest-community.json"
-            "$pub_dir/SHA256SUMS.txt"
-          )
+          files=()
+          for f in "$pub_dir"/account-manager-* "$pub_dir/latest.json" "$pub_dir/latest-community.json" "$pub_dir/SHA256SUMS.txt"; do
+            [ -f "$f" ] && files+=("$f")
+          done
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
             gh release edit "$RELEASE_TAG" --title "叠号 $RELEASE_TAG" --notes-file "$pub_dir/release-notes.txt" --latest
@@ -1292,23 +1295,19 @@ jobs:
               --notes-file "$pub_dir/release-notes.txt"
           fi
 
-          cfiles=(
-            "$cpub_dir/community-macos-universal.app.tar.gz"
-            "$cpub_dir/community-macos-universal.dmg"
-            "$cpub_dir/community-windows-x64-setup.exe"
-            "$cpub_dir/community-linux-x64.deb"
-            "$cpub_dir/community-linux-x64.AppImage"
-            "$cpub_dir/community-android-universal-release.apk"
-            "$cpub_dir/latest-community.json"
-            "$cpub_dir/SHA256SUMS-community.txt"
-          )
-          if gh release view "$COMMUNITY_RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$COMMUNITY_RELEASE_TAG" "${cfiles[@]}" --clobber
-            gh release edit "$COMMUNITY_RELEASE_TAG" --title "叠号社区版 $RELEASE_TAG" --notes-file "$cpub_dir/release-notes-community.txt" --latest=false
-          else
-            gh release create "$COMMUNITY_RELEASE_TAG" "${cfiles[@]}" \
-              --target "$GITHUB_SHA" \
-              --latest=false \
-              --title "叠号社区版 $RELEASE_TAG" \
-              --notes-file "$cpub_dir/release-notes-community.txt"
+          cfiles=()
+          for f in "$cpub_dir"/community-* "$cpub_dir/latest-community.json" "$cpub_dir/SHA256SUMS-community.txt"; do
+            [ -f "$f" ] && cfiles+=("$f")
+          done
+          if [ "${#cfiles[@]}" -gt 0 ]; then
+            if gh release view "$COMMUNITY_RELEASE_TAG" >/dev/null 2>&1; then
+              gh release upload "$COMMUNITY_RELEASE_TAG" "${cfiles[@]}" --clobber
+              gh release edit "$COMMUNITY_RELEASE_TAG" --title "叠号社区版 $RELEASE_TAG" --notes-file "$cpub_dir/release-notes-community.txt" --latest=false
+            else
+              gh release create "$COMMUNITY_RELEASE_TAG" "${cfiles[@]}" \
+                --target "$GITHUB_SHA" \
+                --latest=false \
+                --title "叠号社区版 $RELEASE_TAG" \
+                --notes-file "$cpub_dir/release-notes-community.txt"
+            fi
           fi

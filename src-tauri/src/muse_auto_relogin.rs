@@ -671,6 +671,81 @@ pub fn parse_http_date_to_unix(raw: &str) -> Option<i64> {
   Some(days * 86_400 + hour * 3600 + min * 60 + sec)
 }
 
+/// Parse mail API timestamps (Unix sec/ms, ISO-8601 with Z or ±HH:MM, or RFC 2822) into Unix seconds.
+pub fn parse_mail_timestamp_value(v: &Value) -> Option<i64> {
+  if let Some(n) = v.as_i64().or_else(|| v.as_u64().map(|u| u as i64)) {
+    if n <= 0 {
+      return None;
+    }
+    return Some(if n > 10_000_000_000 { n / 1000 } else { n });
+  }
+  let raw = v.as_str()?.trim();
+  if raw.is_empty() {
+    return None;
+  }
+  if raw.bytes().all(|b| b.is_ascii_digit()) {
+    if let Ok(n) = raw.parse::<i64>() {
+      return (n > 0).then_some(if n > 10_000_000_000 { n / 1000 } else { n });
+    }
+  }
+  // ISO-8601: YYYY-MM-DD[T ]HH:MM:SS[.sss][Z|±HH:MM]
+  if raw.len() >= 19
+    && raw.as_bytes()[4] == b'-'
+    && raw.as_bytes()[7] == b'-'
+    && matches!(raw.as_bytes()[10], b'T' | b't' | b' ')
+  {
+    let year: i64 = raw[0..4].parse().ok()?;
+    let month: u32 = raw[5..7].parse().ok()?;
+    let day: u32 = raw[8..10].parse().ok()?;
+    let hour: i64 = raw[11..13].parse().ok()?;
+    let min: i64 = raw[14..16].parse().ok()?;
+    let sec: i64 = raw[17..19].parse().ok()?;
+    if (1..=12).contains(&month) && (1..=31).contains(&day) && (0..=23).contains(&hour) && (0..=59).contains(&min) && (0..=60).contains(&sec) {
+      let mut base = days_from_civil(year, month, day) * 86_400 + hour * 3600 + min * 60 + sec;
+      // Check timezone suffix after seconds/fractional seconds
+      let rest = &raw[19..];
+      if let Some(tz_pos) = rest.find(['+', '-']) {
+        let sign = if rest.as_bytes()[tz_pos] == b'-' { -1i64 } else { 1i64 };
+        let tz = rest[tz_pos + 1..].trim();
+        let tz_parts: Vec<&str> = tz.split(':').collect();
+        if tz_parts.len() == 2 {
+          if let (Ok(th), Ok(tm)) = (tz_parts[0].parse::<i64>(), tz_parts[1].parse::<i64>()) {
+            base -= sign * (th * 3600 + tm * 60);
+          }
+        }
+      }
+      return Some(base);
+    }
+  }
+  parse_http_date_to_unix(raw)
+}
+
+fn extract_item_timestamp_unix(obj: &Value) -> Option<i64> {
+  for key in [
+    "receivedAt",
+    "received_at",
+    "createdAt",
+    "created_at",
+    "date",
+    "timestamp",
+    "time",
+    "internalDate",
+  ] {
+    if let Some(ts) = obj.get(key).and_then(parse_mail_timestamp_value) {
+      return Some(ts);
+    }
+  }
+  None
+}
+
+fn is_transient_timeout_body(status: reqwest::StatusCode, text: &str) -> bool {
+  if matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504) {
+    return true;
+  }
+  let low = text.to_ascii_lowercase();
+  low.contains("timed out") || low.contains("gateway time-out")
+}
+
 #[derive(Debug, Clone)]
 struct CookieEntry {
   name: String,
@@ -1323,7 +1398,7 @@ impl UlifeMailClient {
   }
 
   /// Fallback via Oracle x-blog `GET /muse-accounts/:id/email-code` (handles QQ/Foxmail/163/yeah & 4 self-hosted domains).
-  async fn fetch_remote_muse_email_code(&self, email: &str) -> Option<(String, String)> {
+  async fn fetch_remote_muse_email_code(&self, email: &str, min_received_unix: i64) -> Option<(String, String)> {
     let target_low = email.trim().to_ascii_lowercase();
     let data = self.get_json("/muse-accounts").await.ok()?;
     let arr = data
@@ -1355,6 +1430,15 @@ impl UlifeMailClient {
       .get_json(&format!("/muse-accounts/{muse_id}/email-code"))
       .await
       .ok()?;
+    if min_received_unix > 0 {
+      if let Some(ts) = extract_item_timestamp_unix(&resp)
+        .or_else(|| resp.get("data").and_then(extract_item_timestamp_unix))
+      {
+        if ts < min_received_unix {
+          return None;
+        }
+      }
+    }
     let code = resp
       .get("code")
       .or_else(|| resp.get("otp"))
@@ -1374,7 +1458,7 @@ impl UlifeMailClient {
     Some((code, format!("muse_email_code:{muse_id}:{received_at}")))
   }
 
-  async fn snapshot_uids(&self, channel: &MailboxChannel) -> HashSet<String> {
+  async fn snapshot_uids(&self, email: &str, channel: &MailboxChannel) -> HashSet<String> {
     let mut out = HashSet::new();
     let path = channel.list_path();
     for attempt in 0..2 {
@@ -1408,15 +1492,21 @@ impl UlifeMailClient {
         tokio::time::sleep(Duration::from_millis(500)).await;
       }
     }
+    // Also snapshot current remote email-code marker so pre-existing codes without timestamps are skipped
+    if let Some((_, marker)) = self.fetch_remote_muse_email_code(email, 0).await {
+      out.insert(marker);
+    }
     out
   }
 
-  /// Wait for a new 6-digit OTP email not in `checked`, returning `(otp_code, matched_uid)`.
+  /// Wait for a new 6-digit OTP email not in `checked` and received at/after `min_received_unix`,
+  /// returning `(otp_code, matched_uid)`.
   async fn wait_for_otp(
     &self,
     email: &str,
     channel: &MailboxChannel,
     checked: &mut HashSet<String>,
+    min_received_unix: i64,
     deadline: Instant,
   ) -> Option<(String, String)> {
     let list_path = channel.list_path();
@@ -1447,6 +1537,14 @@ impl UlifeMailClient {
             if uid.is_empty() || checked.contains(&uid) {
               continue;
             }
+            if min_received_unix > 0 {
+              if let Some(item_ts) = extract_item_timestamp_unix(it) {
+                if item_ts < min_received_unix {
+                  checked.insert(uid);
+                  continue;
+                }
+              }
+            }
             let subj = it.get("subject").and_then(|v| v.as_str()).unwrap_or("");
             let frm = it.get("from").and_then(|v| v.as_str()).unwrap_or("");
             let combined_meta = format!("{subj} {frm}").to_ascii_lowercase();
@@ -1464,6 +1562,14 @@ impl UlifeMailClient {
             }
             let detail_path = channel.detail_path(&uid);
             if let Ok(detail) = self.get_json(&detail_path).await {
+              if min_received_unix > 0 {
+                if let Some(detail_ts) = extract_item_timestamp_unix(&detail) {
+                  if detail_ts < min_received_unix {
+                    checked.insert(uid);
+                    continue;
+                  }
+                }
+              }
               let mut joined = String::new();
               for k in ["subject", "text", "textBody", "html", "htmlBody", "body"] {
                 if let Some(s) = detail.get(k).and_then(|v| v.as_str()) {
@@ -1482,7 +1588,7 @@ impl UlifeMailClient {
         }
       }
       if poll_round % 4 == 0 {
-        if let Some((code, marker)) = self.fetch_remote_muse_email_code(email).await {
+        if let Some((code, marker)) = self.fetch_remote_muse_email_code(email, min_received_unix).await {
           if !checked.contains(&marker) {
             checked.insert(marker.clone());
             return Some((code, marker));
@@ -1639,28 +1745,46 @@ async fn send_with_jar(
   jar: &mut SimpleCookieJar,
   method: reqwest::Method,
   url_str: &str,
-  mut headers: HeaderMap,
+  headers: HeaderMap,
   body: Option<Vec<u8>>,
 ) -> Result<(reqwest::StatusCode, HeaderMap, String, Url), String> {
   let url = Url::parse(url_str).map_err(|e| format!("无效 URL {url_str}: {e}"))?;
-  if let Some(cookie_val) = jar.cookie_header_for(&url) {
-    if let Ok(hv) = HeaderValue::from_str(&cookie_val) {
-      headers.insert(COOKIE, hv);
+  let mut last_err = String::new();
+  for attempt in 0..4u32 {
+    if attempt > 0 {
+      tokio::time::sleep(Duration::from_millis(1200 * (attempt as u64))).await;
+    }
+    let mut attempt_headers = headers.clone();
+    if let Some(cookie_val) = jar.cookie_header_for(&url) {
+      if let Ok(hv) = HeaderValue::from_str(&cookie_val) {
+        attempt_headers.insert(COOKIE, hv);
+      }
+    }
+    let mut req = client.request(method.clone(), url.clone()).headers(attempt_headers);
+    if let Some(ref b) = body {
+      req = req.body(b.clone());
+    }
+    match req.send().await {
+      Ok(resp) => {
+        let status = resp.status();
+        let resp_headers = resp.headers().clone();
+        jar.absorb_headers(&url, &resp_headers);
+        let text = resp.text().await.unwrap_or_default();
+        if attempt < 3 && is_transient_timeout_body(status, &text) {
+          last_err = format!("HTTP {} {}", status.as_u16(), snippet(&text, 120));
+          continue;
+        }
+        return Ok((status, resp_headers, text, url));
+      }
+      Err(e) => {
+        last_err = format!("请求 {url_str} 失败: {e}");
+        if attempt < 3 {
+          continue;
+        }
+      }
     }
   }
-  let mut req = client.request(method, url.clone()).headers(headers);
-  if let Some(b) = body {
-    req = req.body(b);
-  }
-  let resp = req
-    .send()
-    .await
-    .map_err(|e| format!("请求 {url_str} 失败: {e}"))?;
-  let status = resp.status();
-  let resp_headers = resp.headers().clone();
-  jar.absorb_headers(&url, &resp_headers);
-  let text = resp.text().await.unwrap_or_default();
-  Ok((status, resp_headers, text, url))
+  Err(last_err)
 }
 
 /// 7.19 原生认证请求头：`Authorization: Bearer <access_token>` + `X-API-Version: 1.0.0`。
@@ -1863,9 +1987,10 @@ async fn relogin_via_hatch_native(
   };
   let auth_headers = hatch_api_headers(Some(&access_token));
 
-  // 2. 先快照邮箱 UID，再 send_otp
+  // 2. 先快照邮箱 UID 与请求时间戳，再 send_otp
   let mail_channel = mail.resolve_channel(email).await;
-  let mut checked_uids = mail.snapshot_uids(&mail_channel).await;
+  let mut checked_uids = mail.snapshot_uids(email, &mail_channel).await;
+  let otp_requested_at = (now_unix_secs() as i64).saturating_sub(5);
   let send_body = serde_json::to_vec(&json!({
     "contact_point": email,
     "region": region,
@@ -1910,7 +2035,7 @@ async fn relogin_via_hatch_native(
   let mut confirmed = false;
   for confirm_try in 0..2 {
     let Some((otp_code, _matched_uid)) = mail
-      .wait_for_otp(email, &mail_channel, &mut checked_uids, otp_deadline)
+      .wait_for_otp(email, &mail_channel, &mut checked_uids, otp_requested_at, otp_deadline)
       .await
     else {
       return Err((
@@ -1994,7 +2119,7 @@ async fn relogin_via_hatch_native(
       }
       let tf_deadline = Instant::now() + Duration::from_secs(cfg.otp_timeout_secs);
       mail
-        .wait_for_otp(email, &mail_channel, &mut checked_uids, tf_deadline)
+        .wait_for_otp(email, &mail_channel, &mut checked_uids, otp_requested_at, tf_deadline)
         .await
         .map(|(code, _)| code)
         .ok_or_else(|| {
@@ -2050,16 +2175,26 @@ async fn relogin_via_legacy_native(
 ) -> Result<Value, (String, String)> {
   let waterfall_id = Uuid::new_v4().to_string();
 
-  // 1. Warm up base cookies
-  let _ = send_with_jar(
-    client,
-    jar,
-    reqwest::Method::GET,
-    &format!("{MUSE_ORIGIN}/"),
-    nav_headers(profile, "none"),
-    None,
-  )
-  .await;
+  // 1. Warm up base cookies (retry if proxy/page returns timeout)
+  for warmup_try in 0..3 {
+    if warmup_try > 0 {
+      tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+    if let Ok((st, _, txt, _)) = send_with_jar(
+      client,
+      jar,
+      reqwest::Method::GET,
+      &format!("{MUSE_ORIGIN}/"),
+      nav_headers(profile, "none"),
+      None,
+    )
+    .await
+    {
+      if st.is_success() && !is_transient_timeout_body(st, &txt) {
+        break;
+      }
+    }
+  }
   let _ = send_with_jar(
     client,
     jar,
@@ -2122,9 +2257,10 @@ async fn relogin_via_legacy_native(
     HeaderValue::from_static("login_home"),
   );
 
-  // 3. Resolve mailbox channel, snapshot UIDs, then send OTP
+  // 3. Resolve mailbox channel, snapshot UIDs & request timestamp, then send OTP
   let mail_channel = mail.resolve_channel(email).await;
-  let mut checked_uids = mail.snapshot_uids(&mail_channel).await;
+  let mut checked_uids = mail.snapshot_uids(email, &mail_channel).await;
+  let otp_requested_at = (now_unix_secs() as i64).saturating_sub(5);
   let send_body = serde_json::to_vec(&json!({
     "contact_point": email,
     "region": region,
@@ -2163,7 +2299,7 @@ async fn relogin_via_legacy_native(
   let mut confirmed = false;
   for confirm_try in 0..2 {
     let Some((otp_code, _matched_uid)) = mail
-      .wait_for_otp(email, &mail_channel, &mut checked_uids, otp_deadline)
+      .wait_for_otp(email, &mail_channel, &mut checked_uids, otp_requested_at, otp_deadline)
       .await
     else {
       return Err((
@@ -2498,6 +2634,20 @@ mod tests {
     let p2 = select_browser_profile("acct-a");
     assert_eq!(p1.ua, p2.ua);
     assert!(base_muse_headers(p1).contains_key("sec-fetch-site"));
+  }
+
+  #[test]
+  fn mail_timestamp_and_transient_timeout_detection() {
+    let z = parse_mail_timestamp_value(&json!("2026-12-28T07:08:13.000Z")).unwrap();
+    let plus8 = parse_mail_timestamp_value(&json!("2026-12-28T15:08:13+08:00")).unwrap();
+    assert_eq!(z, plus8);
+    assert_eq!(parse_mail_timestamp_value(&json!(z * 1000)), Some(z));
+    assert!(is_transient_timeout_body(
+      reqwest::StatusCode::OK,
+      "<html><body>timed out</body></html>"
+    ));
+    assert!(is_transient_timeout_body(reqwest::StatusCode::GATEWAY_TIMEOUT, ""));
+    assert!(!is_transient_timeout_body(reqwest::StatusCode::OK, "{\"ok\":true}"));
   }
 
   #[test]
