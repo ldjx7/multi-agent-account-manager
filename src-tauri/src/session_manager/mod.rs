@@ -88,7 +88,8 @@ use webview_scripts::*;
 
 mod accounts_proxy;
 pub use accounts_proxy::{
-  BatchImportAccountItem, BatchImportAccountsResult, CustomProfilesDirStatus,
+  BatchImportAccountItem, BatchImportAccountRowResult, BatchImportAccountsResult,
+  CustomProfilesDirStatus,
   TrimWebviewCachesResult,
 };
 mod aihub_enhancements;

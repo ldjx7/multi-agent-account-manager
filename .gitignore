@@ -27,10 +27,8 @@ sync-server/target
 sync-server/data
 .workbuddy/
 .pro-overlay/
-src-tauri/src/extensions_local/
-src-tauri/capabilities/extensions-local.json
+src-tauri/src/extensions_local/pro.env
 src-tauri/tauri.desktop.pro.conf.json
-src/extensions/local/
 
 
 # ==============================================================================
