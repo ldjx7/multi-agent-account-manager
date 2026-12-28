@@ -71,6 +71,8 @@ fn db_path(app: &AppHandle) -> Result<PathBuf, String> {
 pub fn open_db(app: &AppHandle) -> Result<Connection, String> {
   let path = db_path(app)?;
   let conn = Connection::open(&path).map_err(|e| format!("打开 studio.db 失败: {e}"))?;
+  let _ = conn.busy_timeout(std::time::Duration::from_millis(5000));
+  let _ = conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
   conn
     .execute_batch(
       "CREATE TABLE IF NOT EXISTS studio_projects (

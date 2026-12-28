@@ -95,6 +95,7 @@ async fn run_ai_node(
   mgr: &Arc<SessionManager>,
   account_key_raw: Option<&str>,
   prompt: &str,
+  cancel_flag: &AtomicBool,
 ) -> Result<String, String> {
   let snap = mgr.get_snapshot().await;
   let (pid, uuid) = if let Some(raw) = account_key_raw.filter(|s| s.contains("::")) {
@@ -140,6 +141,9 @@ async fn run_ai_node(
 
   let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
   loop {
+    if cancel_flag.load(Ordering::Relaxed) {
+      return Err("工作流已被取消".to_string());
+    }
     let cur = mgr.get_snapshot().await;
     if let Some(msg) = cur
       .cue_direct_chats
@@ -181,6 +185,7 @@ pub fn spawn_run(
   };
   upsert_run(&app, &run_info)?;
 
+  cancel_project_runs(&project_id);
   let cancel_flag = Arc::new(AtomicBool::new(false));
   if let Ok(mut map) = cancel_map().lock() {
     map.insert(project_id.clone(), Arc::clone(&cancel_flag));
@@ -240,7 +245,7 @@ pub fn spawn_run(
             if combined_prompt.is_empty() {
               Err("节点提示词为空".to_string())
             } else {
-              run_ai_node(&app, &mgr, proj.nodes[idx].account_key.as_deref(), &combined_prompt).await
+              run_ai_node(&app, &mgr, proj.nodes[idx].account_key.as_deref(), &combined_prompt, &cancel_flag).await
             }
           }
         };

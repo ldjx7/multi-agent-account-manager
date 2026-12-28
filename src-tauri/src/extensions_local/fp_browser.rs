@@ -324,6 +324,12 @@ pub async fn download_fp_browser_kernel(app: AppHandle) -> Result<FpBrowserState
   Ok(build_state(&app))
 }
 
+fn is_safe_profile_id(id: &str) -> bool {
+  !id.is_empty()
+    && id.len() <= 64
+    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 #[tauri::command]
 pub async fn upsert_social_profile(
   app: AppHandle,
@@ -331,8 +337,13 @@ pub async fn upsert_social_profile(
 ) -> Result<FpBrowserState, String> {
   let mut store = load_store(&app);
   let mut next = profile;
-  if next.id.trim().is_empty() {
+  let trimmed_id = next.id.trim().to_string();
+  if trimmed_id.is_empty() {
     next.id = format!("fp_{}", uuid::Uuid::new_v4().simple());
+  } else if is_safe_profile_id(&trimmed_id) {
+    next.id = trimmed_id;
+  } else {
+    return Err("环境 ID 仅允许字母、数字、下划线或连字符".to_string());
   }
   if next.name.trim().is_empty() {
     next.name = "新建指纹环境".to_string();
@@ -423,6 +434,9 @@ pub async fn launch_social_profile(
     .cloned()
     .ok_or_else(|| "未找到目标指纹环境配置".to_string())?;
 
+  if !is_safe_profile_id(&profile.id) {
+    return Err("无效的环境 ID".to_string());
+  }
   let profile_dir = app
     .path()
     .app_data_dir()
@@ -467,7 +481,12 @@ pub async fn launch_social_profile(
     cmd.arg(format!("--proxy-server={}", profile.proxy_url.trim()));
   }
   if !profile.entry_url.trim().is_empty() {
-    cmd.arg(profile.entry_url.trim());
+    let url_trim = profile.entry_url.trim();
+    if !url_trim.starts_with("http://") && !url_trim.starts_with("https://") {
+      return Err("启动网址仅支持 http:// 或 https:// 协议".to_string());
+    }
+    cmd.arg("--");
+    cmd.arg(url_trim);
   }
 
   cmd.stdin(Stdio::null());

@@ -353,7 +353,9 @@ fn main() {
   let mut attributes = tauri_build::Attributes::new()
     .app_manifest(tauri_build::AppManifest::new().commands(APP_COMMANDS));
 
-  if std::path::Path::new("src/extensions_local/mod.rs").exists() {
+  let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+  let is_desktop = target_os != "android" && target_os != "ios";
+  if is_desktop && std::path::Path::new("src/extensions_local/mod.rs").exists() {
     println!("cargo:rustc-cfg=has_local_extensions");
     if let Ok(raw) = std::fs::read_to_string("src/extensions_local/commands.txt") {
       let refs: Vec<&'static str> = raw

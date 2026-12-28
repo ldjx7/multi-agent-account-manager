@@ -217,9 +217,14 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle, mgr: Arc<
   let mut buf = Vec::with_capacity(8192);
   let mut tmp = [0u8; 4096];
   let mut header_end = None;
+  let header_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
 
-  while buf.len() < 2 * 1024 * 1024 {
-    match tokio::time::timeout(Duration::from_secs(10), stream.read(&mut tmp)).await {
+  while buf.len() < 64 * 1024 {
+    let remaining = header_deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+      return;
+    }
+    match tokio::time::timeout(remaining, stream.read(&mut tmp)).await {
       Ok(Ok(0)) => break,
       Ok(Ok(n)) => {
         buf.extend_from_slice(&tmp[..n]);
@@ -255,11 +260,26 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle, mgr: Arc<
     }
   }
 
-  while buf.len() < h_end + content_len && buf.len() < 8 * 1024 * 1024 {
-    match tokio::time::timeout(Duration::from_secs(10), stream.read(&mut tmp)).await {
+  if content_len > 8 * 1024 * 1024 {
+    let _ = write_json_response(
+      &mut stream,
+      413,
+      &json!({ "error": { "message": "Payload Too Large", "type": "invalid_request_error" } }),
+    )
+    .await;
+    return;
+  }
+
+  let body_deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+  while buf.len() < h_end + content_len {
+    let remaining = body_deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remaining.is_zero() {
+      return;
+    }
+    match tokio::time::timeout(remaining, stream.read(&mut tmp)).await {
       Ok(Ok(0)) => break,
       Ok(Ok(n)) => buf.extend_from_slice(&tmp[..n]),
-      _ => break,
+      _ => return,
     }
   }
   let body = if buf.len() >= h_end + content_len {
@@ -288,7 +308,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle, mgr: Arc<
     .or_else(|| auth_header.strip_prefix("bearer "))
     .unwrap_or("")
     .trim();
-  if !cfg.api_key.trim().is_empty() && !constant_time_eq(token, &cfg.api_key) {
+  if cfg.api_key.trim().is_empty() || !constant_time_eq(token, &cfg.api_key) {
     let _ = write_json_response(
       &mut stream,
       401,
@@ -500,6 +520,9 @@ async fn select_account_for_gateway(
           .iter()
           .find(|a| a.provider_id == k.provider_id && a.uuid == k.uuid)
         {
+          if let Ok(mut m) = account_last_used_map().lock() {
+            m.insert(k_str, now);
+          }
           return Ok((pool.model_alias.clone(), k.clone(), acc.alias.clone()));
         }
       }
@@ -626,6 +649,9 @@ async fn send_and_wait_reply(
       }
     }
     if tokio::time::Instant::now() >= deadline {
+      if let Ok(mut m) = account_cooldown_map().lock() {
+        m.insert(k_str, now_ms() + error_cooldown_secs.saturating_mul(1000));
+      }
       return Err("等待账号回复超时（120s）".to_string());
     }
     tokio::time::sleep(Duration::from_millis(350)).await;
@@ -656,15 +682,13 @@ async fn write_json_response(
     400 => "Bad Request",
     401 => "Unauthorized",
     404 => "Not Found",
+    413 => "Payload Too Large",
     502 => "Bad Gateway",
     _ => "OK",
   };
   let header = format!(
     "HTTP/1.1 {status_code} {status_text}\r\n\
      Content-Type: application/json; charset=utf-8\r\n\
-     Access-Control-Allow-Origin: *\r\n\
-     Access-Control-Allow-Headers: Authorization, Content-Type\r\n\
-     Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
      Content-Length: {}\r\n\
      Connection: close\r\n\r\n",
     body.len()
@@ -700,7 +724,6 @@ async fn write_sse_chat_response(
   let header = "HTTP/1.1 200 OK\r\n\
     Content-Type: text/event-stream; charset=utf-8\r\n\
     Cache-Control: no-cache\r\n\
-    Access-Control-Allow-Origin: *\r\n\
     Connection: close\r\n\r\n";
   stream.write_all(header.as_bytes()).await?;
   let body = format!("data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n");

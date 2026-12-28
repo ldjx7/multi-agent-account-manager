@@ -64,6 +64,14 @@ let lastSentSignature = "";
 let syncTimer: number | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let draggingExternalAccount: { providerId: string; uuid: string } | null = null;
+let globalDragListenersBound = false;
+
+function ensureGlobalDragCleanup(cb: MultiGridCallbacks): void {
+  if (globalDragListenersBound || typeof window === "undefined") return;
+  globalDragListenersBound = true;
+  window.addEventListener("dragend", () => clearMultiGridDragAccount(cb));
+  window.addEventListener("drop", () => clearMultiGridDragAccount(cb));
+}
 
 function clampZoom(v: number): number {
   if (!Number.isFinite(v)) return DEFAULT_ZOOM;
@@ -285,6 +293,7 @@ export function setMultiGridDragAccount(
   dt?: DataTransfer | null
 ): void {
   draggingExternalAccount = acc;
+  ensureGlobalDragCleanup(cb);
   if (acc && dt) {
     try {
       dt.setData("application/x-maam-mg-account", JSON.stringify(acc));

@@ -142,13 +142,15 @@ pub async fn eval_slot_translate_inject(
     .map(str::trim)
     .filter(|s| !s.is_empty())
     .unwrap_or("zh-CN");
+  let badge_text_json = serde_json::to_string(&format!("Moltskin CDP 已连接 ({lang})"))
+    .unwrap_or_else(|_| "\"Moltskin CDP\"".to_string());
   let script = format!(
     r#"(() => {{
       const existing = document.getElementById('__maam_fp_translate_badge__');
       if (existing) existing.remove();
       const badge = document.createElement('div');
       badge.id = '__maam_fp_translate_badge__';
-      badge.textContent = 'Moltskin CDP 已连接 ({lang})';
+      badge.textContent = {badge_text_json};
       badge.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:2147483647;padding:6px 12px;border-radius:999px;background:#2563eb;color:#fff;font:12px/1.2 sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.22);cursor:pointer;';
       badge.onclick = () => badge.remove();
       document.body && document.body.appendChild(badge);
