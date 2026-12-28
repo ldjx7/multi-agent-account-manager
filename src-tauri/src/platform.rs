@@ -5264,23 +5264,23 @@ pub fn focus_main_window(app: &tauri::AppHandle) {
 
 const CUSTOM_PROFILES_DIR_FILE: &str = "profiles-dir.txt";
 
-pub fn read_custom_profiles_dir_override(app_data_dir: &Path) -> Option<String> {
+pub fn read_custom_profiles_dir_override(app_data_dir: &std::path::Path) -> Option<String> {
   if let Ok(env_val) = std::env::var("MAAM_PROFILES_DIR") {
     let trimmed = env_val.trim();
-    if !trimmed.is_empty() && Path::new(trimmed).is_absolute() {
+    if !trimmed.is_empty() && std::path::Path::new(trimmed).is_absolute() {
       return Some(trimmed.to_string());
     }
   }
   let cfg = app_data_dir.join(CUSTOM_PROFILES_DIR_FILE);
   let raw = std::fs::read_to_string(&cfg).ok()?;
   let trimmed = raw.trim();
-  if trimmed.is_empty() || !Path::new(trimmed).is_absolute() {
+  if trimmed.is_empty() || !std::path::Path::new(trimmed).is_absolute() {
     return None;
   }
   Some(trimmed.to_string())
 }
 
-pub fn resolve_profiles_dir(app_data_dir: &Path) -> std::path::PathBuf {
+pub fn resolve_profiles_dir(app_data_dir: &std::path::Path) -> std::path::PathBuf {
   if let Some(custom) = read_custom_profiles_dir_override(app_data_dir) {
     return std::path::PathBuf::from(custom);
   }
@@ -5288,7 +5288,7 @@ pub fn resolve_profiles_dir(app_data_dir: &Path) -> std::path::PathBuf {
 }
 
 pub fn write_custom_profiles_dir_override(
-  app_data_dir: &Path,
+  app_data_dir: &std::path::Path,
   custom_dir: Option<&str>,
 ) -> Result<std::path::PathBuf, String> {
   std::fs::create_dir_all(app_data_dir).map_err(|e| format!("创建配置目录失败: {e}"))?;

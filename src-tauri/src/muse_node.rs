@@ -2258,6 +2258,7 @@ fn element_screen_center(el: &UiElementInfo) -> (i32, i32) {
   )
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn parse_mouse_button(raw: Option<&str>) -> enigo::Button {
   match raw.unwrap_or("left").trim().to_ascii_lowercase().as_str() {
     "right" => enigo::Button::Right,
@@ -2581,6 +2582,7 @@ fn check_pc_path_allowed(path: &Path, action: &str) -> Result<(), NodeInvokeOutc
 }
 
 /// 校验并安全启动 `computer.control open_app` 目标（严禁 `cmd /C` 防命令注入，URL 强制走公网 HTTP/HTTPS 校验）。
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn launch_open_app_safely(target_app: &str) -> Result<(), (String, String)> {
   let trimmed = target_app.trim();
   if trimmed.is_empty() {
@@ -3053,6 +3055,7 @@ const COMPUTER_CONTROL_ACTIONS: &[&str] = &[
   "save_file",
 ];
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn parse_modifiers(v: Option<&Value>) -> Vec<enigo::Key> {
   let mut out = Vec::new();
   match v {
@@ -3200,6 +3203,7 @@ fn finish_input(
   }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn execute_computer_control(
   state: &Arc<Mutex<NodeSessionState>>,
   req: &NodeInvokeRequest,
@@ -3280,6 +3284,7 @@ fn execute_computer_control(
   execute_computer_control_single(state, req)
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn execute_computer_control_single(
   state: &Arc<Mutex<NodeSessionState>>,
   req: &NodeInvokeRequest,
@@ -4017,6 +4022,7 @@ fn execute_computer_control_single(
   }
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn fill_text_field(text: &str, replace_all: bool) -> Result<(), String> {
   use enigo::{Direction, Enigo, Key, Keyboard, Settings};
   if replace_all {
