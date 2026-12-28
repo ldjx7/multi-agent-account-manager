@@ -9,9 +9,20 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 
 static CANCEL_FLAGS: OnceLock<StdMutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+static PROJECT_RUN_LOCKS: OnceLock<StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+  OnceLock::new();
 
 fn cancel_map() -> &'static StdMutex<HashMap<String, Arc<AtomicBool>>> {
   CANCEL_FLAGS.get_or_init(|| StdMutex::new(HashMap::new()))
+}
+
+fn project_run_lock(project_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+  let map = PROJECT_RUN_LOCKS.get_or_init(|| StdMutex::new(HashMap::new()));
+  let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+  guard
+    .entry(project_id.to_string())
+    .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+    .clone()
 }
 
 fn now_ms() -> u64 {
@@ -29,11 +40,16 @@ pub fn cancel_project_runs(project_id: &str) {
   }
 }
 
-fn topo_order(nodes: &[StudioNode], edges: &[super::database::StudioEdge], scope: &str, target_node_id: Option<&str>) -> Vec<String> {
+fn topo_order(
+  nodes: &[StudioNode],
+  edges: &[super::database::StudioEdge],
+  scope: &str,
+  target_node_id: Option<&str>,
+) -> Result<Vec<String>, String> {
   if scope == "single_node" {
     if let Some(tid) = target_node_id {
       if nodes.iter().any(|n| n.id == tid) {
-        return vec![tid.to_string()];
+        return Ok(vec![tid.to_string()]);
       }
     }
   }
@@ -45,10 +61,10 @@ fn topo_order(nodes: &[StudioNode], edges: &[super::database::StudioEdge], scope
       adj.entry(e.source.clone()).or_default().push(e.target.clone());
     }
   }
-  let mut q: VecDeque<String> = in_deg
+  let mut q: VecDeque<String> = nodes
     .iter()
-    .filter(|&(_, d)| *d == 0)
-    .map(|(k, _)| k.clone())
+    .filter(|n| in_deg.get(&n.id).copied().unwrap_or(0) == 0)
+    .map(|n| n.id.clone())
     .collect();
   let mut order = Vec::new();
   while let Some(u) = q.pop_front() {
@@ -64,10 +80,8 @@ fn topo_order(nodes: &[StudioNode], edges: &[super::database::StudioEdge], scope
       }
     }
   }
-  for n in nodes {
-    if !order.contains(&n.id) {
-      order.push(n.id.clone());
-    }
+  if order.len() != nodes.len() {
+    return Err("工作流存在循环依赖，无法执行".to_string());
   }
   if scope == "downstream" {
     if let Some(start) = target_node_id {
@@ -87,7 +101,7 @@ fn topo_order(nodes: &[StudioNode], edges: &[super::database::StudioEdge], scope
       order.retain(|id| reachable.contains(id));
     }
   }
-  order
+  Ok(order)
 }
 
 async fn run_ai_node(
@@ -142,6 +156,9 @@ async fn run_ai_node(
   let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
   loop {
     if cancel_flag.load(Ordering::Relaxed) {
+      let _ = mgr
+        .cancel_direct_message(app, parsed_pid.as_str(), &uuid, &msg_id)
+        .await;
       return Err("工作流已被取消".to_string());
     }
     let cur = mgr.get_snapshot().await;
@@ -156,10 +173,27 @@ async fn run_ai_node(
         GroupReplyStatus::Error => {
           return Err(msg.error.clone().unwrap_or_else(|| "AI 节点执行失败".to_string()));
         }
+        GroupReplyStatus::NeedsAuth => {
+          return Err(
+            msg
+              .error
+              .clone()
+              .unwrap_or_else(|| "所选 AI 账号需要重新登录认证".to_string()),
+          );
+        }
+        GroupReplyStatus::WaitingApproval => {
+          let _ = mgr
+            .cancel_direct_message(app, parsed_pid.as_str(), &uuid, &msg_id)
+            .await;
+          return Err("AI 节点请求需要人工审批，已中止".to_string());
+        }
         _ => {}
       }
     }
     if tokio::time::Instant::now() >= deadline {
+      let _ = mgr
+        .cancel_direct_message(app, parsed_pid.as_str(), &uuid, &msg_id)
+        .await;
       return Err("AI 节点执行超时（120s）".to_string());
     }
     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -173,6 +207,15 @@ pub fn spawn_run(
   scope: String,
   target_node_id: Option<String>,
 ) -> Result<StudioRunInfo, String> {
+  let precheck_proj = get_project(&app, &project_id)?
+    .ok_or_else(|| "未找到目标工作流工程".to_string())?;
+  let _ = topo_order(
+    &precheck_proj.nodes,
+    &precheck_proj.edges,
+    &scope,
+    target_node_id.as_deref(),
+  )?;
+
   let run_id = format!("run_{}", uuid::Uuid::new_v4().simple());
   let started_at_ms = now_ms();
   let run_info = StudioRunInfo {
@@ -191,13 +234,31 @@ pub fn spawn_run(
     map.insert(project_id.clone(), Arc::clone(&cancel_flag));
   }
 
+  let run_lock = project_run_lock(&project_id);
   let run_ret = run_info.clone();
   tokio::spawn(async move {
+    let _proj_guard = run_lock.lock().await;
     let mut final_status = "done".to_string();
     let mut final_err: Option<String> = None;
 
     if let Ok(Some(mut proj)) = get_project(&app, &project_id) {
-      let order = topo_order(&proj.nodes, &proj.edges, &scope, target_node_id.as_deref());
+      let order = match topo_order(&proj.nodes, &proj.edges, &scope, target_node_id.as_deref()) {
+        Ok(o) => o,
+        Err(err) => {
+          let _ = upsert_run(
+            &app,
+            &StudioRunInfo {
+              run_id,
+              project_id,
+              status: "error".to_string(),
+              started_at_ms,
+              finished_at_ms: Some(now_ms()),
+              error: Some(err),
+            },
+          );
+          return;
+        }
+      };
       for nid in order {
         if cancel_flag.load(Ordering::Relaxed) {
           final_status = "cancelled".to_string();
@@ -287,4 +348,43 @@ pub fn spawn_run(
   });
 
   Ok(run_ret)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use super::super::database::StudioEdge;
+
+  fn dummy_node(id: &str) -> StudioNode {
+    StudioNode {
+      id: id.to_string(),
+      kind: "text".to_string(),
+      title: id.to_string(),
+      prompt: String::new(),
+      x: 0.0,
+      y: 0.0,
+      account_key: None,
+      status: "idle".to_string(),
+      output_text: String::new(),
+      error: None,
+    }
+  }
+
+  #[test]
+  fn topo_order_rejects_cycles_and_orders_dag() {
+    let nodes = vec![dummy_node("a"), dummy_node("b"), dummy_node("c")];
+    let dag_edges = vec![
+      StudioEdge { id: "e1".into(), source: "a".into(), target: "b".into() },
+      StudioEdge { id: "e2".into(), source: "b".into(), target: "c".into() },
+    ];
+    let order = topo_order(&nodes, &dag_edges, "full_canvas", None).expect("dag should succeed");
+    assert_eq!(order, vec!["a", "b", "c"]);
+
+    let cyclic_edges = vec![
+      StudioEdge { id: "e1".into(), source: "a".into(), target: "b".into() },
+      StudioEdge { id: "e2".into(), source: "b".into(), target: "a".into() },
+    ];
+    let err = topo_order(&nodes, &cyclic_edges, "full_canvas", None).unwrap_err();
+    assert!(err.contains("循环依赖"));
+  }
 }

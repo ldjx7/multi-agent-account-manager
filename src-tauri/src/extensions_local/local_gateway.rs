@@ -248,19 +248,25 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle, mgr: Arc<
   let path = parts.next().unwrap_or("/").split('?').next().unwrap_or("/").to_string();
 
   let mut content_len = 0usize;
+  let mut is_chunked = false;
   let mut auth_header = String::new();
   for line in lines {
     if let Some((k, v)) = line.split_once(':') {
       let kl = k.trim().to_ascii_lowercase();
       if kl == "content-length" {
         content_len = v.trim().parse::<usize>().unwrap_or(0);
+      } else if kl == "transfer-encoding" {
+        if v.to_ascii_lowercase().contains("chunked") {
+          is_chunked = true;
+        }
       } else if kl == "authorization" {
         auth_header = v.trim().to_string();
       }
     }
   }
 
-  if content_len > 8 * 1024 * 1024 {
+  const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+  if content_len > MAX_BODY_BYTES {
     let _ = write_json_response(
       &mut stream,
       413,
@@ -271,22 +277,69 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle, mgr: Arc<
   }
 
   let body_deadline = tokio::time::Instant::now() + Duration::from_secs(20);
-  while buf.len() < h_end + content_len {
-    let remaining = body_deadline.saturating_duration_since(tokio::time::Instant::now());
-    if remaining.is_zero() {
-      return;
+  let decoded_body: Vec<u8> = if is_chunked {
+    loop {
+      match try_decode_chunked(&buf[h_end..], MAX_BODY_BYTES) {
+        ChunkedParse::Complete(out) => break out,
+        ChunkedParse::TooLarge => {
+          let _ = write_json_response(
+            &mut stream,
+            413,
+            &json!({ "error": { "message": "Payload Too Large", "type": "invalid_request_error" } }),
+          )
+          .await;
+          return;
+        }
+        ChunkedParse::Invalid => {
+          let _ = write_json_response(
+            &mut stream,
+            400,
+            &json!({ "error": { "message": "Invalid chunked body", "type": "invalid_request_error" } }),
+          )
+          .await;
+          return;
+        }
+        ChunkedParse::Incomplete => {
+          if buf.len().saturating_sub(h_end) > MAX_BODY_BYTES + 64 * 1024 {
+            let _ = write_json_response(
+              &mut stream,
+              413,
+              &json!({ "error": { "message": "Payload Too Large", "type": "invalid_request_error" } }),
+            )
+            .await;
+            return;
+          }
+          let remaining = body_deadline.saturating_duration_since(tokio::time::Instant::now());
+          if remaining.is_zero() {
+            return;
+          }
+          match tokio::time::timeout(remaining, stream.read(&mut tmp)).await {
+            Ok(Ok(0)) => break Vec::new(),
+            Ok(Ok(n)) => buf.extend_from_slice(&tmp[..n]),
+            _ => return,
+          }
+        }
+      }
     }
-    match tokio::time::timeout(remaining, stream.read(&mut tmp)).await {
-      Ok(Ok(0)) => break,
-      Ok(Ok(n)) => buf.extend_from_slice(&tmp[..n]),
-      _ => return,
-    }
-  }
-  let body = if buf.len() >= h_end + content_len {
-    &buf[h_end..h_end + content_len]
   } else {
-    &buf[h_end..]
+    while buf.len() < h_end + content_len {
+      let remaining = body_deadline.saturating_duration_since(tokio::time::Instant::now());
+      if remaining.is_zero() {
+        return;
+      }
+      match tokio::time::timeout(remaining, stream.read(&mut tmp)).await {
+        Ok(Ok(0)) => break,
+        Ok(Ok(n)) => buf.extend_from_slice(&tmp[..n]),
+        _ => return,
+      }
+    }
+    if buf.len() >= h_end + content_len {
+      buf[h_end..h_end + content_len].to_vec()
+    } else {
+      buf[h_end..].to_vec()
+    }
   };
+  let body = decoded_body.as_slice();
 
   if method.eq_ignore_ascii_case("OPTIONS") {
     let _ = write_json_response(&mut stream, 204, &json!({})).await;
@@ -562,6 +615,9 @@ async fn send_and_wait_reply(
     m.insert(k_str.clone(), now_ms());
   }
 
+  let account_lock = account_inflight_lock(&k_str);
+  let _account_guard = account_lock.lock().await;
+
   let snap_before = mgr.get_snapshot().await;
   let prev_ids: std::collections::HashSet<String> = snap_before
     .cue_direct_chats
@@ -645,10 +701,33 @@ async fn send_and_wait_reply(
           }
           return Err(err);
         }
+        GroupReplyStatus::NeedsAuth => {
+          if let Ok(mut m) = account_cooldown_map().lock() {
+            m.insert(k_str, now_ms() + error_cooldown_secs.saturating_mul(1000));
+          }
+          return Err(
+            msg
+              .error
+              .clone()
+              .unwrap_or_else(|| "账号需要重新登录认证".to_string()),
+          );
+        }
+        GroupReplyStatus::WaitingApproval => {
+          let _ = mgr
+            .cancel_direct_message(app, key.provider_id.as_str(), &key.uuid, &msg_id)
+            .await;
+          if let Ok(mut m) = account_cooldown_map().lock() {
+            m.insert(k_str, now_ms() + error_cooldown_secs.saturating_mul(1000));
+          }
+          return Err("账号请求需要人工审批，网关已中止并跳过".to_string());
+        }
         _ => {}
       }
     }
     if tokio::time::Instant::now() >= deadline {
+      let _ = mgr
+        .cancel_direct_message(app, key.provider_id.as_str(), &key.uuid, &msg_id)
+        .await;
       if let Ok(mut m) = account_cooldown_map().lock() {
         m.insert(k_str, now_ms() + error_cooldown_secs.saturating_mul(1000));
       }
@@ -670,12 +749,80 @@ async fn dispatch_gateway_chat(
   Ok((used_model, reply))
 }
 
+const GATEWAY_CORS_HEADERS: &str = "Access-Control-Allow-Origin: *\r\n\
+Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
+Access-Control-Allow-Headers: Content-Type, Authorization, X-API-Key\r\n";
+
+enum ChunkedParse {
+  Complete(Vec<u8>),
+  Incomplete,
+  TooLarge,
+  Invalid,
+}
+
+fn try_decode_chunked(raw: &[u8], max_bytes: usize) -> ChunkedParse {
+  let mut out = Vec::new();
+  let mut pos = 0usize;
+  loop {
+    let Some(rel_crlf) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
+      return ChunkedParse::Incomplete;
+    };
+    let size_line = match std::str::from_utf8(&raw[pos..pos + rel_crlf]) {
+      Ok(s) => s,
+      Err(_) => return ChunkedParse::Invalid,
+    };
+    let size_hex = size_line.split(';').next().unwrap_or("").trim();
+    let Ok(chunk_size) = usize::from_str_radix(size_hex, 16) else {
+      return ChunkedParse::Invalid;
+    };
+    pos += rel_crlf + 2;
+    if chunk_size == 0 {
+      if raw.len() < pos + 2 {
+        return ChunkedParse::Incomplete;
+      }
+      if &raw[pos..pos + 2] == b"\r\n" {
+        return ChunkedParse::Complete(out);
+      }
+      if raw[pos..].windows(4).any(|w| w == b"\r\n\r\n") {
+        return ChunkedParse::Complete(out);
+      }
+      return ChunkedParse::Incomplete;
+    }
+    if out.len().saturating_add(chunk_size) > max_bytes {
+      return ChunkedParse::TooLarge;
+    }
+    if raw.len() < pos + chunk_size + 2 {
+      return ChunkedParse::Incomplete;
+    }
+    if &raw[pos + chunk_size..pos + chunk_size + 2] != b"\r\n" {
+      return ChunkedParse::Invalid;
+    }
+    out.extend_from_slice(&raw[pos..pos + chunk_size]);
+    pos += chunk_size + 2;
+  }
+}
+
+fn account_inflight_lock(account_key: &str) -> Arc<tokio::sync::Mutex<()>> {
+  static ACCOUNT_LOCKS: OnceLock<StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+    OnceLock::new();
+  let map = ACCOUNT_LOCKS.get_or_init(|| StdMutex::new(HashMap::new()));
+  let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+  guard
+    .entry(account_key.to_string())
+    .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+    .clone()
+}
+
 async fn write_json_response(
   stream: &mut TcpStream,
   status_code: u16,
   payload: &Value,
 ) -> std::io::Result<()> {
-  let body = serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec());
+  let body = if status_code == 204 {
+    Vec::new()
+  } else {
+    serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec())
+  };
   let status_text = match status_code {
     200 => "OK",
     204 => "No Content",
@@ -689,6 +836,7 @@ async fn write_json_response(
   let header = format!(
     "HTTP/1.1 {status_code} {status_text}\r\n\
      Content-Type: application/json; charset=utf-8\r\n\
+     {GATEWAY_CORS_HEADERS}\
      Content-Length: {}\r\n\
      Connection: close\r\n\r\n",
     body.len()
@@ -721,10 +869,13 @@ async fn write_sse_chat_response(
     "model": model,
     "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }]
   });
-  let header = "HTTP/1.1 200 OK\r\n\
-    Content-Type: text/event-stream; charset=utf-8\r\n\
-    Cache-Control: no-cache\r\n\
-    Connection: close\r\n\r\n";
+  let header = format!(
+    "HTTP/1.1 200 OK\r\n\
+     Content-Type: text/event-stream; charset=utf-8\r\n\
+     Cache-Control: no-cache\r\n\
+     {GATEWAY_CORS_HEADERS}\
+     Connection: close\r\n\r\n"
+  );
   stream.write_all(header.as_bytes()).await?;
   let body = format!("data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n");
   stream.write_all(body.as_bytes()).await?;
@@ -833,5 +984,23 @@ pub async fn test_local_gateway_pool(
       latency_ms: started.elapsed().as_millis() as u64,
       error: Some(err),
     }),
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn chunked_decoder_handles_valid_incomplete_and_oversize() {
+    let raw = b"4\r\nWiki\r\n5\r\npedia\r\n0\r\n\r\n";
+    match try_decode_chunked(raw, 1024) {
+      ChunkedParse::Complete(data) => assert_eq!(data, b"Wikipedia"),
+      _ => panic!("expected complete chunked body"),
+    }
+
+    assert!(matches!(try_decode_chunked(b"4\r\nWi", 1024), ChunkedParse::Incomplete));
+    assert!(matches!(try_decode_chunked(raw, 5), ChunkedParse::TooLarge));
+    assert!(matches!(try_decode_chunked(b"zz\r\n", 1024), ChunkedParse::Invalid));
   }
 }

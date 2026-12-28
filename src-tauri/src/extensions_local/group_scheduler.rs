@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 
 static SCHEDULER_STOP: AtomicBool = AtomicBool::new(false);
+static SCHEDULER_RUNNING: AtomicBool = AtomicBool::new(false);
 static SENT_DAILY_REPORTS: OnceLock<StdMutex<HashSet<String>>> = OnceLock::new();
 static SENT_STALL_REMINDERS: OnceLock<StdMutex<HashMap<String, u64>>> = OnceLock::new();
 
@@ -25,20 +26,68 @@ fn now_ms() -> u64 {
     .unwrap_or(0)
 }
 
+#[cfg(target_os = "windows")]
+fn local_tz_offset_secs() -> i64 {
+  #[repr(C)]
+  struct SystemTimeWin {
+    w_year: u16,
+    w_month: u16,
+    w_day_of_week: u16,
+    w_day: u16,
+    w_hour: u16,
+    w_minute: u16,
+    w_second: u16,
+    w_milliseconds: u16,
+  }
+  #[repr(C)]
+  struct TimeZoneInformation {
+    bias: i32,
+    standard_name: [u16; 32],
+    standard_date: SystemTimeWin,
+    standard_bias: i32,
+    daylight_name: [u16; 32],
+    daylight_date: SystemTimeWin,
+    daylight_bias: i32,
+  }
+  #[link(name = "kernel32")]
+  extern "system" {
+    fn GetTimeZoneInformation(lp_time_zone_information: *mut TimeZoneInformation) -> u32;
+  }
+  let mut tzi = std::mem::MaybeUninit::<TimeZoneInformation>::zeroed();
+  let mode = unsafe { GetTimeZoneInformation(tzi.as_mut_ptr()) };
+  if mode == u32::MAX {
+    return 8 * 3600;
+  }
+  let tzi = unsafe { tzi.assume_init() };
+  let total_bias_mins = match mode {
+    2 => tzi.bias + tzi.daylight_bias,
+    1 => tzi.bias + tzi.standard_bias,
+    _ => tzi.bias,
+  };
+  -(total_bias_mins as i64) * 60
+}
+
+#[cfg(not(target_os = "windows"))]
+fn local_tz_offset_secs() -> i64 {
+  8 * 3600
+}
+
 fn local_day_and_hhmm() -> (String, String) {
-  // Simple local time via std/chrono-free calculation using UTC+8 fallback or systemtime
-  // On Windows/Unix, use libc-free offset via localtime if needed; here use UTC+8 standard offset
-  // or parse from SystemTime seconds.
-  let secs = SystemTime::now()
+  let utc_secs = SystemTime::now()
     .duration_since(UNIX_EPOCH)
-    .map(|d| d.as_secs())
-    .unwrap_or(0)
-    + 8 * 3600;
-  let days = secs / 86400;
-  let day_secs = secs % 86400;
+    .map(|d| d.as_secs() as i64)
+    .unwrap_or(0);
+  let local_secs = utc_secs.saturating_add(local_tz_offset_secs()).max(0) as u64;
+  let days = local_secs / 86400;
+  let day_secs = local_secs % 86400;
   let hh = day_secs / 3600;
   let mm = (day_secs % 3600) / 60;
   (format!("d{days}"), format!("{hh:02}:{mm:02}"))
+}
+
+fn should_fire_daily_report(hhmm: &str, target: &str) -> bool {
+  let target = target.trim();
+  target.len() == 5 && hhmm >= target
 }
 
 fn in_dnd_window(hhmm: &str, start: &str, end: &str) -> bool {
@@ -53,15 +102,19 @@ fn in_dnd_window(hhmm: &str, start: &str, end: &str) -> bool {
 }
 
 pub fn spawn_scheduler(_app: AppHandle, mgr: Arc<SessionManager>) {
+  if SCHEDULER_RUNNING.swap(true, Ordering::AcqRel) {
+    return;
+  }
   SCHEDULER_STOP.store(false, Ordering::Relaxed);
   tokio::spawn(async move {
     loop {
-      tokio::time::sleep(Duration::from_secs(60)).await;
+      tokio::time::sleep(Duration::from_secs(20)).await;
       if SCHEDULER_STOP.load(Ordering::Relaxed) {
         break;
       }
       run_tick(&mgr).await;
     }
+    SCHEDULER_RUNNING.store(false, Ordering::Release);
   });
 }
 
@@ -82,7 +135,7 @@ async fn run_tick(mgr: &Arc<SessionManager>) {
         continue;
       }
 
-      if auto.daily_report_enabled && auto.daily_report_time.trim() == hhmm {
+      if auto.daily_report_enabled && should_fire_daily_report(&hhmm, &auto.daily_report_time) {
         let dedup_key = format!("{}::{}", g.id, day_key);
         let should_send = daily_sent_set()
           .lock()
@@ -145,5 +198,21 @@ async fn run_tick(mgr: &Arc<SessionManager>) {
 
   for (gid, snippet) in pending_snippets {
     let _ = mgr.append_group_shared_context(gid, snippet).await;
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn daily_report_and_dnd_helpers() {
+    assert!(!should_fire_daily_report("08:59", "09:00"));
+    assert!(should_fire_daily_report("09:00", "09:00"));
+    assert!(should_fire_daily_report("09:02", "09:00"));
+    assert!(!should_fire_daily_report("09:00", ""));
+    assert!(in_dnd_window("23:30", "23:00", "08:00"));
+    assert!(in_dnd_window("07:59", "23:00", "08:00"));
+    assert!(!in_dnd_window("12:00", "23:00", "08:00"));
   }
 }

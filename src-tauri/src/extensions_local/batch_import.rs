@@ -89,7 +89,21 @@ async fn batch_import_accounts_impl(
       .proxy_pools
       .iter()
       .find(|p| p.id == pool_id_str)
-      .map(|p| p.subscription_nodes.iter().map(|n| n.id.clone()).collect())
+      .map(|p| {
+        let mut ids: Vec<String> = p
+          .subscription_nodes
+          .iter()
+          .filter(|n| n.enabled)
+          .map(|n| n.id.clone())
+          .collect();
+        for raw in &p.proxies {
+          let trimmed = raw.trim();
+          if !trimmed.is_empty() {
+            ids.push(format!("manual:{trimmed}"));
+          }
+        }
+        ids
+      })
       .unwrap_or_default()
   };
 

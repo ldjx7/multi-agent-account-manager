@@ -1,7 +1,7 @@
 use crate::session_manager::SessionManager;
 use crate::storage::{
-  AccountKey, GroupAutomationConfig, GroupMediaAttachment, GroupRelayTemplate, GroupTaskCard,
-  GroupTaskCardStatus, TaskDeliverable,
+  AccountKey, GroupAutomationConfig, GroupMediaAttachment, GroupRelayTemplate,
+  GroupRelayTemplateStep, GroupTaskCard, GroupTaskCardStatus, TaskDeliverable,
 };
 use crate::ManagerSnapshot;
 use std::sync::Arc;
@@ -178,11 +178,29 @@ pub async fn save_task_as_relay_template(
     template_name.trim().to_string()
   };
   let now = now_ms();
+  let mut steps = Vec::new();
+  if let Some(owner) = card.current_owner.clone().or_else(|| g.members.first().cloned()) {
+    let stage_prompt = if !card.step_label.trim().is_empty() {
+      card.step_label.trim().to_string()
+    } else {
+      card.title.clone()
+    };
+    let expected_deliverable = card
+      .deliverables
+      .last()
+      .map(|d| d.label.clone())
+      .unwrap_or_default();
+    steps.push(GroupRelayTemplateStep {
+      member: owner,
+      stage_prompt,
+      expected_deliverable,
+    });
+  }
   let tpl = GroupRelayTemplate {
     id: format!("tpl_{}", uuid::Uuid::new_v4().simple()),
     name,
     description: card.step_label.clone(),
-    steps: Vec::new(),
+    steps,
     created_at_ms: now,
     updated_at_ms: now,
   };

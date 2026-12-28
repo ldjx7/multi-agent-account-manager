@@ -2,7 +2,6 @@ use super::store::{load_store, save_store, SocialFingerprintProfile};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::io::Read;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -290,9 +289,7 @@ pub async fn download_fp_browser_kernel(app: AppHandle) -> Result<FpBrowserState
             std::fs::create_dir_all(parent).map_err(|e| format!("创建父目录失败: {e}"))?;
           }
           let mut out_f = std::fs::File::create(&out_path).map_err(|e| format!("写出文件失败: {e}"))?;
-          let mut buf = Vec::new();
-          entry.read_to_end(&mut buf).map_err(|e| format!("解压文件失败: {e}"))?;
-          std::io::Write::write_all(&mut out_f, &buf).map_err(|e| format!("写入文件失败: {e}"))?;
+          std::io::copy(&mut entry, &mut out_f).map_err(|e| format!("解压文件失败: {e}"))?;
         }
       }
     } else {
@@ -328,6 +325,46 @@ fn is_safe_profile_id(id: &str) -> bool {
   !id.is_empty()
     && id.len() <= 64
     && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn validate_cli_value(val: &str, field_name: &str, allow_spaces: bool) -> Result<(), String> {
+  if val.len() > 512 {
+    return Err(format!("{field_name} 过长"));
+  }
+  if val.starts_with('-') {
+    return Err(format!("{field_name} 不能以 '-' 开头"));
+  }
+  for ch in val.chars() {
+    if ch.is_control() || (!allow_spaces && ch.is_whitespace()) {
+      return Err(format!("{field_name} 包含非法空白或控制字符"));
+    }
+  }
+  Ok(())
+}
+
+fn validate_proxy_url(proxy: &str) -> Result<(), String> {
+  validate_cli_value(proxy, "代理地址", false)?;
+  let lower = proxy.to_ascii_lowercase();
+  if !lower.starts_with("http://")
+    && !lower.starts_with("https://")
+    && !lower.starts_with("socks5://")
+    && !lower.starts_with("socks4://")
+    && !lower.starts_with("socks://")
+  {
+    return Err("代理地址仅支持 http://、https://、socks4:// 或 socks5:// 协议".to_string());
+  }
+  Ok(())
+}
+
+fn validate_screen_metrics(metrics: &str) -> Result<(), String> {
+  validate_cli_value(metrics, "屏幕参数", false)?;
+  if !metrics
+    .bytes()
+    .all(|b| b.is_ascii_digit() || b == b',' || b == b'.')
+  {
+    return Err("屏幕参数仅允许数字、逗号和小数点".to_string());
+  }
+  Ok(())
 }
 
 #[tauri::command]
@@ -460,10 +497,12 @@ pub async fn launch_social_profile(
   cmd.arg("--moltskin-disable-local-font-access");
 
   if !profile.os_platform.trim().is_empty() {
-    cmd.arg(format!("--moltskin-platform={}", profile.os_platform.trim()));
-    let font_os = if profile.os_platform.to_ascii_lowercase().contains("mac") {
+    let os_trim = profile.os_platform.trim();
+    validate_cli_value(os_trim, "系统平台", true)?;
+    cmd.arg(format!("--moltskin-platform={os_trim}"));
+    let font_os = if os_trim.to_ascii_lowercase().contains("mac") {
       "macos"
-    } else if profile.os_platform.to_ascii_lowercase().contains("linux") {
+    } else if os_trim.to_ascii_lowercase().contains("linux") {
       "linux"
     } else {
       "windows"
@@ -471,17 +510,24 @@ pub async fn launch_social_profile(
     cmd.arg(format!("--moltskin-font-filter={font_os}"));
   }
   if !profile.locale.trim().is_empty() {
-    cmd.arg(format!("--moltskin-locale={}", profile.locale.trim()));
-    cmd.arg(format!("--moltskin-speech-voices={}", profile.locale.trim()));
+    let locale_trim = profile.locale.trim();
+    validate_cli_value(locale_trim, "语言区域", false)?;
+    cmd.arg(format!("--moltskin-locale={locale_trim}"));
+    cmd.arg(format!("--moltskin-speech-voices={locale_trim}"));
   }
   if !profile.screen_metrics.trim().is_empty() {
-    cmd.arg(format!("--moltskin-screen-metrics={}", profile.screen_metrics.trim()));
+    let screen_trim = profile.screen_metrics.trim();
+    validate_screen_metrics(screen_trim)?;
+    cmd.arg(format!("--moltskin-screen-metrics={screen_trim}"));
   }
   if !profile.proxy_url.trim().is_empty() {
-    cmd.arg(format!("--proxy-server={}", profile.proxy_url.trim()));
+    let proxy_trim = profile.proxy_url.trim();
+    validate_proxy_url(proxy_trim)?;
+    cmd.arg(format!("--proxy-server={proxy_trim}"));
   }
   if !profile.entry_url.trim().is_empty() {
     let url_trim = profile.entry_url.trim();
+    validate_cli_value(url_trim, "启动网址", false)?;
     if !url_trim.starts_with("http://") && !url_trim.starts_with("https://") {
       return Err("启动网址仅支持 http:// 或 https:// 协议".to_string());
     }
@@ -509,4 +555,24 @@ pub async fn launch_social_profile(
   }
 
   Ok(build_state(&app))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn cli_value_and_proxy_validation() {
+    assert!(validate_proxy_url("http://127.0.0.1:7890").is_ok());
+    assert!(validate_proxy_url("socks5://user:pass@127.0.0.1:1080").is_ok());
+    assert!(validate_proxy_url("--disable-web-security").is_err());
+    assert!(validate_proxy_url("http://127.0.0.1:7890 --no-sandbox").is_err());
+    assert!(validate_proxy_url("file:///etc/passwd").is_err());
+
+    assert!(validate_screen_metrics("1920,1080,1920,1040,24,1.25").is_ok());
+    assert!(validate_screen_metrics("1920,1080 --evil").is_err());
+    assert!(validate_cli_value("Linux x86_64", "系统平台", true).is_ok());
+    assert!(validate_cli_value("-bad", "系统平台", true).is_err());
+    assert!(validate_cli_value("en-US\n--evil", "语言区域", false).is_err());
+  }
 }

@@ -265,13 +265,13 @@ fn unprotect_secret_string(stored: &str, _dir: &std::path::Path) -> String {
   #[link(name = "crypt32")]
   extern "system" {
     fn CryptUnprotectData(
-      p_data_in: *const DataBlob,
+      p_data_in: *const std::ffi::c_void,
       ppsz_data_descr: *mut *mut u16,
-      p_optional_entropy: *const DataBlob,
+      p_optional_entropy: *const std::ffi::c_void,
       pv_reserved: *mut std::ffi::c_void,
       p_prompt_struct: *mut std::ffi::c_void,
       dw_flags: u32,
-      p_data_out: *mut DataBlob,
+      p_data_out: *mut std::ffi::c_void,
     ) -> i32;
   }
   #[link(name = "kernel32")]
@@ -288,13 +288,13 @@ fn unprotect_secret_string(stored: &str, _dir: &std::path::Path) -> String {
   };
   let ok = unsafe {
     CryptUnprotectData(
-      &in_blob,
+      (&in_blob as *const DataBlob).cast(),
       std::ptr::null_mut(),
       std::ptr::null(),
       std::ptr::null_mut(),
       std::ptr::null_mut(),
       0x1,
-      &mut out_blob,
+      (&mut out_blob as *mut DataBlob).cast(),
     )
   };
   if ok != 0 && !out_blob.pb_data.is_null() {

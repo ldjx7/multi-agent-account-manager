@@ -79,5 +79,15 @@ pub fn save_store(app: &AppHandle, store: &LocalExtensionsStore) -> Result<(), S
   }
   let json = serde_json::to_string_pretty(store)
     .map_err(|e| format!("序列化扩展存储失败: {e}"))?;
-  std::fs::write(&path, json).map_err(|e| format!("写入扩展存储失败: {e}"))
+  let tmp_path = path.with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4().simple()));
+  std::fs::write(&tmp_path, json).map_err(|e| format!("写入扩展临时文件失败: {e}"))?;
+  if let Err(rename_err) = std::fs::rename(&tmp_path, &path) {
+    // On Windows, rename fails if target already exists; remove then rename, cleanup tmp on failure.
+    let _ = std::fs::remove_file(&path);
+    if let Err(err2) = std::fs::rename(&tmp_path, &path) {
+      let _ = std::fs::remove_file(&tmp_path);
+      return Err(format!("替换扩展存储失败: {rename_err}; {err2}"));
+    }
+  }
+  Ok(())
 }

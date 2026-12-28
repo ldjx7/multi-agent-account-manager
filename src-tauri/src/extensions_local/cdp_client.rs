@@ -25,6 +25,7 @@ pub struct SlotCdpStatus {
 
 async fn fetch_cdp_targets(port: u16) -> Result<Vec<CdpTargetInfo>, String> {
   let client = crate::platform::new_reqwest_client_builder()
+    .no_proxy()
     .timeout(std::time::Duration::from_secs(5))
     .build()
     .map_err(|e| format!("创建 CDP 客户端失败: {e}"))?;
