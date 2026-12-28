@@ -4820,6 +4820,40 @@ async fn fetch_muse_http_media_data_url(
   .await
 }
 
+fn is_muse_builtin_ui_or_onboarding_media(name: Option<&str>, path_or_url: &str) -> bool {
+  let clean_path = path_or_url.split(['?', '#']).next().unwrap_or(path_or_url);
+  let file_from_path = clean_path.rsplit('/').next().unwrap_or(clean_path);
+  let name_low = name
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .unwrap_or(file_from_path)
+    .to_ascii_lowercase();
+  let path_low = path_or_url.to_ascii_lowercase();
+
+  // Muse onboarding / feature-tour static showcase screenshots that should never be treated as
+  // model-generated media outputs.
+  if matches!(
+    name_low.as_str(),
+    "crons.png" | "avatars.png" | "goals.png" | "artifact.png"
+  ) {
+    return true;
+  }
+  if matches!(
+    file_from_path.to_ascii_lowercase().as_str(),
+    "crons.png" | "avatars.png" | "goals.png" | "artifact.png"
+  ) {
+    return true;
+  }
+  // Muse connector card small icons (e.g. Gmail / Google Calendar 200x200 fbcdn icons)
+  if path_low.contains("scontent.")
+    && path_low.contains("t39.82052-6/")
+    && path_low.contains("s200x200")
+  {
+    return true;
+  }
+  false
+}
+
 async fn resolve_muse_media_candidates(
   conn: &mut MuseNoiseConn,
   proxy_url: Option<&url::Url>,
@@ -4828,6 +4862,13 @@ async fn resolve_muse_media_candidates(
   state: &mut MuseStreamState,
 ) {
   for cand in candidates {
+    let source_ref = match &cand.source {
+      MuseMediaSource::DataUrl(u) | MuseMediaSource::HttpUrl(u) => u.as_str(),
+      MuseMediaSource::DaemonPath(p) => p.as_str(),
+    };
+    if is_muse_builtin_ui_or_onboarding_media(cand.name.as_deref(), source_ref) {
+      continue;
+    }
     if !state.seen_media_keys.insert(cand.dedup_key.clone()) {
       continue;
     }
@@ -7487,7 +7528,14 @@ async fn process_muse_event_line(
         state.settle_deadline = None;
       }
       let is_user_ev = ev_low.starts_with("message.user") || history_entry_role(&ev) == "user";
+      let is_bulk_sync_ev = ev_low.contains("history")
+        || ev_low.contains("snapshot")
+        || ev_low.contains("sync")
+        || ev_low.contains("onboarding")
+        || ev_low.contains("connector")
+        || ev_low.contains("bootstrap");
       if !is_user_ev
+        && !is_bulk_sync_ev
         && (ev_low.contains("image")
         || ev_low.contains("video")
         || ev_low.contains("media")
@@ -14269,6 +14317,20 @@ mod tests {
     ));
     assert!(!muse_text_promises_async_media(
       "不要生成视频了，我只是先问问方案。"
+    ));
+  }
+
+  #[test]
+  fn builtin_onboarding_and_connector_icons_are_filtered_from_media() {
+    assert!(is_muse_builtin_ui_or_onboarding_media(Some("crons.png"), "/assets/crons.png"));
+    assert!(is_muse_builtin_ui_or_onboarding_media(None, "files/avatars.png?v=1"));
+    assert!(is_muse_builtin_ui_or_onboarding_media(
+      Some("Gmail"),
+      "https://scontent.xx.fbcdn.net/v/t39.82052-6/727276654_n.png?stp=dst-png_s200x200"
+    ));
+    assert!(!is_muse_builtin_ui_or_onboarding_media(
+      Some("muse1mtwmhjz-e97d4290.webp"),
+      "/files/muse1mtwmhjz-e97d4290.webp"
     ));
   }
 }

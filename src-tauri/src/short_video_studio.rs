@@ -54,6 +54,32 @@ pub struct MusePoolDispatchResult {
   pub elapsed_ms: u64,
 }
 
+fn is_ignored_studio_media(m: &GroupMediaAttachment) -> bool {
+  let name_low = m
+    .name
+    .as_deref()
+    .map(str::trim)
+    .unwrap_or("")
+    .to_ascii_lowercase();
+  if matches!(
+    name_low.as_str(),
+    "crons.png"
+      | "avatars.png"
+      | "goals.png"
+      | "artifact.png"
+      | "gmail"
+      | "google calendar"
+      | "google drive"
+  ) {
+    return true;
+  }
+  let url_low = m.url.to_ascii_lowercase();
+  if url_low.contains("scontent.") && url_low.contains("t39.82052-6/") && url_low.contains("s200x200") {
+    return true;
+  }
+  false
+}
+
 fn classify_media_files(app: &AppHandle, media: &[GroupMediaAttachment]) -> (Vec<String>, Vec<String>, Vec<String>) {
   let mut images = Vec::new();
   let mut videos = Vec::new();
@@ -62,6 +88,9 @@ fn classify_media_files(app: &AppHandle, media: &[GroupMediaAttachment]) -> (Vec
     return (images, videos, others);
   };
   for m in media {
+    if is_ignored_studio_media(m) {
+      continue;
+    }
     let Some(lp) = m.local_path.as_deref() else {
       continue;
     };
@@ -2404,7 +2433,7 @@ async fn run_short_video_pipeline(
       if let Ok(r) =
         dispatch_muse_pool_task(&app, &mgr, &ref_prompt, None, worker_filter_opt.as_deref(), false, 180, None).await
       {
-        if let Some(src) = r.image_paths.first() {
+        if let Some(src) = r.image_paths.last() {
           let ext = Path::new(src).extension().and_then(|e| e.to_str()).unwrap_or("png");
           let dst = base_dir.join(format!("char_ref.{ext}"));
           if std::fs::copy(src, &dst).is_ok() {
@@ -2485,7 +2514,7 @@ async fn run_short_video_pipeline(
         .await
         {
           Ok(r) => {
-            let saved_path = r.image_paths.first().and_then(|src| {
+            let saved_path = r.image_paths.last().and_then(|src| {
               let ext = Path::new(src).extension().and_then(|e| e.to_str()).unwrap_or("png");
               let dst = out_dir.join(format!("scene_{idx:02}.{ext}"));
               std::fs::copy(src, &dst).ok()?;
@@ -2586,7 +2615,7 @@ async fn run_short_video_pipeline(
       };
       match dispatch_muse_pool_task(&app_c, &mgr_c, &full_prompt, attachments, wf.as_deref(), true, 240, None).await {
         Ok(r) => {
-          let saved_vid = r.video_paths.first().and_then(|src| {
+          let saved_vid = r.video_paths.last().and_then(|src| {
             let ext = Path::new(src).extension().and_then(|e| e.to_str()).unwrap_or("mp4");
             let dst = out_dir.join(format!("clip_{idx:02}.{ext}"));
             std::fs::copy(src, &dst).ok()?;
@@ -2993,5 +3022,29 @@ mod hardening_tests {
   fn powershell_single_quote_escapes_embedded_quotes_and_dollars() {
     assert_eq!(ps_single_quote("C:\\a b\\c.mp4"), "'C:\\a b\\c.mp4'");
     assert_eq!(ps_single_quote("it's $x `y`"), "'it''s $x `y`'");
+  }
+
+  #[test]
+  fn ignored_studio_media_filters_muse_onboarding_and_connector_icons() {
+    let mk = |name: Option<&str>, url: &str| GroupMediaAttachment {
+      kind: "image".to_string(),
+      url: url.to_string(),
+      mime_type: Some("image/png".to_string()),
+      name: name.map(ToString::to_string),
+      local_path: Some("abc.png".to_string()),
+      text_preview: None,
+      size_bytes: Some(345826),
+      sync_blob_sha256: None,
+    };
+    assert!(is_ignored_studio_media(&mk(Some("crons.png"), "")));
+    assert!(is_ignored_studio_media(&mk(Some("avatars.png"), "")));
+    assert!(is_ignored_studio_media(&mk(
+      Some("Gmail"),
+      "https://scontent.xx.fbcdn.net/v/t39.82052-6/727276654_n.png?stp=dst-png_s200x200"
+    )));
+    assert!(!is_ignored_studio_media(&mk(
+      Some("muse1mtwmhjz-e97d4290.webp"),
+      ""
+    )));
   }
 }
