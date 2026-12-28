@@ -6074,7 +6074,10 @@ function renderAnnouncementsTopbarBtn(mobile: boolean): string {
   return `<button id="${id}" class="${cls} ${hasDot ? "has-unread" : ""}" data-open-announcements="1" type="button" title="${tHtml("公告中心")}" aria-label="${tHtml("公告中心")}">${ICON_MEGAPHONE}${hasDot ? `<span class="ann-unread-dot" aria-hidden="true"></span>` : ""}</button>`;
 }
 
+const LOCAL_DISABLE_WELFARE_AND_SPONSORS = true;
+
 function renderGlobalNoticeStrip(mode: "desktop" | "mobile"): string {
+  if (LOCAL_DISABLE_WELFARE_AND_SPONSORS) return "";
   const seenAnn = getSeenAnnouncementsSet();
   const bannerAnn = (welfareState.announcements?.items ?? []).find(
     (it) => it.displayMode !== "modal" && !seenAnn.has(announcementToken(it))
@@ -6458,6 +6461,7 @@ function resolveSponsorBannerUrl(sp: SponsorItem, mode: "desktop" | "mobile"): s
 }
 
 function renderSponsorBannerStrip(mode: "desktop" | "mobile"): string {
+  if (LOCAL_DISABLE_WELFARE_AND_SPONSORS) return "";
   const items = getVisibleBannerSponsorsForMode(mode);
   if (items.length === 0) return "";
   if (sponsorBannerIndex >= items.length) sponsorBannerIndex = 0;
@@ -7106,6 +7110,7 @@ function hasActiveLotteryRound(): boolean {
 }
 
 function hasTopbarWelfareEntry(): boolean {
+  if (LOCAL_DISABLE_WELFARE_AND_SPONSORS) return false;
   return getActiveWelfareSponsors().length > 0 || hasActiveLotteryRound() || getUnclaimedWinsCount() > 0;
 }
 
@@ -7203,6 +7208,7 @@ let welfareRefreshSeq = 0;
 let welfareRefreshInFlight: Promise<void> | null = null;
 
 async function refreshWelfareData(force = false, silent = true): Promise<void> {
+  if (LOCAL_DISABLE_WELFARE_AND_SPONSORS) return;
   if (welfareRefreshInFlight && !force) {
     return welfareRefreshInFlight;
   }

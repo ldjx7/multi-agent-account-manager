@@ -104,3 +104,8 @@ npm run tauri -- build *> "$env:TEMP/maam-build.log"
 ```
 
 同步后按上表逐项手测：列表收起/悬停、搜索中文、Cue 云电脑、邀请码与账户设置、自动审批、保活、锁定。
+
+
+## 本地定制底线（合并上游时必须保持）
+- **禁止数据上报 / 遥测**：`src-tauri/src/observability.rs`（`TELEMETRY_ENABLED` 恒为 `false`、`is_telemetry_enabled()` 恒返回 `false`）、`src-tauri/src/storage.rs`（`telemetry_enabled` 默认 `false`）、`src/main.ts`（`trackFeature` 置空、移除统计设置项），绝不向其他平台上传任何统计或使用数据。
+- **不显示福利/抽奖/赞助商**：`src/main.ts` 中保持 `LOCAL_DISABLE_WELFARE_AND_SPONSORS = true`，短路 `renderGlobalNoticeStrip`、`renderSponsorBannerStrip`、`hasTopbarWelfareEntry`、`refreshWelfareData`，合并上游时不得启用多活动抽奖、赞助商弹窗/横幅或拉取相关数据。
