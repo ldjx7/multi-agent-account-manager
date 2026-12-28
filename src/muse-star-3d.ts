@@ -297,7 +297,10 @@ function findGroupChatForNode(node: StarNode3D, groupChats: StarGroupChat[]): St
   return byMember || null;
 }
 
+let activeStar3DCleanup: (() => void) | null = null;
+
 export async function openMuseStar3DModal(opts: OpenMuseStar3DOptions): Promise<void> {
+  activeStar3DCleanup?.();
   document.getElementById("muse-star-3d-overlay")?.remove();
 
   const overlay = document.createElement("div");
@@ -345,15 +348,21 @@ export async function openMuseStar3DModal(opts: OpenMuseStar3DOptions): Promise<
 
   let destroyed = false;
   let rafId = 0;
+  let onWindowMouseMove: ((e: MouseEvent) => void) | null = null;
+  let onWindowMouseUp: (() => void) | null = null;
   const cleanup = () => {
     if (destroyed) return;
     destroyed = true;
+    if (activeStar3DCleanup === cleanup) activeStar3DCleanup = null;
     if (rafId) cancelAnimationFrame(rafId);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resizeCanvas);
+    if (onWindowMouseMove) window.removeEventListener("mousemove", onWindowMouseMove);
+    if (onWindowMouseUp) window.removeEventListener("mouseup", onWindowMouseUp);
     overlay.remove();
     opts.onClose?.();
   };
+  activeStar3DCleanup = cleanup;
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") cleanup();
   };
@@ -590,7 +599,7 @@ export async function openMuseStar3DModal(opts: OpenMuseStar3DOptions): Promise<
     lastX = e.clientX;
     lastY = e.clientY;
   });
-  window.addEventListener("mousemove", (e) => {
+  onWindowMouseMove = (e: MouseEvent) => {
     if (!dragging || destroyed) return;
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
@@ -599,10 +608,12 @@ export async function openMuseStar3DModal(opts: OpenMuseStar3DOptions): Promise<
     pitch = Math.max(-1.15, Math.min(1.15, pitch + dy * 0.0055));
     lastX = e.clientX;
     lastY = e.clientY;
-  });
-  window.addEventListener("mouseup", () => {
+  };
+  onWindowMouseUp = () => {
     dragging = false;
-  });
+  };
+  window.addEventListener("mousemove", onWindowMouseMove);
+  window.addEventListener("mouseup", onWindowMouseUp);
   canvas.addEventListener("mousemove", (e) => {
     if (dragging) return;
     const rect = canvas.getBoundingClientRect();
@@ -1007,6 +1018,7 @@ function buildSubnetMemberTasks(group: GroupChatRecord): Map<string, SubnetMembe
 }
 
 export async function openGroupSubnet3DModal(opts: OpenGroupSubnet3DOptions): Promise<void> {
+  activeStar3DCleanup?.();
   document.getElementById("muse-star-3d-overlay")?.remove();
 
   const { group, accounts } = opts;
@@ -1197,15 +1209,21 @@ export async function openGroupSubnet3DModal(opts: OpenGroupSubnet3DOptions): Pr
 
   let destroyed = false;
   let rafId = 0;
+  let onWindowMouseMove: ((e: MouseEvent) => void) | null = null;
+  let onWindowMouseUp: (() => void) | null = null;
   const cleanup = () => {
     if (destroyed) return;
     destroyed = true;
+    if (activeStar3DCleanup === cleanup) activeStar3DCleanup = null;
     if (rafId) cancelAnimationFrame(rafId);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", resizeCanvas);
+    if (onWindowMouseMove) window.removeEventListener("mousemove", onWindowMouseMove);
+    if (onWindowMouseUp) window.removeEventListener("mouseup", onWindowMouseUp);
     overlay.remove();
     opts.onClose?.();
   };
+  activeStar3DCleanup = cleanup;
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") cleanup();
   };
@@ -1410,7 +1428,7 @@ export async function openGroupSubnet3DModal(opts: OpenGroupSubnet3DOptions): Pr
     lastX = e.clientX;
     lastY = e.clientY;
   });
-  window.addEventListener("mousemove", (e) => {
+  onWindowMouseMove = (e: MouseEvent) => {
     if (!dragging || destroyed) return;
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
@@ -1419,10 +1437,12 @@ export async function openGroupSubnet3DModal(opts: OpenGroupSubnet3DOptions): Pr
     pitch = Math.max(-1.15, Math.min(1.15, pitch + dy * 0.0055));
     lastX = e.clientX;
     lastY = e.clientY;
-  });
-  window.addEventListener("mouseup", () => {
+  };
+  onWindowMouseUp = () => {
     dragging = false;
-  });
+  };
+  window.addEventListener("mousemove", onWindowMouseMove);
+  window.addEventListener("mouseup", onWindowMouseUp);
   canvas.addEventListener("mousemove", (e) => {
     if (dragging) return;
     const rect = canvas.getBoundingClientRect();

@@ -4137,11 +4137,20 @@ impl SessionManager {
         if messages.iter().any(|message| same_round(message, GroupTaskKind::CommanderSummary)) {
           return;
         }
-        let already = messages.iter().any(|message| same_round(message, GroupTaskKind::CommanderWorker));
-        if already && messages.iter().any(|message|
-          same_round(message, GroupTaskKind::CommanderWorker) &&
-            matches!(message.status, GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming)
-        ) {
+        let dispatched_workers = messages
+          .iter()
+          .filter(|message| same_round(message, GroupTaskKind::CommanderWorker))
+          .count();
+        let already = !tasks.is_empty() && dispatched_workers >= tasks.len();
+        if dispatched_workers > 0
+          && messages.iter().any(|message| {
+            same_round(message, GroupTaskKind::CommanderWorker)
+              && matches!(
+                message.status,
+                GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming
+              )
+          })
+        {
           return;
         }
         already

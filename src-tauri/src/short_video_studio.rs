@@ -202,6 +202,35 @@ pub fn select_muse_pool_candidates(
   primary
 }
 
+fn account_dispatch_lock(account_uuid: &str) -> Arc<tokio::sync::Mutex<()>> {
+  static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+  let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+  let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+  Arc::clone(
+    guard
+      .entry(account_uuid.to_string())
+      .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+  )
+}
+
+fn sanitize_edge_tts_voice(raw: &str) -> String {
+  let trimmed = raw.trim();
+  if !trimmed.is_empty()
+    && trimmed.len() <= 64
+    && trimmed
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+  {
+    trimmed.to_string()
+  } else {
+    "zh-CN-YunxiNeural".to_string()
+  }
+}
+
+fn ps_single_quote(s: &str) -> String {
+  format!("'{}'", s.replace('\'', "''"))
+}
+
 /// Dispatch a prompt (with optional attachment) to the Muse account pool with automatic failover.
 pub async fn dispatch_muse_pool_task(
   app: &AppHandle,
@@ -241,6 +270,10 @@ pub async fn dispatch_muse_pool_task(
 
   for acc in candidates.into_iter().take(max_attempts) {
     let started = Instant::now();
+    // Serialize snap_before -> send_direct_message -> msg_id per account UUID so concurrent
+    // pool workers sharing an account never race on prev_ids and swap replies.
+    let send_lock = account_dispatch_lock(&acc.uuid);
+    let _send_guard = send_lock.lock().await;
     let snap_before = mgr.get_snapshot().await;
     let prev_ids: HashSet<String> = snap_before
       .cue_direct_chats
@@ -272,6 +305,7 @@ pub async fn dispatch_muse_pool_task(
             .map(|m| m.id.clone())
         }),
       Err(err) => {
+        drop(_send_guard);
         last_err = format!("{} 发送失败: {err}", acc.alias);
         if err.to_ascii_lowercase().contains("auth") || err.contains("失效") {
           mgr.maybe_spawn_muse_auto_relogin(app.clone(), acc.uuid.clone());
@@ -279,6 +313,7 @@ pub async fn dispatch_muse_pool_task(
         continue;
       }
     };
+    drop(_send_guard);
 
     let Some(assistant_msg_id) = msg_id else {
       last_err = format!("{} 未找到回复消息记录", acc.alias);
@@ -503,11 +538,12 @@ impl MuseVideoApiManager {
             t.reply_text = Some(r.reply_text);
             t.video_path = r.video_paths.first().cloned();
             t.image_paths = r.image_paths;
-            t.status = if t.video_path.is_some() {
-              "completed".to_string()
+            if t.video_path.is_some() {
+              t.status = "completed".to_string();
             } else {
-              "completed".to_string()
-            };
+              t.status = "failed".to_string();
+              t.error = Some("Muse 回复未包含可下载的视频文件".to_string());
+            }
           }
           Err(err) => {
             t.status = "failed".to_string();
@@ -2047,213 +2083,235 @@ async fn run_short_video_pipeline(
   let outro_silence_secs: f32 = 1.2; // v2.3.12 §3.13 >= 1.0s outro hold
   let line_gap_secs: f32 = 0.22;
   let scene_gap_secs: f32 = 0.28;
-  let mut wav_parts: Vec<PathBuf> = Vec::new();
-  let mut timeline_cursor: f32 = intro_silence_secs;
   let mut tts_master_wav: Option<PathBuf> = None;
 
   if let (Some(ref ff_exe), Some(ref fp_exe), Some(ref tts_exe)) =
     (&ffmpeg_bin, &ffprobe_bin, &edge_tts_bin)
   {
-    let intro_wav = audio_dir.join("00_intro_silence.wav");
-    if make_silence_wav(ff_exe, &intro_wav, intro_silence_secs) {
-      wav_parts.push(intro_wav);
-    }
+      let tts_exe_b = tts_exe.clone();
+      let ff_exe_b = ff_exe.clone();
+      let fp_exe_b = fp_exe.clone();
+      let audio_dir_b = audio_dir.clone();
+      let bgm_path_b = bgm_path.clone();
+      let studio_b = Arc::clone(&studio);
+      let job_id_b = job_id.clone();
+      let mut scenes_b = scenes.clone();
 
-    for sc in scenes.iter_mut() {
-      if studio.is_stopped(&job_id) {
-        break;
-      }
-      sc.tts_status = "running".to_string();
-      let scene_start = timeline_cursor;
-      let mut scene_ok = 0usize;
-
-      for (li, line) in sc.lines.iter_mut().enumerate() {
-        let clean = line.text.trim();
-        if clean.is_empty() {
-          continue;
+      let (scenes_out, wav_out, total_tts_secs) = tokio::task::spawn_blocking(move || {
+        let mut wav_parts: Vec<PathBuf> = Vec::new();
+        let mut timeline_cursor = 0.0f32;
+        let intro_wav = audio_dir_b.join("00_intro_silence.wav");
+        if make_silence_wav(&ff_exe_b, &intro_wav, intro_silence_secs) {
+          wav_parts.push(intro_wav);
+          timeline_cursor += intro_silence_secs;
         }
-        let mp3_path = audio_dir.join(format!("s{:02}_l{:02}.mp3", sc.index, li + 1));
-        let wav_path = audio_dir.join(format!("s{:02}_l{:02}.wav", sc.index, li + 1));
-        let tts_out = no_window_cmd(tts_exe)
-          .args([
-            "--voice",
-            &line.voice,
-            "--text",
-            clean,
-            "--write-media",
-            &mp3_path.to_string_lossy(),
-          ])
-          .output();
-        if matches!(tts_out, Ok(o) if o.status.success()) && mp3_path.is_file() {
-          // Convert every clip to uniform 48kHz stereo PCM WAV (prevents FL-06 & FL-30 PTS jumps)
-          let conv_ok = matches!(
-            no_window_cmd(ff_exe)
-              .args([
-                "-y",
-                "-i",
-                &mp3_path.to_string_lossy(),
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                "-c:a",
-                "pcm_s16le",
-                &wav_path.to_string_lossy(),
-              ])
-              .output(),
-            Ok(o) if o.status.success() && wav_path.is_file()
-          );
-          if conv_ok {
-            let dur = probe_media_duration_secs(fp_exe, &wav_path).unwrap_or(2.5);
-            line.audio_path = Some(wav_path.to_string_lossy().into_owned());
-            line.start_secs = timeline_cursor;
-            line.end_secs = timeline_cursor + dur;
-            line.duration_secs = dur;
-            timeline_cursor += dur;
-            wav_parts.push(wav_path);
-            scene_ok += 1;
 
-            // Natural breathing pause between lines
-            let gap_wav = audio_dir.join(format!("s{:02}_l{:02}_gap.wav", sc.index, li + 1));
-            if make_silence_wav(ff_exe, &gap_wav, line_gap_secs) {
-              wav_parts.push(gap_wav);
-              timeline_cursor += line_gap_secs;
+        for sc in scenes_b.iter_mut() {
+          if studio_b.is_stopped(&job_id_b) {
+            break;
+          }
+          sc.tts_status = "running".to_string();
+          let scene_start = timeline_cursor;
+          let mut scene_ok = 0usize;
+
+          for (li, line) in sc.lines.iter_mut().enumerate() {
+            if studio_b.is_stopped(&job_id_b) {
+              break;
+            }
+            let clean = line.text.trim();
+            if clean.is_empty() {
+              continue;
+            }
+            let safe_voice = sanitize_edge_tts_voice(&line.voice);
+            let text_arg = format!("--text={clean}");
+            let mp3_path = audio_dir_b.join(format!("s{:02}_l{:02}.mp3", sc.index, li + 1));
+            let wav_path = audio_dir_b.join(format!("s{:02}_l{:02}.wav", sc.index, li + 1));
+            let tts_out = no_window_cmd(&tts_exe_b)
+              .args([
+                "--voice",
+                &safe_voice,
+                &text_arg,
+                "--write-media",
+                &mp3_path.to_string_lossy(),
+              ])
+              .output();
+            if matches!(tts_out, Ok(o) if o.status.success()) && mp3_path.is_file() {
+              let conv_ok = matches!(
+                no_window_cmd(&ff_exe_b)
+                  .args([
+                    "-y",
+                    "-i",
+                    &mp3_path.to_string_lossy(),
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    &wav_path.to_string_lossy(),
+                  ])
+                  .output(),
+                Ok(o) if o.status.success() && wav_path.is_file()
+              );
+              if conv_ok {
+                let dur = probe_media_duration_secs(&fp_exe_b, &wav_path).unwrap_or(2.5);
+                line.audio_path = Some(wav_path.to_string_lossy().into_owned());
+                line.start_secs = timeline_cursor;
+                line.end_secs = timeline_cursor + dur;
+                line.duration_secs = dur;
+                timeline_cursor += dur;
+                wav_parts.push(wav_path);
+                scene_ok += 1;
+
+                let gap_wav = audio_dir_b.join(format!("s{:02}_l{:02}_gap.wav", sc.index, li + 1));
+                if make_silence_wav(&ff_exe_b, &gap_wav, line_gap_secs) {
+                  wav_parts.push(gap_wav);
+                  timeline_cursor += line_gap_secs;
+                }
+              }
+            }
+          }
+
+          if studio_b.is_stopped(&job_id_b) {
+            break;
+          }
+
+          if scene_ok > 0 {
+            let s_gap = audio_dir_b.join(format!("s{:02}_end_gap.wav", sc.index));
+            if make_silence_wav(&ff_exe_b, &s_gap, scene_gap_secs) {
+              wav_parts.push(s_gap);
+              timeline_cursor += scene_gap_secs;
+            }
+            let actual_dur = (timeline_cursor - scene_start).max(1.5);
+            sc.actual_duration_secs = Some(actual_dur);
+            sc.duration_secs = actual_dur;
+            sc.tts_status = format!("done({actual_dur:.1}s)");
+          } else {
+            let est = sc.duration_secs.max(3.0);
+            let fb_wav = audio_dir_b.join(format!("s{:02}_fallback_silence.wav", sc.index));
+            if make_silence_wav(&ff_exe_b, &fb_wav, est) {
+              wav_parts.push(fb_wav);
+            }
+            let mut c = timeline_cursor;
+            let per = est / (sc.lines.len().max(1) as f32);
+            for line in sc.lines.iter_mut() {
+              line.start_secs = c;
+              line.end_secs = c + per;
+              line.duration_secs = per;
+              c += per;
+            }
+            timeline_cursor += est;
+            sc.actual_duration_secs = Some(est);
+            sc.tts_status = "fallback".to_string();
+          }
+        }
+
+        let mut master_wav = None;
+        if !studio_b.is_stopped(&job_id_b) {
+          let outro_wav = audio_dir_b.join("99_outro_silence.wav");
+          if make_silence_wav(&ff_exe_b, &outro_wav, outro_silence_secs) {
+            wav_parts.push(outro_wav);
+          }
+
+          if !wav_parts.is_empty() {
+            let audio_list = audio_dir_b.join("audio_concat.txt");
+            let list_body = wav_parts
+              .iter()
+              .map(|p| format!("file '{}'", p.to_string_lossy().replace('\'', "'\\''")))
+              .collect::<Vec<_>>()
+              .join("\n");
+            let _ = std::fs::write(&audio_list, list_body);
+            let raw_mix = audio_dir_b.join("raw_narration.wav");
+            let mixed_wav = audio_dir_b.join("mixed_audio.wav");
+            let concat_ok = matches!(
+              no_window_cmd(&ff_exe_b)
+                .args([
+                  "-y",
+                  "-f",
+                  "concat",
+                  "-safe",
+                  "0",
+                  "-i",
+                  &audio_list.to_string_lossy(),
+                  "-c:a",
+                  "pcm_s16le",
+                  "-ar",
+                  "48000",
+                  "-ac",
+                  "2",
+                  &raw_mix.to_string_lossy(),
+                ])
+                .output(),
+              Ok(o) if o.status.success() && raw_mix.is_file()
+            );
+            if concat_ok {
+              let pre_loudnorm = if !bgm_path_b.is_empty() && Path::new(&bgm_path_b).is_file() {
+                let bgm_mixed = audio_dir_b.join("bgm_ducked.wav");
+                let duck_ok = matches!(
+                  no_window_cmd(&ff_exe_b)
+                    .args([
+                      "-y",
+                      "-i",
+                      &raw_mix.to_string_lossy(),
+                      "-stream_loop",
+                      "-1",
+                      "-i",
+                      &bgm_path_b,
+                      "-filter_complex",
+                      "[1:a]volume=-20dB,aresample=48000[bgm];[bgm][0:a]sidechaincompress=threshold=0.03:ratio=4:attack=200:release=500[duck];[0:a][duck]amix=inputs=2:duration=first:dropout_transition=2[out]",
+                      "-map",
+                      "[out]",
+                      "-c:a",
+                      "pcm_s16le",
+                      "-ar",
+                      "48000",
+                      "-ac",
+                      "2",
+                      &bgm_mixed.to_string_lossy(),
+                    ])
+                    .output(),
+                  Ok(o) if o.status.success() && bgm_mixed.is_file()
+                );
+                if duck_ok { bgm_mixed } else { raw_mix.clone() }
+              } else {
+                raw_mix.clone()
+              };
+
+              let norm_ok = matches!(
+                no_window_cmd(&ff_exe_b)
+                  .args([
+                    "-y",
+                    "-i",
+                    &pre_loudnorm.to_string_lossy(),
+                    "-af",
+                    "loudnorm=I=-14:TP=-1.0:LRA=11",
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "2",
+                    "-c:a",
+                    "pcm_s16le",
+                    &mixed_wav.to_string_lossy(),
+                  ])
+                  .output(),
+                Ok(o) if o.status.success() && mixed_wav.is_file()
+              );
+              master_wav = Some(if norm_ok { mixed_wav } else { pre_loudnorm });
             }
           }
         }
-      }
-
-      if scene_ok > 0 {
-        let s_gap = audio_dir.join(format!("s{:02}_end_gap.wav", sc.index));
-        if make_silence_wav(ff_exe, &s_gap, scene_gap_secs) {
-          wav_parts.push(s_gap);
-          timeline_cursor += scene_gap_secs;
-        }
-        let actual_dur = (timeline_cursor - scene_start).max(1.5);
-        sc.actual_duration_secs = Some(actual_dur);
-        sc.duration_secs = actual_dur;
-        sc.tts_status = format!("done({actual_dur:.1}s)");
-      } else {
-        // Fallback timing if TTS failed for this scene
-        let est = sc.duration_secs.max(3.0);
-        let fb_wav = audio_dir.join(format!("s{:02}_fallback_silence.wav", sc.index));
-        if make_silence_wav(ff_exe, &fb_wav, est) {
-          wav_parts.push(fb_wav);
-        }
-        let mut c = timeline_cursor;
-        let per = est / (sc.lines.len().max(1) as f32);
-        for line in sc.lines.iter_mut() {
-          line.start_secs = c;
-          line.end_secs = c + per;
-          line.duration_secs = per;
-          c += per;
-        }
-        timeline_cursor += est;
-        sc.actual_duration_secs = Some(est);
-        sc.tts_status = "fallback".to_string();
-      }
-    }
-
-    let outro_wav = audio_dir.join("99_outro_silence.wav");
-    if make_silence_wav(ff_exe, &outro_wav, outro_silence_secs) {
-      wav_parts.push(outro_wav);
-    }
-
-    if !wav_parts.is_empty() {
-      let audio_list = audio_dir.join("audio_concat.txt");
-      let list_body = wav_parts
-        .iter()
-        .map(|p| format!("file '{}'", p.to_string_lossy().replace('\'', "'\\''")))
-        .collect::<Vec<_>>()
-        .join("\n");
-      let _ = std::fs::write(&audio_list, list_body);
-      let raw_mix = audio_dir.join("raw_narration.wav");
-      let mixed_wav = audio_dir.join("mixed_audio.wav");
-      let concat_ok = matches!(
-        no_window_cmd(ff_exe)
-          .args([
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            &audio_list.to_string_lossy(),
-            "-c:a",
-            "pcm_s16le",
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-            &raw_mix.to_string_lossy(),
-          ])
-          .output(),
-        Ok(o) if o.status.success() && raw_mix.is_file()
-      );
-      if concat_ok {
-        // Optional BGM ducking (-20dB under voice + sidechaincompress, v2.3.12 §3.11)
-        let pre_loudnorm = if !bgm_path.is_empty() && Path::new(&bgm_path).is_file() {
-          let bgm_mixed = audio_dir.join("bgm_ducked.wav");
-          let duck_ok = matches!(
-            no_window_cmd(ff_exe)
-              .args([
-                "-y",
-                "-i",
-                &raw_mix.to_string_lossy(),
-                "-stream_loop",
-                "-1",
-                "-i",
-                &bgm_path,
-                "-filter_complex",
-                "[1:a]volume=-20dB,aresample=48000[bgm];[bgm][0:a]sidechaincompress=threshold=0.03:ratio=4:attack=200:release=500[duck];[0:a][duck]amix=inputs=2:duration=first:dropout_transition=2[out]",
-                "-map",
-                "[out]",
-                "-c:a",
-                "pcm_s16le",
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                &bgm_mixed.to_string_lossy(),
-              ])
-              .output(),
-            Ok(o) if o.status.success() && bgm_mixed.is_file()
-          );
-          if duck_ok { bgm_mixed } else { raw_mix.clone() }
-        } else {
-          raw_mix.clone()
-        };
-
-        // Loudnorm to -14 LUFS, TP -1.0 dBTP (v2.3.12 §3.11)
-        let norm_ok = matches!(
-          no_window_cmd(ff_exe)
-            .args([
-              "-y",
-              "-i",
-              &pre_loudnorm.to_string_lossy(),
-              "-af",
-              "loudnorm=I=-14:TP=-1.0:LRA=11",
-              "-ar",
-              "48000",
-              "-ac",
-              "2",
-              "-c:a",
-              "pcm_s16le",
-              &mixed_wav.to_string_lossy(),
-            ])
-            .output(),
-          Ok(o) if o.status.success() && mixed_wav.is_file()
-        );
-        tts_master_wav = Some(if norm_ok { mixed_wav } else { pre_loudnorm });
-      }
-    }
-    let total_tts_secs = timeline_cursor + outro_silence_secs;
-    studio.update_job(&job_id, |j| {
-      j.scenes = scenes.clone();
-      j.logs.push(format!(
-        "阶段2完成：多音色 TTS 合成完毕（总时长 {total_tts_secs:.1}s，含 1.0s 片头与 1.2s 片尾，已归一化至 -14 LUFS）"
-      ));
-    });
+        (scenes_b, master_wav, timeline_cursor + outro_silence_secs)
+      })
+      .await
+      .unwrap_or_else(|_| (scenes.clone(), None, 0.0));
+      scenes = scenes_out;
+      tts_master_wav = wav_out;
+      studio.update_job(&job_id, |j| {
+        j.scenes = scenes.clone();
+        j.logs.push(format!(
+          "阶段2完成：多音色 TTS 合成完毕（总时长 {total_tts_secs:.1}s，含 1.0s 片头与 1.2s 片尾，已归一化至 -14 LUFS）"
+        ));
+      });
   } else {
     // No edge-tts or ffmpeg: build estimated line timeline
     let mut cursor = 0.0f32;
@@ -2572,6 +2630,16 @@ async fn run_short_video_pipeline(
   }
 
   // Stage 5: Audio-Driven 720p Video Normalization (-an) + ASS Karaoke Render
+  if studio.is_stopped(&job_id) {
+    studio.update_job(&job_id, |j| {
+      j.stage = "stopped".to_string();
+      j.running = false;
+      j.finished_at_secs = Some(now_unix_secs());
+      j.logs.push("任务已手动停止（跳过阶段5渲染）".to_string());
+    });
+    return;
+  }
+
   studio.update_job(&job_id, |j| {
     j.stage = "rendering".to_string();
     j.logs.push("阶段5开始：剥离AI原声、按TTS实测时长对齐各镜、生成卡拉OK ASS字幕并压制 720p 成片...".to_string());
@@ -2587,186 +2655,214 @@ async fn run_short_video_pipeline(
   let norm_dir = base_dir.join("norm_clips");
   let _ = std::fs::create_dir_all(&norm_dir);
 
-  let mut norm_segments: Vec<PathBuf> = Vec::new();
-  let mut final_video_out: Option<String> = None;
-  let mut light_video_out: Option<String> = None;
-  let render_log: String;
-
   let ps_script = base_dir.join("render.ps1");
   let ps_ffmpeg = ffmpeg_bin
     .as_ref()
-    .map(|p| format!("& \"{}\"", p.display()))
+    .map(|p| format!("& {}", ps_single_quote(&p.to_string_lossy())))
     .unwrap_or_else(|| "ffmpeg".to_string());
 
-  if let (Some(ref ff_exe), Some(ref fp_exe)) = (&ffmpeg_bin, &ffprobe_bin) {
-    // 1.0s Intro hold from first available keyframe (matches 1.0s intro silence when TTS active)
-    if tts_master_wav.is_some() {
-      if let Some(first_kf) = final_scenes.iter().find_map(|s| s.keyframe_path.as_deref()) {
-        let intro_seg = norm_dir.join("00_intro.mp4");
-        if render_ken_burns_clip(ff_exe, Path::new(first_kf), &intro_seg, w, h, intro_silence_secs) {
-          norm_segments.push(intro_seg);
-        }
-      }
-    }
+  let (final_video_out, light_video_out, render_log) = {
+    let ff_opt = ffmpeg_bin.clone();
+    let fp_opt = ffprobe_bin.clone();
+    let final_scenes_b = final_scenes.clone();
+    let base_dir_b = base_dir.clone();
+    let norm_dir_b = norm_dir.clone();
+    let ass_path_b = ass_path.clone();
+    let ps_script_b = ps_script.clone();
+    let ps_ffmpeg_b = ps_ffmpeg.clone();
+    let tts_master_b = tts_master_wav.clone();
+    let studio_b = Arc::clone(&studio);
+    let job_id_b = job_id.clone();
 
-    for sc in &final_scenes {
-      let target_dur = sc.actual_duration_secs.unwrap_or(sc.duration_secs).max(1.5);
-      let out_seg = norm_dir.join(format!("seg_{:02}.mp4", sc.index));
-      let mut ok = false;
-      if let Some(ref vp) = sc.video_path {
-        if Path::new(vp).is_file() {
-          ok = normalize_silent_video_segment(ff_exe, fp_exe, Path::new(vp), &out_seg, w, h, target_dur);
-        }
-      }
-      if !ok {
-        if let Some(ref kp) = sc.keyframe_path {
-          if Path::new(kp).is_file() {
-            ok = render_ken_burns_clip(ff_exe, Path::new(kp), &out_seg, w, h, target_dur);
+    tokio::task::spawn_blocking(move || {
+      let mut norm_segments: Vec<PathBuf> = Vec::new();
+      let mut final_video_out: Option<String> = None;
+      let light_video_out: Option<String> = None;
+      let render_log: String;
+
+      if let (Some(ref ff_exe), Some(ref fp_exe)) = (&ff_opt, &fp_opt) {
+        if tts_master_b.is_some() && !studio_b.is_stopped(&job_id_b) {
+          if let Some(first_kf) = final_scenes_b.iter().find_map(|s| s.keyframe_path.as_deref()) {
+            let intro_seg = norm_dir_b.join("00_intro.mp4");
+            if render_ken_burns_clip(ff_exe, Path::new(first_kf), &intro_seg, w, h, intro_silence_secs) {
+              norm_segments.push(intro_seg);
+            }
           }
         }
-      }
-      if ok {
-        norm_segments.push(out_seg);
-      }
-    }
 
-    // 1.2s Outro hold from last available keyframe (v2.3.12 §3.13 >= 1.0s)
-    if tts_master_wav.is_some() {
-      if let Some(last_kf) = final_scenes.iter().rev().find_map(|s| s.keyframe_path.as_deref()) {
-        let outro_seg = norm_dir.join("99_outro.mp4");
-        if render_ken_burns_clip(ff_exe, Path::new(last_kf), &outro_seg, w, h, outro_silence_secs) {
-          norm_segments.push(outro_seg);
+        for sc in &final_scenes_b {
+          if studio_b.is_stopped(&job_id_b) {
+            break;
+          }
+          let target_dur = sc.actual_duration_secs.unwrap_or(sc.duration_secs).max(1.5);
+          let out_seg = norm_dir_b.join(format!("seg_{:02}.mp4", sc.index));
+          let mut ok = false;
+          if let Some(ref vp) = sc.video_path {
+            if Path::new(vp).is_file() {
+              ok = normalize_silent_video_segment(ff_exe, fp_exe, Path::new(vp), &out_seg, w, h, target_dur);
+            }
+          }
+          if !ok {
+            if let Some(ref kp) = sc.keyframe_path {
+              if Path::new(kp).is_file() {
+                ok = render_ken_burns_clip(ff_exe, Path::new(kp), &out_seg, w, h, target_dur);
+              }
+            }
+          }
+          if ok {
+            norm_segments.push(out_seg);
+          }
         }
-      }
-    }
 
-    let concat_path = base_dir.join("concat.txt");
-    let concat_body = norm_segments
-      .iter()
-      .map(|p| format!("file '{}'", p.to_string_lossy().replace('\'', "'\\''")))
-      .collect::<Vec<_>>()
-      .join("\n");
-    let _ = std::fs::write(&concat_path, concat_body);
+        if tts_master_b.is_some() && !studio_b.is_stopped(&job_id_b) {
+          if let Some(last_kf) = final_scenes_b.iter().rev().find_map(|s| s.keyframe_path.as_deref()) {
+            let outro_seg = norm_dir_b.join("99_outro.mp4");
+            if render_ken_burns_clip(ff_exe, Path::new(last_kf), &outro_seg, w, h, outro_silence_secs) {
+              norm_segments.push(outro_seg);
+            }
+          }
+        }
 
-    let video_only = base_dir.join("video_silent.mp4");
-    let muxed_path = base_dir.join("muxed.mp4");
-    let final_mp4 = base_dir.join("final.mp4");
-    let light_mp4 = base_dir.join("final-light.mp4");
-    let ps_content = format!(
-      "{ps_ffmpeg} -y -f concat -safe 0 -i \"{}\" -c copy \"{}\"\n",
-      concat_path.display(),
-      video_only.display()
-    );
-    let _ = std::fs::write(&ps_script, ps_content);
+        if studio_b.is_stopped(&job_id_b) {
+          return (None, None, "任务已在渲染阶段手动停止".to_string());
+        }
 
-    if norm_segments.is_empty() {
-      render_log = "未获取到任何可用视频或关键帧素材，已保留脚本与音频文件".to_string();
-    } else {
-      let concat_ok = matches!(
-        no_window_cmd(ff_exe)
-          .args([
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            &concat_path.to_string_lossy(),
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-r",
-            "30",
-            "-an",
-            &video_only.to_string_lossy(),
-          ])
-          .output(),
-        Ok(o) if o.status.success() && video_only.is_file()
-      );
+        let concat_path = base_dir_b.join("concat.txt");
+        let concat_body = norm_segments
+          .iter()
+          .map(|p| format!("file '{}'", p.to_string_lossy().replace('\'', "'\\''")))
+          .collect::<Vec<_>>()
+          .join("\n");
+        let _ = std::fs::write(&concat_path, concat_body);
 
-      if !concat_ok {
-        render_log = "FFmpeg 视频轨拼接失败（已保留所有归一化片段与音频）".to_string();
-      } else {
-        // Mux silent video track + normalized multi-voice TTS track
-        let mux_ok = if let Some(ref master_wav) = tts_master_wav {
-          matches!(
+        let video_only = base_dir_b.join("video_silent.mp4");
+        let muxed_path = base_dir_b.join("muxed.mp4");
+        let final_mp4 = base_dir_b.join("final.mp4");
+        let ps_content = format!(
+          "{ps_ffmpeg_b} -y -f concat -safe 0 -i {} -c copy {}\n",
+          ps_single_quote(&concat_path.to_string_lossy()),
+          ps_single_quote(&video_only.to_string_lossy())
+        );
+        let _ = std::fs::write(&ps_script_b, ps_content);
+
+        if norm_segments.is_empty() {
+          render_log = "未获取到任何可用视频或关键帧素材，已保留脚本与音频文件".to_string();
+        } else {
+          let concat_ok = matches!(
             no_window_cmd(ff_exe)
               .args([
                 "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
                 "-i",
-                &video_only.to_string_lossy(),
-                "-i",
-                &master_wav.to_string_lossy(),
-                "-map",
-                "0:v:0",
-                "-map",
-                "1:a:0",
+                &concat_path.to_string_lossy(),
                 "-c:v",
-                "copy",
-                "-c:a",
-                "aac",
-                "-b:a",
-                "192k",
-                "-ar",
-                "48000",
-                "-shortest",
-                &muxed_path.to_string_lossy(),
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-r",
+                "30",
+                "-an",
+                &video_only.to_string_lossy(),
               ])
               .output(),
-            Ok(o) if o.status.success() && muxed_path.is_file()
-          )
-        } else {
-          std::fs::copy(&video_only, &muxed_path).is_ok()
-        };
+            Ok(o) if o.status.success() && video_only.is_file()
+          );
 
-        let pre_sub = if mux_ok { &muxed_path } else { &video_only };
-        if burn_subtitles && ass_path.is_file() {
-          let escaped_ass = ass_path
-            .to_string_lossy()
-            .replace('\\', "/")
-            .replace(':', "\\:");
-          let sub_out = no_window_cmd(ff_exe)
-            .args([
-              "-y",
-              "-i",
-              &pre_sub.to_string_lossy(),
-              "-vf",
-              &format!("ass='{escaped_ass}'"),
-              "-c:v",
-              "libx264",
-              "-crf",
-              "23",
-              "-maxrate",
-              "4M",
-              "-bufsize",
-              "8M",
-              "-pix_fmt",
-              "yuv420p",
-              "-c:a",
-              "copy",
-              &final_mp4.to_string_lossy(),
-            ])
-            .output();
-          if matches!(sub_out, Ok(so) if so.status.success()) && final_mp4.is_file() {
-            final_video_out = Some(final_mp4.to_string_lossy().into_owned());
-            render_log = "720p 成片合成与卡拉OK ASS字幕烧录成功（已剥离AI原声、音画对齐、-14 LUFS）".to_string();
+          if !concat_ok {
+            render_log = "FFmpeg 视频轨拼接失败（已保留所有归一化片段与音频）".to_string();
           } else {
-            let _ = std::fs::copy(pre_sub, &final_mp4);
-            final_video_out = Some(final_mp4.to_string_lossy().into_owned());
-            render_log = "720p 成片合成成功（ASS字幕烧录降级，已保留 subtitles.ass 与 final.mp4）".to_string();
+            let mux_ok = if let Some(ref master_wav) = tts_master_b {
+              matches!(
+                no_window_cmd(ff_exe)
+                  .args([
+                    "-y",
+                    "-i",
+                    &video_only.to_string_lossy(),
+                    "-i",
+                    &master_wav.to_string_lossy(),
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0",
+                    "-c:v",
+                    "copy",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-ar",
+                    "48000",
+                    "-shortest",
+                    &muxed_path.to_string_lossy(),
+                  ])
+                  .output(),
+                Ok(o) if o.status.success() && muxed_path.is_file()
+              )
+            } else {
+              std::fs::copy(&video_only, &muxed_path).is_ok()
+            };
+
+            let pre_sub = if mux_ok { &muxed_path } else { &video_only };
+            if burn_subtitles && ass_path_b.is_file() {
+              // Run with base_dir as cwd so filtergraph uses relative `ass=subtitles.ass` without path/quote escaping pitfalls
+              let sub_out = no_window_cmd(ff_exe)
+                .current_dir(&base_dir_b)
+                .args([
+                  "-y",
+                  "-i",
+                  &pre_sub.to_string_lossy(),
+                  "-vf",
+                  "ass=subtitles.ass",
+                  "-c:v",
+                  "libx264",
+                  "-crf",
+                  "23",
+                  "-maxrate",
+                  "4M",
+                  "-bufsize",
+                  "8M",
+                  "-pix_fmt",
+                  "yuv420p",
+                  "-c:a",
+                  "copy",
+                  &final_mp4.to_string_lossy(),
+                ])
+                .output();
+              if matches!(sub_out, Ok(so) if so.status.success()) && final_mp4.is_file() {
+                final_video_out = Some(final_mp4.to_string_lossy().into_owned());
+                render_log = "720p 成片合成与卡拉OK ASS字幕烧录成功（已剥离AI原声、音画对齐、-14 LUFS）".to_string();
+              } else {
+                let _ = std::fs::copy(pre_sub, &final_mp4);
+                final_video_out = Some(final_mp4.to_string_lossy().into_owned());
+                render_log = "720p 成片合成成功（ASS字幕烧录降级，已保留 subtitles.ass 与 final.mp4）".to_string();
+              }
+            } else {
+              let _ = std::fs::copy(pre_sub, &final_mp4);
+              final_video_out = Some(final_mp4.to_string_lossy().into_owned());
+              render_log = "720p 成片合成成功，已输出 final.mp4".to_string();
+            }
           }
-        } else {
-          let _ = std::fs::copy(pre_sub, &final_mp4);
-          final_video_out = Some(final_mp4.to_string_lossy().into_owned());
-          render_log = "720p 成片合成成功，已输出 final.mp4".to_string();
         }
-        let _ = light_mp4;
-        light_video_out = None;
+      } else {
+        render_log = "本机未检测到 ffmpeg，已完整保存所有关键帧、视频片段、subtitles.ass 与脚本".to_string();
       }
-    }
-  } else {
-    render_log = "本机未检测到 ffmpeg，已完整保存所有关键帧、视频片段、subtitles.ass 与脚本".to_string();
+      (final_video_out, light_video_out, render_log)
+    })
+    .await
+    .unwrap_or_else(|_| (None, None, "FFmpeg 渲染线程异常中断".to_string()))
+  };
+
+  if studio.is_stopped(&job_id) {
+    studio.update_job(&job_id, |j| {
+      j.stage = "stopped".to_string();
+      j.running = false;
+      j.finished_at_secs = Some(now_unix_secs());
+      j.logs.push(render_log);
+    });
+    return;
   }
 
   // Write REVIEW.md (v2.3.12 §3.14)
@@ -2878,5 +2974,24 @@ mod tests {
     assert_eq!(sample_evenly(&items, 4), vec![1, 4, 7, 10]);
     assert_eq!(sample_evenly(&items, 15).len(), 10);
     assert_eq!(sample_evenly(&items, 1), vec![1]);
+  }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+  use super::*;
+
+  #[test]
+  fn edge_tts_voice_rejects_flag_injection() {
+    assert_eq!(sanitize_edge_tts_voice("zh-CN-XiaoxiaoNeural"), "zh-CN-XiaoxiaoNeural");
+    assert_eq!(sanitize_edge_tts_voice("--write-media=C:/x"), "zh-CN-YunxiNeural");
+    assert_eq!(sanitize_edge_tts_voice("voice name; calc"), "zh-CN-YunxiNeural");
+    assert_eq!(sanitize_edge_tts_voice(""), "zh-CN-YunxiNeural");
+  }
+
+  #[test]
+  fn powershell_single_quote_escapes_embedded_quotes_and_dollars() {
+    assert_eq!(ps_single_quote("C:\\a b\\c.mp4"), "'C:\\a b\\c.mp4'");
+    assert_eq!(ps_single_quote("it's $x `y`"), "'it''s $x `y`'");
   }
 }

@@ -190,6 +190,249 @@ pub struct MuseAutoReloginManager {
   semaphore: Arc<tokio::sync::Semaphore>,
 }
 
+#[cfg(target_os = "windows")]
+fn protect_secret_string(plain: &str, _dir: &std::path::Path) -> String {
+  if plain.is_empty() || plain.starts_with("enc:") {
+    return plain.to_string();
+  }
+  #[repr(C)]
+  struct DataBlob {
+    cb_data: u32,
+    pb_data: *mut u8,
+  }
+  #[link(name = "crypt32")]
+  extern "system" {
+    fn CryptProtectData(
+      p_data_in: *const DataBlob,
+      sz_data_descr: *const u16,
+      p_optional_entropy: *const DataBlob,
+      pv_reserved: *mut std::ffi::c_void,
+      p_prompt_struct: *mut std::ffi::c_void,
+      dw_flags: u32,
+      p_data_out: *mut DataBlob,
+    ) -> i32;
+  }
+  #[link(name = "kernel32")]
+  extern "system" {
+    fn LocalFree(hmem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+  }
+  let mut in_bytes = plain.as_bytes().to_vec();
+  let in_blob = DataBlob {
+    cb_data: in_bytes.len() as u32,
+    pb_data: in_bytes.as_mut_ptr(),
+  };
+  let mut out_blob = DataBlob {
+    cb_data: 0,
+    pb_data: std::ptr::null_mut(),
+  };
+  // CRYPTPROTECT_UI_FORBIDDEN = 0x1
+  let ok = unsafe {
+    CryptProtectData(
+      &in_blob,
+      std::ptr::null(),
+      std::ptr::null(),
+      std::ptr::null_mut(),
+      std::ptr::null_mut(),
+      0x1,
+      &mut out_blob,
+    )
+  };
+  if ok != 0 && !out_blob.pb_data.is_null() && out_blob.cb_data > 0 {
+    let slice = unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
+    let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, slice);
+    unsafe {
+      LocalFree(out_blob.pb_data as *mut std::ffi::c_void);
+    }
+    format!("enc:dpapi:{b64}")
+  } else {
+    plain.to_string()
+  }
+}
+
+#[cfg(target_os = "windows")]
+fn unprotect_secret_string(stored: &str, _dir: &std::path::Path) -> String {
+  let Some(b64) = stored.strip_prefix("enc:dpapi:") else {
+    return stored.to_string();
+  };
+  let Ok(mut in_bytes) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64) else {
+    return String::new();
+  };
+  #[repr(C)]
+  struct DataBlob {
+    cb_data: u32,
+    pb_data: *mut u8,
+  }
+  #[link(name = "crypt32")]
+  extern "system" {
+    fn CryptUnprotectData(
+      p_data_in: *const DataBlob,
+      ppsz_data_descr: *mut *mut u16,
+      p_optional_entropy: *const DataBlob,
+      pv_reserved: *mut std::ffi::c_void,
+      p_prompt_struct: *mut std::ffi::c_void,
+      dw_flags: u32,
+      p_data_out: *mut DataBlob,
+    ) -> i32;
+  }
+  #[link(name = "kernel32")]
+  extern "system" {
+    fn LocalFree(hmem: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+  }
+  let in_blob = DataBlob {
+    cb_data: in_bytes.len() as u32,
+    pb_data: in_bytes.as_mut_ptr(),
+  };
+  let mut out_blob = DataBlob {
+    cb_data: 0,
+    pb_data: std::ptr::null_mut(),
+  };
+  let ok = unsafe {
+    CryptUnprotectData(
+      &in_blob,
+      std::ptr::null_mut(),
+      std::ptr::null(),
+      std::ptr::null_mut(),
+      std::ptr::null_mut(),
+      0x1,
+      &mut out_blob,
+    )
+  };
+  if ok != 0 && !out_blob.pb_data.is_null() {
+    let slice = unsafe { std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize) };
+    let plain = String::from_utf8_lossy(slice).to_string();
+    unsafe {
+      LocalFree(out_blob.pb_data as *mut std::ffi::c_void);
+    }
+    plain
+  } else {
+    String::new()
+  }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn relogin_aes_key(dir: &std::path::Path) -> [u8; 32] {
+  use sha2::{Digest, Sha256};
+  let key_file = dir.join(".muse-relogin.key");
+  if let Ok(bytes) = std::fs::read(&key_file) {
+    if bytes.len() == 32 {
+      let mut k = [0u8; 32];
+      k.copy_from_slice(&bytes);
+      return k;
+    }
+  }
+  let mut k = [0u8; 32];
+  let seed = format!(
+    "{}:{}:{}",
+    uuid::Uuid::new_v4(),
+    dir.display(),
+    std::env::var("USER").unwrap_or_default()
+  );
+  k.copy_from_slice(&Sha256::digest(seed.as_bytes()));
+  let _ = std::fs::write(&key_file, &k);
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600));
+  }
+  k
+}
+
+#[cfg(not(target_os = "windows"))]
+fn protect_secret_string(plain: &str, dir: &std::path::Path) -> String {
+  use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+  if plain.is_empty() || plain.starts_with("enc:") {
+    return plain.to_string();
+  }
+  let key = relogin_aes_key(dir);
+  let Ok(cipher) = Aes256Gcm::new_from_slice(&key) else {
+    return plain.to_string();
+  };
+  let nonce_uuid = uuid::Uuid::new_v4();
+  let nonce_bytes = &nonce_uuid.as_bytes()[..12];
+  let Ok(ct) = cipher.encrypt(Nonce::from_slice(nonce_bytes), plain.as_bytes()) else {
+    return plain.to_string();
+  };
+  let mut combined = Vec::with_capacity(12 + ct.len());
+  combined.extend_from_slice(nonce_bytes);
+  combined.extend_from_slice(&ct);
+  let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, combined);
+  format!("enc:aes1:{b64}")
+}
+
+#[cfg(not(target_os = "windows"))]
+fn unprotect_secret_string(stored: &str, dir: &std::path::Path) -> String {
+  use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+  let Some(b64) = stored.strip_prefix("enc:aes1:") else {
+    return stored.to_string();
+  };
+  let Ok(raw) = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64) else {
+    return String::new();
+  };
+  if raw.len() <= 12 {
+    return String::new();
+  }
+  let key = relogin_aes_key(dir);
+  let Ok(cipher) = Aes256Gcm::new_from_slice(&key) else {
+    return String::new();
+  };
+  cipher
+    .decrypt(Nonce::from_slice(&raw[..12]), &raw[12..])
+    .ok()
+    .map(|b| String::from_utf8_lossy(&b).to_string())
+    .unwrap_or_default()
+}
+
+fn encrypt_config_for_disk(cfg: &MuseAutoReloginConfig, dir: &std::path::Path) -> MuseAutoReloginConfig {
+  let mut out = cfg.clone();
+  out.mail_api_password = protect_secret_string(&out.mail_api_password, dir);
+  out.mail_api_token = protect_secret_string(&out.mail_api_token, dir);
+  for val in out.totp_secrets.values_mut() {
+    *val = protect_secret_string(val, dir);
+  }
+  out
+}
+
+fn decrypt_config_from_disk(mut cfg: MuseAutoReloginConfig, dir: &std::path::Path) -> (MuseAutoReloginConfig, bool) {
+  let mut had_plaintext = false;
+  if !cfg.mail_api_password.is_empty() && !cfg.mail_api_password.starts_with("enc:") {
+    had_plaintext = true;
+  }
+  cfg.mail_api_password = unprotect_secret_string(&cfg.mail_api_password, dir);
+
+  if !cfg.mail_api_token.is_empty() && !cfg.mail_api_token.starts_with("enc:") {
+    had_plaintext = true;
+  }
+  cfg.mail_api_token = unprotect_secret_string(&cfg.mail_api_token, dir);
+
+  for val in cfg.totp_secrets.values_mut() {
+    if !val.is_empty() && !val.starts_with("enc:") {
+      had_plaintext = true;
+    }
+    *val = unprotect_secret_string(val, dir);
+  }
+  (cfg.sanitized(), had_plaintext)
+}
+
+fn atomic_write_relogin_config(path: &std::path::Path, cfg: &MuseAutoReloginConfig) {
+  let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+  let encrypted = encrypt_config_for_disk(cfg, dir);
+  let Ok(json_str) = serde_json::to_string_pretty(&encrypted) else {
+    return;
+  };
+  let tmp = path.with_extension("json.tmp");
+  if std::fs::write(&tmp, json_str).is_ok() {
+    #[cfg(unix)]
+    {
+      use std::os::unix::fs::PermissionsExt;
+      let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    if std::fs::rename(&tmp, path).is_err() {
+      let _ = std::fs::copy(&tmp, path);
+      let _ = std::fs::remove_file(&tmp);
+    }
+  }
+}
+
 impl MuseAutoReloginManager {
   pub fn global() -> &'static Arc<Self> {
     static INSTANCE: OnceLock<Arc<MuseAutoReloginManager>> = OnceLock::new();
@@ -214,12 +457,22 @@ impl MuseAutoReloginManager {
     let loaded = std::fs::read_to_string(&path)
       .ok()
       .and_then(|s| serde_json::from_str::<MuseAutoReloginConfig>(&s).ok())
-      .map(MuseAutoReloginConfig::sanitized);
-    let mut locked = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-    locked.disk_path = Some(path);
-    if let Some(cfg) = loaded {
-      locked.cached_mail_token = cfg.mail_api_token.clone();
-      locked.config = cfg;
+      .map(|raw| decrypt_config_from_disk(raw, app_data_dir));
+    let mut migrate_cfg = None;
+    {
+      let mut locked = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+      locked.disk_path = Some(path.clone());
+      if let Some((cfg, had_plaintext)) = loaded {
+        locked.cached_mail_token = cfg.mail_api_token.clone();
+        if had_plaintext {
+          migrate_cfg = Some(cfg.clone());
+        }
+        locked.config = cfg;
+      }
+    }
+    // Transparently migrate legacy plaintext file to encrypted at-rest storage outside lock
+    if let Some(cfg) = migrate_cfg {
+      atomic_write_relogin_config(&path, &cfg);
     }
   }
 
@@ -228,28 +481,42 @@ impl MuseAutoReloginManager {
   }
 
   pub fn set_config(&self, cfg: MuseAutoReloginConfig) -> MuseAutoReloginStatus {
-    let mut locked = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-    locked.config = cfg.sanitized();
-    locked.cached_mail_token = locked.config.mail_api_token.clone();
-    locked.cached_mail_channels = None;
-    if let Some(ref path) = locked.disk_path {
-      if let Ok(json_str) = serde_json::to_string_pretty(&locked.config) {
-        let _ = std::fs::write(path, json_str);
-      }
+    let (status, disk_snapshot) = {
+      let mut locked = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+      locked.config = cfg.sanitized();
+      locked.cached_mail_token = locked.config.mail_api_token.clone();
+      locked.cached_mail_channels = None;
+      let snap = locked
+        .disk_path
+        .clone()
+        .map(|p| (p, locked.config.clone()));
+      (Self::status_from_locked(&locked), snap)
+    };
+    if let Some((path, cfg_to_save)) = disk_snapshot {
+      atomic_write_relogin_config(&path, &cfg_to_save);
     }
-    Self::status_from_locked(&locked)
+    status
   }
 
   fn get_cached_token(&self) -> String {
-    self.inner.lock().unwrap().cached_mail_token.clone()
+    self
+      .inner
+      .lock()
+      .unwrap_or_else(|e| e.into_inner())
+      .cached_mail_token
+      .clone()
   }
 
   fn set_cached_token(&self, token: String) {
-    self.inner.lock().unwrap().cached_mail_token = token;
+    self
+      .inner
+      .lock()
+      .unwrap_or_else(|e| e.into_inner())
+      .cached_mail_token = token;
   }
 
   fn get_cached_mail_channel(&self, email_low: &str) -> Option<String> {
-    let locked = self.inner.lock().unwrap();
+    let locked = self.inner.lock().unwrap_or_else(|e| e.into_inner());
     let (ts, map) = locked.cached_mail_channels.as_ref()?;
     if ts.elapsed() > Duration::from_secs(600) {
       return None;
@@ -2232,5 +2499,50 @@ mod tests {
       ]
     });
     assert_eq!(extract_two_factor_method(&tf_mixed), (Some("totp_1".to_string()), false));
+  }
+}
+
+#[cfg(test)]
+mod secret_storage_tests {
+  use super::*;
+
+  #[test]
+  fn relogin_secrets_are_encrypted_at_rest_and_roundtrip() {
+    let dir = std::env::temp_dir().join(format!("muse-relogin-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut cfg = MuseAutoReloginConfig::default();
+    cfg.mail_api_password = "p@ss-secret-123".to_string();
+    cfg.mail_api_token = "tok-secret-456".to_string();
+    cfg.totp_secrets
+      .insert("a@b.com".to_string(), "JBSWY3DPEHPK3PXP".to_string());
+
+    let path = dir.join("muse-auto-relogin.json");
+    atomic_write_relogin_config(&path, &cfg);
+    let on_disk = std::fs::read_to_string(&path).unwrap();
+    assert!(!on_disk.contains("p@ss-secret-123"), "password must not be plaintext");
+    assert!(!on_disk.contains("tok-secret-456"), "token must not be plaintext");
+    assert!(!on_disk.contains("JBSWY3DPEHPK3PXP"), "totp seed must not be plaintext");
+    assert!(on_disk.contains("enc:"));
+
+    let raw: MuseAutoReloginConfig = serde_json::from_str(&on_disk).unwrap();
+    let (decoded, had_plain) = decrypt_config_from_disk(raw, &dir);
+    assert!(!had_plain);
+    assert_eq!(decoded.mail_api_password, "p@ss-secret-123");
+    assert_eq!(decoded.mail_api_token, "tok-secret-456");
+    assert_eq!(
+      decoded.totp_secrets.get("a@b.com").map(String::as_str),
+      Some("JBSWY3DPEHPK3PXP")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+  }
+
+  #[test]
+  fn legacy_plaintext_config_is_detected_for_migration() {
+    let dir = std::env::temp_dir();
+    let mut cfg = MuseAutoReloginConfig::default();
+    cfg.mail_api_password = "legacy-plain".to_string();
+    let (decoded, had_plain) = decrypt_config_from_disk(cfg, &dir);
+    assert!(had_plain);
+    assert_eq!(decoded.mail_api_password, "legacy-plain");
   }
 }

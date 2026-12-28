@@ -16625,7 +16625,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                               <button id="pool-sub-select-matched-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("仅选匹配")}</button>
                               <button id="pool-sub-select-all-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("全选")}</button>
                               <button id="pool-sub-clear-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("清空")}</button>
-                              ${hasSubLatencies ? `<span class="modal-hint" style="margin:0 6px 0 0">${tHtml("可用 {0}/{1}", subOkCount, subTestValues.length)}</span><button id="pool-sub-keep-ok-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("仅留可用")}</button><button id="pool-sub-sort-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("按延迟")}</button>` : ""}
+                              ${hasSubLatencies ? `<span class="modal-hint pool-sub-ok-hint">${tHtml("可用 {0}/{1}", subOkCount, subTestValues.length)}</span><button id="pool-sub-keep-ok-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("仅留可用")}</button><button id="pool-sub-sort-btn" class="mini-link-btn" type="button" ${busyPool ? "disabled" : ""}>${tHtml("按延迟")}</button>` : ""}
                             </div>
                             <div class="pool-sub-list">
                               ${
@@ -23984,12 +23984,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.getElementById("group-dispatch-console-btn")?.addEventListener("click", () => {
     const activeGroup = resolveEffectiveActiveGroup(state);
     if (!activeGroup) return;
+    void invoke("set_modal_active", { active: true }).catch(() => {});
     void openGroupDispatchConsoleModal({
       group: activeGroup,
       state,
       onSnapshot: (snap) => {
         snapshot = snap;
         render();
+      },
+      onClose: () => {
+        void invoke("set_modal_active", { active: false }).catch(() => {});
       },
     });
   });

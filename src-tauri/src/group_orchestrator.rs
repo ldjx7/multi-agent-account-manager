@@ -899,9 +899,10 @@ pub fn parse_commander_plan(
               .filter(|s| !s.is_empty())
               .map(ToString::to_string)
               .unwrap_or_else(|| format!("t{}", tasks.len() + 1));
-            if !used_ids.insert(tid.clone()) {
-              tid = format!("t{}", tasks.len() + 1);
-              used_ids.insert(tid.clone());
+            let mut next_seq = tasks.len() + 1;
+            while !used_ids.insert(tid.clone()) {
+              next_seq += 1;
+              tid = format!("t{next_seq}");
             }
             tasks.push(CommanderDispatch {
               id: tid,
@@ -1155,21 +1156,35 @@ pub fn render_task_instruction_with_upstream(
   task: &CommanderDispatch,
   upstream_outputs: &HashMap<String, (String, String)>,
 ) -> String {
-  let mut rendered = task.instruction.clone();
+  // Single-pass placeholder substitution over original instruction so upstream outputs containing
+  // `{{other_id}}` are never double-substituted in arbitrary HashMap iteration order.
+  let mut rendered = String::with_capacity(task.instruction.len());
   let mut referenced: HashSet<&str> = HashSet::new();
-
-  for (dep_id, (_, output)) in upstream_outputs {
-    let clipped: String = output.trim().chars().take(6000).collect();
-    let tok_plain = format!("{{{{{dep_id}}}}}");
-    let tok_out = format!("{{{{{dep_id}.output}}}}");
-    if rendered.contains(&tok_plain) {
-      rendered = rendered.replace(&tok_plain, &clipped);
-      referenced.insert(dep_id.as_str());
+  let src = task.instruction.as_str();
+  let mut pos = 0usize;
+  while let Some(rel_start) = src[pos..].find("{{") {
+    let start = pos + rel_start;
+    rendered.push_str(&src[pos..start]);
+    if let Some(rel_end) = src[start + 2..].find("}}") {
+      let end = start + 2 + rel_end;
+      let token = src[start + 2..end].trim();
+      let dep_key = token.strip_suffix(".output").unwrap_or(token);
+      if let Some((key_str, (_, output))) = upstream_outputs.get_key_value(dep_key) {
+        let clipped: String = output.trim().chars().take(6000).collect();
+        rendered.push_str(&clipped);
+        referenced.insert(key_str.as_str());
+      } else {
+        rendered.push_str(&src[start..end + 2]);
+      }
+      pos = end + 2;
+    } else {
+      rendered.push_str(&src[start..]);
+      pos = src.len();
+      break;
     }
-    if rendered.contains(&tok_out) {
-      rendered = rendered.replace(&tok_out, &clipped);
-      referenced.insert(dep_id.as_str());
-    }
+  }
+  if pos < src.len() {
+    rendered.push_str(&src[pos..]);
   }
 
   let mut unreferenced_blocks: Vec<String> = Vec::new();
@@ -1574,5 +1589,50 @@ mod tests {
     let unparsed = "我建议分工如下：让小王去调研竞品，小李来写总结。";
     assert!(matches!(parse_commander_plan(unparsed, &workers, &cmd), CommanderPlan::FinalAnswer(_)));
     assert!(reply_suggests_unparsed_dispatch(unparsed, &workers));
+  }
+}
+
+#[cfg(test)]
+mod render_hardening_tests {
+  use super::*;
+  use crate::providers::ProviderId;
+  use crate::storage::AccountKey;
+
+  fn dispatch(id: &str, instruction: &str, deps: &[&str]) -> CommanderDispatch {
+    CommanderDispatch {
+      id: id.to_string(),
+      target_member: AccountKey {
+        provider_id: ProviderId::muse(),
+        uuid: "00000000-0000-0000-0000-000000000001".to_string(),
+      },
+      target_slot: "A".to_string(),
+      target_alias: "tester".to_string(),
+      target_display_tag: "@tester".to_string(),
+      instruction: instruction.to_string(),
+      depends_on: deps.iter().map(|s| s.to_string()).collect(),
+    }
+  }
+
+  #[test]
+  fn upstream_substitution_is_single_pass_and_never_double_substitutes() {
+    let task = dispatch("t3", "merge: {{t1}} and {{t2.output}}", &["t1", "t2"]);
+    let mut upstream: HashMap<String, (String, String)> = HashMap::new();
+    // t1's output deliberately contains a placeholder that must NOT be expanded again.
+    upstream.insert("t1".to_string(), ("A".to_string(), "alpha {{t2}}".to_string()));
+    upstream.insert("t2".to_string(), ("B".to_string(), "beta".to_string()));
+    for _ in 0..20 {
+      let rendered = render_task_instruction_with_upstream(&task, &upstream);
+      assert_eq!(rendered, "merge: alpha {{t2}} and beta");
+    }
+  }
+
+  #[test]
+  fn unreferenced_dependency_output_is_appended() {
+    let task = dispatch("t2", "do the next step", &["t1"]);
+    let mut upstream: HashMap<String, (String, String)> = HashMap::new();
+    upstream.insert("t1".to_string(), ("A".to_string(), "result-one".to_string()));
+    let rendered = render_task_instruction_with_upstream(&task, &upstream);
+    assert!(rendered.starts_with("do the next step"));
+    assert!(rendered.contains("result-one"));
   }
 }

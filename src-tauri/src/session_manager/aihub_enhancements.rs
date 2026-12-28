@@ -43,7 +43,7 @@ pub fn extract_proxy_region_and_timezone(node_name: &str) -> (&'static str, &'st
     (&["新加坡", "狮城", "SINGAPORE", " SG", "-SG", "_SG", "[SG", "🇸🇬"], "新加坡 (SG)", "Asia/Singapore"),
     (&["美国", "洛杉矶", "硅谷", "圣何塞", "西雅图", "纽约", "芝加哥", "USA", "UNITED STATES", "AMERICA", " US", "-US", "_US", "[US", "🇺🇸"], "美国 (US)", "America/Los_Angeles"),
     (&["韩国", "首尔", "KOREA", "SEOUL", " KR", "-KR", "_KR", "[KR", "🇰🇷"], "韩国 (KR)", "Asia/Seoul"),
-    (&["英国", "伦敦", "UK", "LONDON", "BRITAIN", " GB", "-GB", "🇬🇧"], "英国 (UK)", "Europe/London"),
+    (&["英国", "伦敦", " UK", "-UK", "_UK", "[UK", "LONDON", "BRITAIN", " GB", "-GB", "_GB", "[GB", "🇬🇧"], "英国 (UK)", "Europe/London"),
     (&["德国", "法兰克福", "GERMANY", "FRANKFURT", " DE", "-DE", "_DE", "🇩🇪"], "德国 (DE)", "Europe/Berlin"),
     (&["法国", "巴黎", "FRANCE", "PARIS", " FR", "-FR", "🇫🇷"], "法国 (FR)", "Europe/Paris"),
     (&["荷兰", "阿姆斯特丹", "NETHERLANDS", "AMSTERDAM", " NL", "-NL", "🇳🇱"], "荷兰 (NL)", "Europe/Amsterdam"),
@@ -205,17 +205,19 @@ fn focus_desktop_ai_window_by_id(app_id: &str) -> Option<String> {
     EnumWindows, GetWindowTextW, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
   };
 
-  let needle = match app_id {
-    "antigravity" => "antigravity",
-    "cursor" => "cursor",
-    "claude" => "claude",
-    "chatgpt" => "chatgpt",
-    "vscode" => "visual studio code",
-    "windsurf" => "windsurf",
-    "workbuddy" => "workbuddy",
-    other => other,
-  }
-  .to_ascii_lowercase();
+  let Some(needle) = (match app_id.trim().to_ascii_lowercase().as_str() {
+    "antigravity" => Some("antigravity"),
+    "cursor" => Some("cursor"),
+    "claude" => Some("claude"),
+    "chatgpt" => Some("chatgpt"),
+    "vscode" => Some("visual studio code"),
+    "windsurf" => Some("windsurf"),
+    "workbuddy" => Some("workbuddy"),
+    _ => None,
+  }) else {
+    return None;
+  };
+  let needle = needle.to_string();
 
   struct SearchCtx {
     needle: String,
@@ -475,7 +477,20 @@ impl SessionManager {
     if safe_view.is_empty() {
       return Err("无效的独立窗口视图标识".to_string());
     }
-    let label = format!("detached-{safe_view}");
+    let safe_gid: Option<String> = group_id
+      .as_deref()
+      .map(str::trim)
+      .map(|s| {
+        s.chars()
+          .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+          .take(64)
+          .collect::<String>()
+      })
+      .filter(|s| !s.is_empty());
+    let label = match safe_gid.as_deref() {
+      Some(gid) => format!("detached-{safe_view}-{}", &gid[..gid.len().min(12)]),
+      None => format!("detached-{safe_view}"),
+    };
     if let Some(existing) = app.get_webview_window(&label) {
       let _ = existing.unminimize();
       let _ = existing.show();
@@ -483,7 +498,7 @@ impl SessionManager {
       return Ok(label);
     }
 
-    let url_str = match group_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let url_str = match safe_gid.as_deref() {
       Some(gid) => format!("index.html?detached={safe_view}&groupId={gid}"),
       None => format!("index.html?detached={safe_view}"),
     };
@@ -550,5 +565,26 @@ impl SessionManager {
       let _ = app_id;
       Ok("内容已写入剪贴板，请切到目标桌面 AI 按 Cmd/Ctrl+V 粘贴".to_string())
     }
+  }
+}
+
+#[cfg(test)]
+mod region_tests {
+  use super::*;
+
+  #[test]
+  fn uk_keyword_does_not_match_fukuoka_but_matches_bracketed_uk() {
+    let (label_fk, _) = extract_proxy_region_and_timezone("Fukuoka-01");
+    assert_ne!(label_fk, "英国 (UK)");
+    let (label_uk, tz) = extract_proxy_region_and_timezone("[UK]London-02");
+    assert_eq!(label_uk, "英国 (UK)");
+    assert_eq!(tz, "Europe/London");
+  }
+
+  #[cfg(windows)]
+  #[test]
+  fn desktop_ai_focus_rejects_unknown_or_empty_app_id() {
+    assert!(focus_desktop_ai_window_by_id("").is_none());
+    assert!(focus_desktop_ai_window_by_id("not-a-known-app").is_none());
   }
 }

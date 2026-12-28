@@ -2813,6 +2813,9 @@ fn is_public_ip(ip: std::net::IpAddr) -> bool {
         || o[0] == 169 && o[1] == 254)
     }
     std::net::IpAddr::V6(v6) => {
+      if let Some(v4) = v6.to_ipv4_mapped() {
+        return is_public_ip(std::net::IpAddr::V4(v4));
+      }
       !(v6.is_unspecified()
         || v6.is_loopback()
         || v6.is_multicast()
@@ -3090,7 +3093,7 @@ fn resolve_input_target(
   params: &Value,
   require_foreground: bool,
 ) -> Result<(WindowInfo, String, Option<String>), NodeInvokeOutcome> {
-  let st = state.lock().unwrap();
+  let st = state.lock().unwrap_or_else(|e| e.into_inner());
   let session_id = st.active_session().ok_or_else(|| {
     node_err(
       "observation_unavailable",
@@ -3161,7 +3164,7 @@ fn finish_input(
     .map(|id| !enumerate_windows(None).map(|ws| ws.iter().any(|w| w.window_id == id)).unwrap_or(true))
     .unwrap_or(false);
   let (obs_id, session_id, obs_payload, action_id) = {
-    let mut st = state.lock().unwrap();
+    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
     st.touch_activity();
     if target_closed {
       if let Some(ref id) = window_id {
@@ -3208,7 +3211,7 @@ fn execute_computer_control(
     return node_err("unknown_arg", "computer.control accepts either action or actions, not both.");
   }
   {
-    let mut st = state.lock().unwrap();
+    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
     st.expire_session_if_idle();
     st.touch_activity();
   }
@@ -3332,7 +3335,7 @@ fn execute_computer_control_single(
             }
           }
           let frontmost_app = windows.iter().find(|w| w.is_focused).map(|w| w.app.clone());
-          let current_target = { state.lock().unwrap().selected_window.clone() };
+          let current_target = { state.lock().unwrap_or_else(|e| e.into_inner()).selected_window.clone() };
           NodeInvokeOutcome::Ok {
             payload: json!({
               "ok": true,
@@ -3368,7 +3371,7 @@ fn execute_computer_control_single(
         .ok()
         .and_then(|v| v.iter().find(|w| w.is_focused).cloned().or_else(|| v.last().cloned()));
       let (sid, obs_id, obs_payload) = {
-        let mut st = state.lock().unwrap();
+        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
         st.touch_activity();
         let sid = st.start_session(param_str(params, &["task"]));
         if let Some(ref w) = matched {
@@ -3427,7 +3430,7 @@ fn execute_computer_control_single(
         let _ = focus_window_by_id(&win.window_id);
       }
       let (sid, obs_id, obs_payload) = {
-        let mut st = state.lock().unwrap();
+        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
         st.touch_activity();
         let sid = st.start_session(param_str(params, &["task"]));
         st.selected_window = Some(win.clone());
@@ -3457,12 +3460,12 @@ fn execute_computer_control_single(
         .unwrap_or(500)
         .clamp(50, 10_000);
       std::thread::sleep(Duration::from_millis(ms));
-      let target = { state.lock().unwrap().selected_window.clone() };
+      let target = { state.lock().unwrap_or_else(|e| e.into_inner()).selected_window.clone() };
       finish_input(state, target, "wait", "none", json!({ "duration_ms": ms }))
     }
     "click_element" | "focus" => {
       let target = target.unwrap();
-      let elements = state.lock().unwrap().resolve_observation_elements(obs_ref.as_deref());
+      let elements = state.lock().unwrap_or_else(|e| e.into_inner()).resolve_observation_elements(obs_ref.as_deref());
       let elem_num = param_u64(params, &["element_number"]).map(|n| n as usize);
       let label = param_str(params, &["label", "element"]);
       let ax_action = param_str(params, &["ax_action"]);
@@ -3547,7 +3550,7 @@ fn execute_computer_control_single(
         };
         (normalized_to_pixel(nx, ox, ow), normalized_to_pixel(ny, oy, oh))
       } else if let Some(num) = param_u64(params, &["element_number"]).map(|n| n as usize) {
-        let elements = state.lock().unwrap().resolve_observation_elements(obs_ref.as_deref());
+        let elements = state.lock().unwrap_or_else(|e| e.into_inner()).resolve_observation_elements(obs_ref.as_deref());
         let Some(found) = elements.iter().find(|e| e.number == num).cloned() else {
           return node_err(
             "stale_observation",
@@ -3558,7 +3561,7 @@ fn execute_computer_control_single(
         el = Some(found);
         center
       } else if let Some(lbl) = param_str(params, &["element"]) {
-        let elements = state.lock().unwrap().resolve_observation_elements(obs_ref.as_deref());
+        let elements = state.lock().unwrap_or_else(|e| e.into_inner()).resolve_observation_elements(obs_ref.as_deref());
         let Some(found) = elements
           .iter()
           .find(|e| {
@@ -3655,7 +3658,7 @@ fn execute_computer_control_single(
           let _ = enigo.move_mouse(normalized_to_pixel(nx, ox, ow), normalized_to_pixel(ny, oy, oh), Coordinate::Abs);
         }
       } else if let Some(num) = param_u64(params, &["element_number"]).map(|n| n as usize) {
-        let elements = state.lock().unwrap().resolve_observation_elements(obs_ref.as_deref());
+        let elements = state.lock().unwrap_or_else(|e| e.into_inner()).resolve_observation_elements(obs_ref.as_deref());
         let Some(el) = elements.iter().find(|e| e.number == num) else {
           return node_err(
             "stale_observation",
@@ -3697,7 +3700,7 @@ fn execute_computer_control_single(
         let mut results = Vec::new();
         for (num, text) in fields {
           if let Some(num) = num {
-            let elements = state.lock().unwrap().resolve_observation_elements(obs_ref.as_deref());
+            let elements = state.lock().unwrap_or_else(|e| e.into_inner()).resolve_observation_elements(obs_ref.as_deref());
             let Some(el) = elements.iter().find(|e| e.number == num) else {
               return node_err(
                 "stale_observation",
@@ -3725,7 +3728,7 @@ fn execute_computer_control_single(
         return node_err("missing_arg", format!("{action} requires \"text\""));
       };
       if let Some(num) = param_u64(params, &["element_number"]).map(|n| n as usize) {
-        let elements = state.lock().unwrap().resolve_observation_elements(obs_ref.as_deref());
+        let elements = state.lock().unwrap_or_else(|e| e.into_inner()).resolve_observation_elements(obs_ref.as_deref());
         let Some(el) = elements.iter().find(|e| e.number == num) else {
           return node_err(
             "stale_observation",
@@ -3877,7 +3880,7 @@ fn execute_computer_control_single(
       let Some(num) = param_u64(params, &["element_number"]).map(|n| n as usize) else {
         return node_err("missing_arg", "download requires element_number and observation_id");
       };
-      let elements = state.lock().unwrap().resolve_observation_elements(obs_ref.as_deref());
+      let elements = state.lock().unwrap_or_else(|e| e.into_inner()).resolve_observation_elements(obs_ref.as_deref());
       let Some(el) = elements.iter().find(|e| e.number == num) else {
         return node_err("stale_observation", format!("element_number {num} 不在当前观测中"));
       };
@@ -4041,7 +4044,7 @@ fn execute_command_sync(
   match req.command_id.as_str() {
     "computer.session" => {
       let action = param_str(&req.params, &["action"]).unwrap_or("").to_ascii_lowercase();
-      let mut st = state.lock().unwrap();
+      let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
       st.expire_session_if_idle();
       match action.as_str() {
         "start" => {
@@ -4081,7 +4084,7 @@ fn execute_command_sync(
         Err(_) => return node_err("computer_busy", "Another computer-control request is still running."),
       };
       let (target, session_id) = {
-        let mut st = state.lock().unwrap();
+        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
         st.expire_session_if_idle();
         (st.selected_window.clone(), st.active_session())
       };
@@ -4120,7 +4123,7 @@ fn execute_command_sync(
           }
           let digest = sha256_hex(&jpeg);
           let obs_id = {
-            let mut st = state.lock().unwrap();
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             st.touch_activity();
             let prev_changes = win_opt
               .as_ref()
@@ -4180,7 +4183,7 @@ fn execute_command_sync(
         let Some(aid) = action_id else {
           return node_err("unknown_arg", "action_id needs mode=retained.");
         };
-        let st = state.lock().unwrap();
+        let st = state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(ev) = st.get_action_evidence(aid) else {
           return node_err(
             "evidence_unavailable",
@@ -4220,7 +4223,7 @@ fn execute_command_sync(
       }
 
       let (session_id, selected) = {
-        let mut st = state.lock().unwrap();
+        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
         st.expire_session_if_idle();
         st.touch_activity();
         (st.active_session(), st.selected_window.clone())
@@ -4270,7 +4273,7 @@ fn execute_command_sync(
         None => (target, elements, None),
       };
       let (obs_id, changes, tree) = {
-        let mut st = state.lock().unwrap();
+        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
         let prev = st.last_observation_for_window(&effective_target.window_id).cloned();
         let changes = if view == "changes" {
           Some(
@@ -4904,25 +4907,52 @@ fn execute_command_sync(
           };
         }
       };
+      const MAX_OUT: usize = 32 * 1024;
+      let stdout_pipe = child.stdout.take();
+      let stderr_pipe = child.stderr.take();
+      let read_capped = |pipe: Option<Box<dyn std::io::Read + Send>>| -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+          let mut buf = Vec::new();
+          if let Some(mut r) = pipe {
+            let mut chunk = [0u8; 4096];
+            loop {
+              match r.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                  if buf.len() <= MAX_OUT {
+                    let take = n.min(MAX_OUT + 1 - buf.len());
+                    buf.extend_from_slice(&chunk[..take]);
+                  }
+                }
+              }
+            }
+          }
+          buf
+        })
+      };
+      let out_handle = read_capped(stdout_pipe.map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+      let err_handle = read_capped(stderr_pipe.map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+
       let deadline = Instant::now() + Duration::from_millis(timeout_ms);
       let mut timed_out = false;
-      loop {
+      let exit_status = loop {
         match child.try_wait() {
-          Ok(Some(_)) => break,
+          Ok(Some(st)) => break Ok(st),
           Ok(None) => {
             if Instant::now() >= deadline {
               timed_out = true;
               let _ = child.kill();
-              break;
+              break child.wait();
             }
             std::thread::sleep(Duration::from_millis(50));
           }
-          Err(_) => break,
+          Err(e) => break Err(e),
         }
-      }
-      match child.wait_with_output() {
-        Ok(o) => {
-          const MAX_OUT: usize = 32 * 1024;
+      };
+      let stdout_bytes = out_handle.join().unwrap_or_default();
+      let stderr_bytes = err_handle.join().unwrap_or_default();
+      match exit_status {
+        Ok(status) => {
           let trunc = |bytes: &[u8]| -> String {
             let s = String::from_utf8_lossy(bytes);
             if s.len() <= MAX_OUT {
@@ -4934,6 +4964,11 @@ fn execute_command_sync(
               }
               format!("{}...(truncated)", &s[..end])
             }
+          };
+          let o = std::process::Output {
+            status,
+            stdout: stdout_bytes,
+            stderr: stderr_bytes,
           };
           NodeInvokeOutcome::Ok {
             payload: json!({
@@ -5213,7 +5248,7 @@ if (Test-Path -LiteralPath $p -PathType Container) {
             Ok(o) if o.status.success() => {
               removed += 1;
               if let Some((index_path, data_path)) = find_recycle_bin_for_path(&resolved_str) {
-                let mut st = state.lock().unwrap();
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                 st.trashed_items.push(TrashedRecord {
                   original_path: resolved_str.clone(),
                   index_path,
@@ -5275,7 +5310,7 @@ if (Test-Path -LiteralPath $p -PathType Container) {
       }
       let dest_str = dest.display().to_string();
       let found = {
-        let mut st = state.lock().unwrap();
+        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
         let idx = st
           .trashed_items
           .iter()
@@ -5457,7 +5492,7 @@ if (Test-Path -LiteralPath $p -PathType Container) {
         Ok(mut clip) => {
           let prev = clip.get_text().ok();
           if let Some(ref p) = prev {
-            state.lock().unwrap().clipboard_backup = Some(p.clone());
+            state.lock().unwrap_or_else(|e| e.into_inner()).clipboard_backup = Some(p.clone());
           }
           match clip.set_text(text.to_string()) {
             Ok(()) => NodeInvokeOutcome::Ok {
@@ -5481,7 +5516,7 @@ if (Test-Path -LiteralPath $p -PathType Container) {
       }
     }
     "clipboard.restore" => {
-      let backup = state.lock().unwrap().clipboard_backup.take();
+      let backup = state.lock().unwrap_or_else(|e| e.into_inner()).clipboard_backup.take();
       let Some(prev) = backup else {
         return NodeInvokeOutcome::Ok {
           payload: json!({ "ok": true, "restored": false }),
@@ -5544,8 +5579,15 @@ if (Test-Path -LiteralPath $p -PathType Container) {
             .args([if force { "-9" } else { "-15" }, &p.to_string()])
             .output()
         } else {
+          let target = name.unwrap_or("").trim();
+          if target.is_empty() || target.starts_with('-') {
+            return NodeInvokeOutcome::Err {
+              code: "invalid_params".to_string(),
+              message: "process name must not be empty or start with '-'".to_string(),
+            };
+          }
           std::process::Command::new("pkill")
-            .arg(name.unwrap_or(""))
+            .args(["--", target])
             .output()
         }
       };
@@ -5834,7 +5876,7 @@ async fn execute_vm_file_command_async(
       if meta.len() as usize > MAX_VM_FILE_BYTES {
         return node_err("too_large", "files.upload 仅支持不超过 50 MB 的文件");
       }
-      let contents = match std::fs::read(&path) {
+      let contents = match tokio::fs::read(&path).await {
         Ok(b) => b,
         Err(e) => return node_err("io_error", format!("读取文件失败: {e}")),
       };
@@ -5947,11 +5989,16 @@ async fn execute_vm_file_command_async(
           }
         }
       }
-      let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&dest) {
+      let mut file = match tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&dest)
+        .await
+      {
         Ok(f) => f,
         Err(e) => return node_err("io_error", format!("创建目标文件失败: {e}")),
       };
-      use std::io::Write as _;
+      use tokio::io::AsyncWriteExt as _;
       let chunk_size: usize = 256 * 1024;
       let mut offset = 0usize;
       let raw_path = format!("/fs/raw/{encoded}");
@@ -5976,12 +6023,14 @@ async fn execute_vm_file_command_async(
         {
           Ok(v) => v,
           Err(e) => {
-            let _ = std::fs::remove_file(&dest);
+            drop(file);
+            let _ = tokio::fs::remove_file(&dest).await;
             return node_err("temporarily_unavailable", e);
           }
         };
         if !(200..300).contains(&st) {
-          let _ = std::fs::remove_file(&dest);
+          drop(file);
+          let _ = tokio::fs::remove_file(&dest).await;
           return vm_fs_error(st, &chunk, "files.download");
         }
         if chunk.is_empty() {
@@ -5991,11 +6040,12 @@ async fn execute_vm_file_command_async(
         if st == 200 {
           if chunk.len() > MAX_VM_FILE_BYTES {
             drop(file);
-            let _ = std::fs::remove_file(&dest);
+            let _ = tokio::fs::remove_file(&dest).await;
             return node_err("too_large", "files.download 仅支持不超过 50 MB 的文件");
           }
-          if let Err(e) = file.write_all(&chunk) {
-            let _ = std::fs::remove_file(&dest);
+          if let Err(e) = file.write_all(&chunk).await {
+            drop(file);
+            let _ = tokio::fs::remove_file(&dest).await;
             return node_err("io_error", format!("写入目标文件失败: {e}"));
           }
           offset = chunk.len();
@@ -6003,18 +6053,21 @@ async fn execute_vm_file_command_async(
         }
         let expected = end - offset + 1;
         if chunk.len() > expected {
-          let _ = std::fs::remove_file(&dest);
+          drop(file);
+          let _ = tokio::fs::remove_file(&dest).await;
           return node_err("short_range", "VM 文件服务返回的分块超出请求范围");
         }
-        if let Err(e) = file.write_all(&chunk) {
-          let _ = std::fs::remove_file(&dest);
+        if let Err(e) = file.write_all(&chunk).await {
+          drop(file);
+          let _ = tokio::fs::remove_file(&dest).await;
           return node_err("io_error", format!("写入目标文件失败: {e}"));
         }
         offset += chunk.len();
       }
+      let _ = file.flush().await;
       drop(file);
       if offset != size {
-        let _ = std::fs::remove_file(&dest);
+        let _ = tokio::fs::remove_file(&dest).await;
         return node_err("short_range", format!("仅下载了 {offset}/{size} 字节"));
       }
       let quarantined = mark_windows_zone_identifier(&dest);
@@ -6228,12 +6281,12 @@ pub fn global_muse_node() -> &'static MuseNodeManager {
 impl MuseNodeManager {
   pub fn list_statuses(&self) -> Vec<MuseNodeStatus> {
     let entries: Vec<Arc<Mutex<MuseNodeStatus>>> = {
-      let guard = self.nodes.lock().unwrap();
+      let guard = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
       guard.values().map(|e| Arc::clone(&e.status)).collect()
     };
     let mut out: Vec<MuseNodeStatus> = entries
       .into_iter()
-      .map(|s| s.lock().unwrap().clone())
+      .map(|s| s.lock().unwrap_or_else(|e| e.into_inner()).clone())
       .collect();
     out.sort_by(|a, b| {
       b.running
@@ -6256,11 +6309,11 @@ impl MuseNodeManager {
 
   pub fn stop_account(&self, account_uuid: Option<&str>) -> MuseNodeStatus {
     let target_uuid = account_uuid.map(str::trim).filter(|s| !s.is_empty());
-    let mut guard = self.nodes.lock().unwrap();
+    let mut guard = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(uuid) = target_uuid {
       if let Some(entry) = guard.get(uuid) {
         let _ = entry.stop_tx.send(true);
-        let mut st = entry.status.lock().unwrap();
+        let mut st = entry.status.lock().unwrap_or_else(|e| e.into_inner());
         st.running = false;
         st.phase = "已停止".to_string();
         st.connected = false;
@@ -6277,7 +6330,7 @@ impl MuseNodeManager {
     }
     for entry in guard.values() {
       let _ = entry.stop_tx.send(true);
-      let mut st = entry.status.lock().unwrap();
+      let mut st = entry.status.lock().unwrap_or_else(|e| e.into_inner());
       st.running = false;
       st.phase = "已停止".to_string();
       st.connected = false;
@@ -6333,7 +6386,7 @@ impl MuseNodeManager {
       service_notice: None,
     };
     let status_arc = Arc::new(Mutex::new(initial_status.clone()));
-    self.nodes.lock().unwrap().insert(
+    self.nodes.lock().unwrap_or_else(|e| e.into_inner()).insert(
       account_uuid.clone(),
       ActiveNodeEntry {
         status: Arc::clone(&status_arc),
@@ -6362,7 +6415,7 @@ impl MuseNodeManager {
           Ok((mut conn, accepted_cmds, rejected_ids, _reg_resp)) => {
             backoff_secs = 2;
             {
-              let mut st = status_arc.lock().unwrap();
+              let mut st = status_arc.lock().unwrap_or_else(|e| e.into_inner());
               st.connected = true;
               st.registered = true;
               st.phase = format!("已注册就绪 ({} 条命令)", accepted_cmds.len());
@@ -6432,8 +6485,8 @@ impl MuseNodeManager {
                     };
 
                     {
-                      let ss_guard = session_state.lock().unwrap();
-                      let mut st = status_arc.lock().unwrap();
+                      let ss_guard = session_state.lock().unwrap_or_else(|e| e.into_inner());
+                      let mut st = status_arc.lock().unwrap_or_else(|e| e.into_inner());
                       st.invoke_count = st.invoke_count.saturating_add(1);
                       st.last_invoke_command = Some(req.command_id.clone());
                       st.last_invoke_at = Some(now_unix_secs());
@@ -6454,7 +6507,7 @@ impl MuseNodeManager {
                         )
                         .await
                       {
-                        status_arc.lock().unwrap().last_error =
+                        status_arc.lock().unwrap_or_else(|e| e.into_inner()).last_error =
                           Some(format!("回传 invoke-result 失败: {e}"));
                       }
                     }
@@ -6472,7 +6525,7 @@ impl MuseNodeManager {
                   .unary_json(SERVICE_DAEMON, "POST", "/api/ping", b"{}", Duration::from_secs(8))
                   .await;
                 if let Err(e) = ping_res {
-                  status_arc.lock().unwrap().last_error = Some(format!("心跳断开: {e}"));
+                  status_arc.lock().unwrap_or_else(|e| e.into_inner()).last_error = Some(format!("心跳断开: {e}"));
                   break;
                 }
               }
@@ -6492,14 +6545,14 @@ impl MuseNodeManager {
                       conn.push_stream_bytes(stream_id, &data, end_body);
                     }
                     Ok(MuseStreamEvent::Reset { stream_id: 1, code, reason }) => {
-                      status_arc.lock().unwrap().last_error =
+                      status_arc.lock().unwrap_or_else(|e| e.into_inner()).last_error =
                         Some(format!("事件流被服务端重置({code}): {reason}"));
                       break;
                     }
                     Ok(MuseStreamEvent::Reset { .. }) => {}
                     Err(MuseReadErr::Timeout) => {}
                     Err(MuseReadErr::Fatal(e)) => {
-                      status_arc.lock().unwrap().last_error = Some(e);
+                      status_arc.lock().unwrap_or_else(|e| e.into_inner()).last_error = Some(e);
                       break;
                     }
                   }
@@ -6508,13 +6561,13 @@ impl MuseNodeManager {
             }
 
             {
-              let mut st = status_arc.lock().unwrap();
+              let mut st = status_arc.lock().unwrap_or_else(|e| e.into_inner());
               st.connected = false;
               st.registered = false;
             }
           }
           Err(e) => {
-            let mut st = status_arc.lock().unwrap();
+            let mut st = status_arc.lock().unwrap_or_else(|e| e.into_inner());
             st.connected = false;
             st.registered = false;
             st.phase = format!("连接失败，{backoff_secs}s 后重试...");
@@ -6536,7 +6589,7 @@ impl MuseNodeManager {
         backoff_secs = (backoff_secs * 2).min(30);
       }
 
-      let mut st = status_arc.lock().unwrap();
+      let mut st = status_arc.lock().unwrap_or_else(|e| e.into_inner());
       st.running = false;
       st.connected = false;
       st.registered = false;
@@ -7092,5 +7145,22 @@ mod tests {
       "[LIVE OK] node_id={node_id} accepted={accepted:?} rejected={rejected:?} raw_resp={raw_resp}"
     );
     assert!(!accepted.is_empty(), "expected at least one accepted command");
+  }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+  use super::*;
+
+  #[test]
+  fn is_public_ip_rejects_ipv4_mapped_private_and_loopback() {
+    let mapped_loopback: std::net::IpAddr = "::ffff:127.0.0.1".parse().unwrap();
+    let mapped_meta: std::net::IpAddr = "::ffff:169.254.169.254".parse().unwrap();
+    let mapped_private: std::net::IpAddr = "::ffff:10.0.0.5".parse().unwrap();
+    let mapped_public: std::net::IpAddr = "::ffff:8.8.8.8".parse().unwrap();
+    assert!(!is_public_ip(mapped_loopback));
+    assert!(!is_public_ip(mapped_meta));
+    assert!(!is_public_ip(mapped_private));
+    assert!(is_public_ip(mapped_public));
   }
 }

@@ -286,7 +286,6 @@ impl SessionManager {
     if items.len() > 12 {
       return Err("单次批量拆单最多支持 12 条任务".to_string());
     }
-    check_and_record_dispatch_dedupe(&group_id, &items)?;
 
     let (snap, user_msg_id, commander_alias, summary_prompt, resolved_dispatches, card_id_map) = {
       let mut locked = self.inner.lock().await;
@@ -311,8 +310,9 @@ impl SessionManager {
       let mut target_keys: Vec<AccountKey> = Vec::new();
       let mut summary_lines: Vec<String> = Vec::new();
       let mut title_map: HashMap<String, String> = HashMap::new();
+      let mut used_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-      for (idx, item) in items.into_iter().enumerate() {
+      for (idx, item) in items.iter().enumerate() {
         let inst = item.instruction.trim().to_string();
         if inst.is_empty() {
           continue;
@@ -322,13 +322,18 @@ impl SessionManager {
         let Some((_, alias)) = eligible.iter().find(|(ek, _)| ek == &norm_key) else {
           return Err("所选派单成员当前未登录或不可用，请检查成员状态".to_string());
         };
-        let tid = item
+        let mut tid = item
           .id
           .as_deref()
           .map(str::trim)
           .filter(|s| !s.is_empty())
           .map(ToString::to_string)
           .unwrap_or_else(|| format!("t{}", idx + 1));
+        let mut next_seq = idx + 1;
+        while !used_ids.insert(tid.clone()) {
+          next_seq += 1;
+          tid = format!("t{next_seq}");
+        }
         let display_tag =
           Self::format_disambiguated_member_mention_token(&norm_key, alias, &eligible);
         if !target_keys.contains(&norm_key) {
@@ -350,13 +355,15 @@ impl SessionManager {
           target_alias: alias.clone(),
           target_display_tag: display_tag,
           instruction: inst,
-          depends_on: item.depends_on,
+          depends_on: item.depends_on.clone(),
         });
       }
 
       if dispatches.is_empty() {
         return Err("没有有效的派单内容".to_string());
       }
+      // Record dedupe signature ONLY after validation succeeds so invalid attempts don't block retries.
+      check_and_record_dispatch_dedupe(&group_id, &items)?;
 
       let user_msg_id = Uuid::new_v4().hyphenated().to_string();
       let summary_prompt = format!(
@@ -448,8 +455,13 @@ impl SessionManager {
         .map(|d| (d.id.clone(), format!("{}：{}", d.target_alias, d.instruction.chars().take(60).collect::<String>())))
         .collect();
 
+      let mut remaining_card_ids: std::collections::HashSet<String> =
+        card_id_map.values().cloned().collect();
+      let mut aborted_reason: Option<&'static str> = None;
+
       for (layer_idx, layer_tasks) in layers.into_iter().enumerate() {
         if mgr.group_stop_version(&gid) != stop_ver {
+          aborted_reason = Some("派单已手动停止，后续分层未执行");
           break;
         }
         let layer_jobs = {
@@ -457,6 +469,7 @@ impl SessionManager {
           let Some(g_idx) = locked.store.group_chats.iter().position(|g| g.id == gid) else {
             return;
           };
+          let prev_msg_len = locked.store.group_chats[g_idx].messages.len();
           let ledger_topics = if attach_anti_collision {
             Self::active_group_ledger_topics_locked(&locked.store.group_chats[g_idx])
           } else {
@@ -533,12 +546,18 @@ impl SessionManager {
             ));
           }
           if locked.persist_metadata().is_err() {
-            return;
+            locked.store.group_chats[g_idx].messages.truncate(prev_msg_len);
+            aborted_reason = Some("派单消息落盘失败，未继续执行后续分层");
+            None
+          } else {
+            mgr.mark_store_dirty();
+            Some((Self::snapshot_from_locked(&locked), created))
           }
-          (Self::snapshot_from_locked(&locked), created)
         };
 
-        let (layer_snap, jobs) = layer_jobs;
+        let Some((layer_snap, jobs)) = layer_jobs else {
+          break;
+        };
         mgr.emit_snapshot(&app_h, &layer_snap);
         let futs = jobs.into_iter().enumerate().map(|(idx, (tid, alias, member, msg_id, inst, card_id))| {
           let mgr_ref = &mgr;
@@ -575,6 +594,9 @@ impl SessionManager {
           if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == gid) {
             let ts = now_ms();
             for (tid, alias, card_id, res) in results {
+              if let Some(ref cid) = card_id {
+                remaining_card_ids.remove(cid);
+              }
               if let Some((_, reply_text)) = res {
                 upstream_outputs.insert(tid, (alias, reply_text));
                 if let Some(cid) = card_id {
@@ -597,6 +619,34 @@ impl SessionManager {
               }
             }
             if cards_updated && locked.persist_metadata().is_ok() {
+              mgr.mark_store_dirty();
+              let updated_snap = Self::snapshot_from_locked(&locked);
+              drop(locked);
+              mgr.emit_snapshot(&app_h, &updated_snap);
+            }
+          }
+        }
+      }
+
+      if let Some(reason) = aborted_reason {
+        if !remaining_card_ids.is_empty() {
+          let mut locked = mgr.inner.lock().await;
+          if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == gid) {
+            let ts = now_ms();
+            let mut touched = false;
+            for card in g.task_cards.iter_mut() {
+              if remaining_card_ids.contains(&card.id)
+                && card.status == GroupTaskCardStatus::InProgress
+              {
+                card.status = GroupTaskCardStatus::Blocked;
+                card.step_label = "未执行".to_string();
+                card.last_error = Some(reason.to_string());
+                card.updated_at_ms = ts;
+                touched = true;
+              }
+            }
+            if touched && locked.persist_metadata().is_ok() {
+              mgr.mark_store_dirty();
               let updated_snap = Self::snapshot_from_locked(&locked);
               drop(locked);
               mgr.emit_snapshot(&app_h, &updated_snap);
@@ -694,8 +744,9 @@ impl SessionManager {
 
     let mgr = Arc::clone(self);
     let app_h = app.clone();
+    let card_id_opt = task.task_card_id.clone();
     tauri::async_runtime::spawn(async move {
-      let _ = mgr
+      let res = mgr
         .run_group_member_turn_with_failover(
           &app_h,
           &group_id,
@@ -710,6 +761,29 @@ impl SessionManager {
           None,
         )
         .await;
+      if let Some(cid) = card_id_opt {
+        let mut locked = mgr.inner.lock().await;
+        if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) {
+          if let Some(card) = g.task_cards.iter_mut().find(|c| c.id == cid) {
+            if res.is_some() {
+              card.status = GroupTaskCardStatus::Done;
+              card.step_label = "已完成".to_string();
+              card.last_error = None;
+            } else {
+              card.status = GroupTaskCardStatus::Blocked;
+              card.step_label = "换号重派失败".to_string();
+              card.last_error = Some("换号重派未完成，可在派单台重试".to_string());
+            }
+            card.updated_at_ms = now_ms();
+            if locked.persist_metadata().is_ok() {
+              mgr.mark_store_dirty();
+              let updated_snap = Self::snapshot_from_locked(&locked);
+              drop(locked);
+              mgr.emit_snapshot(&app_h, &updated_snap);
+            }
+          }
+        }
+      }
     });
 
     Ok(snap)
@@ -897,9 +971,21 @@ impl SessionManager {
 
       let summary_spawn = if summarize_to_commander {
         let Some(cmd_key) = group.commander.clone().or_else(|| group.members.first().cloned()) else {
+          if let Some(ref rsnap) = reconciled_snap {
+            self.mark_store_dirty();
+            let rsnap_clone = rsnap.clone();
+            drop(locked);
+            self.emit_snapshot(app, &rsnap_clone);
+          }
           return Err("该群聊尚未设置总管成员".to_string());
         };
         if worker_results.is_empty() {
+          if let Some(ref rsnap) = reconciled_snap {
+            self.mark_store_dirty();
+            let rsnap_clone = rsnap.clone();
+            drop(locked);
+            self.emit_snapshot(app, &rsnap_clone);
+          }
           return Err("最近一轮暂无可汇总的副号执行结果".to_string());
         }
         let cmd_alias = Self::resolve_member_alias_locked(&locked, &cmd_key)
@@ -937,9 +1023,13 @@ impl SessionManager {
           task: Some(Box::new(task)),
         });
         locked.persist_metadata()?;
+        self.mark_store_dirty();
         let snap = Self::snapshot_from_locked(&locked);
         Some((sid, uid, base_prompt, cmd_key, synth_inst, snap))
       } else {
+        if reconciled_snap.is_some() {
+          self.mark_store_dirty();
+        }
         None
       };
 

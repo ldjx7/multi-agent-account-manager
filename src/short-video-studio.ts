@@ -96,7 +96,9 @@ let cachedFfmpeg: {
 let cachedJobs: ShortVideoJobStatus[] = [];
 let activeJobId: string | null = null;
 let envLoaded = false;
+let refreshInFlight = false;
 let pollTimer: number | null = null;
+let lastJobPollSig = "";
 
 const draft = {
   idea: "",
@@ -118,35 +120,46 @@ export function getRunningShortVideoCount(): number {
   return cachedJobs.filter((j) => j.running).length;
 }
 
-async function refreshStudioData(forceEnv = false): Promise<void> {
-  if (!envLoaded || forceEnv) {
-    envLoaded = true;
-    try {
-      cachedBusInfo = await invoke<MuseBusInfo>("get_muse_local_bus_info");
-    } catch {
-      // ignore
-    }
-  }
-  if (forceEnv || !cachedFfmpeg.available || !cachedFfmpeg.edgeTtsAvailable) {
-    try {
-      cachedFfmpeg = await invoke<{
-        available: boolean;
-        version: string;
-        path?: string;
-        edgeTtsAvailable?: boolean;
-        edgeTtsPath?: string;
-      }>("check_ffmpeg_available");
-    } catch {
-      // ignore
-    }
-  }
+async function refreshStudioData(forceEnv = false): Promise<boolean> {
+  if (refreshInFlight && !forceEnv) return false;
+  refreshInFlight = true;
   try {
-    cachedJobs = await invoke<ShortVideoJobStatus[]>("list_short_video_jobs");
-    if (!activeJobId && cachedJobs[0]) {
-      activeJobId = cachedJobs[0].jobId;
+    const needEnv = !envLoaded || forceEnv;
+    if (needEnv) {
+      envLoaded = true;
+      try {
+        cachedBusInfo = await invoke<MuseBusInfo>("get_muse_local_bus_info");
+      } catch {
+        // ignore
+      }
+      try {
+        cachedFfmpeg = await invoke<{
+          available: boolean;
+          version: string;
+          path?: string;
+          edgeTtsAvailable?: boolean;
+          edgeTtsPath?: string;
+        }>("check_ffmpeg_available");
+      } catch {
+        // ignore
+      }
     }
-  } catch {
-    // ignore
+    try {
+      cachedJobs = await invoke<ShortVideoJobStatus[]>("list_short_video_jobs");
+      if (!activeJobId && cachedJobs[0]) {
+        activeJobId = cachedJobs[0].jobId;
+      }
+    } catch {
+      // ignore
+    }
+    const sig = cachedJobs
+      .map((j) => `${j.jobId}:${j.stage}:${j.running ? 1 : 0}:${j.logs.length}`)
+      .join("|");
+    const changed = sig !== lastJobPollSig;
+    lastJobPollSig = sig;
+    return changed || needEnv;
+  } finally {
+    refreshInFlight = false;
   }
 }
 
@@ -159,12 +172,15 @@ export function ensureShortVideoStudioPolling(active: boolean, onRerender: () =>
     return;
   }
   if (!envLoaded) {
-    void refreshStudioData().then(() => onRerender());
+    void refreshStudioData().then((changed) => {
+      if (changed) onRerender();
+    });
   }
   if (pollTimer !== null) return;
   pollTimer = window.setInterval(() => {
-    void refreshStudioData().then(() => {
-      if (cachedJobs.length > 0) {
+    void refreshStudioData().then((changed) => {
+      const hasRunning = cachedJobs.some((j) => j.running);
+      if (changed && (hasRunning || cachedJobs.length > 0)) {
         onRerender();
       }
     });
@@ -338,8 +354,8 @@ export function renderShortVideoStudioStage(accounts: AccountRecord[]): string {
             <div class="svs-grid-2">
               <div class="svs-field">
                 <label for="svs-local-dir-input">${tHtml("本地照片目录（可选，自动均匀抽样）")}</label>
-                <div style="display:flex;gap:6px;">
-                  <input id="svs-local-dir-input" class="modal-input" type="text" value="${escapeHtml(draft.localMediaDir)}" placeholder="${tHtml("如 D:\\xSoft\\photos\\婚纱\\精修")}" style="flex:1;" />
+                <div class="svs-inline-flex">
+                  <input id="svs-local-dir-input" class="modal-input svs-flex-1" type="text" value="${escapeHtml(draft.localMediaDir)}" placeholder="${tHtml("如 D:\\xSoft\\photos\\婚纱\\精修")}" />
                   <button id="svs-pick-local-dir-btn" class="mini-btn" type="button">${tHtml("选目录")}</button>
                 </div>
               </div>

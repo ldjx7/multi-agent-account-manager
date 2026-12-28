@@ -615,14 +615,19 @@ impl MuseLocalBus {
       *bus_arc.info.lock().unwrap_or_else(|e| e.into_inner()) =
         Some((base_url, token.clone()));
 
+      let conn_sem = Arc::new(Semaphore::new(48));
       loop {
         let Ok((stream, _)) = listener.accept().await else {
           continue;
+        };
+        let Ok(permit) = conn_sem.clone().acquire_owned().await else {
+          break;
         };
         let app_c = app.clone();
         let mgr_c = Arc::clone(&mgr);
         let tok_c = token.clone();
         tauri::async_runtime::spawn(async move {
+          let _p = permit;
           handle_bus_connection(stream, app_c, mgr_c, tok_c).await;
         });
       }
@@ -1108,7 +1113,7 @@ async fn handle_bus_connection(
           let mut data_arr = Vec::new();
           for p in &res.image_paths {
             if resp_fmt == "b64_json" {
-              if let Ok(bytes) = std::fs::read(p) {
+              if let Ok(bytes) = tokio::fs::read(p).await {
                 let b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
                 data_arr.push(json!({ "b64_json": b64, "local_path": p }));
                 continue;

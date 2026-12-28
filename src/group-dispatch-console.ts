@@ -94,6 +94,7 @@ export interface GroupDispatchConsoleOptions {
   detached?: boolean;
   onSnapshot?: (snap: ManagerSnapshot) => void;
   onNotice?: (msg: string, kind?: "info" | "error") => void;
+  onClose?: () => void;
 }
 
 function encodeKey(k: AccountKey): string {
@@ -134,105 +135,9 @@ function computeDagLayers(rows: EditableDispatchRow[]): EditableDispatchRow[][] 
   return layers;
 }
 
-function ensureConsoleStyles(): void {
-  if (document.getElementById("gdc-console-styles")) return;
-  const style = document.createElement("style");
-  style.id = "gdc-console-styles";
-  style.textContent = `
-    .gdc-backdrop {
-      position: fixed; inset: 0; z-index: 9800;
-      background: rgba(10, 14, 24, 0.62); backdrop-filter: blur(4px);
-      display: flex; align-items: center; justify-content: center; padding: 20px;
-    }
-    .gdc-backdrop.detached {
-      padding: 0; background: var(--bg-panel, #161b26); backdrop-filter: none;
-    }
-    .gdc-modal {
-      width: min(1040px, 95vw); max-height: 90vh; display: flex; flex-direction: column;
-      background: var(--bg-panel, #161b26); color: var(--text-primary, #e6edf3);
-      border: 1px solid var(--border-color, rgba(255,255,255,0.12));
-      border-radius: 14px; box-shadow: 0 24px 64px rgba(0,0,0,0.45); overflow: hidden;
-      font-size: 13px;
-    }
-    .gdc-backdrop.detached .gdc-modal {
-      width: 100vw; height: 100vh; max-height: 100vh; border-radius: 0; border: none; box-shadow: none;
-    }
-    .gdc-header {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 12px 16px; border-bottom: 1px solid var(--border-color, rgba(255,255,255,0.1));
-    }
-    .gdc-title { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 10px; }
-    .gdc-tabs { display: flex; gap: 6px; padding: 8px 16px 0; border-bottom: 1px solid var(--border-color, rgba(255,255,255,0.08)); flex-wrap: wrap; }
-    .gdc-tab {
-      padding: 7px 13px; border: none; background: transparent; color: var(--text-secondary, #9aa4b2);
-      cursor: pointer; border-bottom: 2px solid transparent; font-size: 13px; font-weight: 500;
-    }
-    .gdc-tab.active { color: var(--accent, #4f8cff); border-bottom-color: var(--accent, #4f8cff); }
-    .gdc-body { padding: 14px 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; }
-    .gdc-card {
-      background: var(--bg-card, rgba(255,255,255,0.03));
-      border: 1px solid var(--border-color, rgba(255,255,255,0.09));
-      border-radius: 10px; padding: 12px;
-    }
-    .gdc-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .gdc-workers { display: flex; flex-wrap: wrap; gap: 6px; }
-    .gdc-chip {
-      padding: 4px 9px; border-radius: 999px; font-size: 12px;
-      background: rgba(79,140,255,0.12); border: 1px solid rgba(79,140,255,0.28);
-      display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
-    }
-    .gdc-chip.warn { background: rgba(245,158,11,0.14); border-color: rgba(245,158,11,0.35); color: #f59e0b; }
-    .gdc-chip.danger { background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.35); color: #ef4444; }
-    .gdc-chip.active { background: rgba(79,140,255,0.32); border-color: #4f8cff; font-weight: 600; }
-    .gdc-btn {
-      padding: 6px 12px; border-radius: 7px; border: 1px solid var(--border-color, rgba(255,255,255,0.15));
-      background: var(--bg-elevated, rgba(255,255,255,0.06)); color: inherit; cursor: pointer; font-size: 12px;
-    }
-    .gdc-btn:hover { filter: brightness(1.12); }
-    .gdc-btn.primary { background: var(--accent, #4f8cff); border-color: transparent; color: #fff; font-weight: 600; }
-    .gdc-input, .gdc-textarea, .gdc-select {
-      background: var(--bg-input, rgba(0,0,0,0.22)); color: inherit;
-      border: 1px solid var(--border-color, rgba(255,255,255,0.14)); border-radius: 7px; padding: 6px 9px; font-size: 12px;
-    }
-    .gdc-textarea { width: 100%; min-height: 76px; resize: vertical; font-family: inherit; }
-    .gdc-task-item {
-      display: grid; grid-template-columns: 56px 170px 1fr 90px 32px; gap: 8px; align-items: start;
-      padding: 8px; border-radius: 8px; background: rgba(255,255,255,0.025);
-      border: 1px solid var(--border-color, rgba(255,255,255,0.08));
-    }
-    .gdc-warn-line { grid-column: 1 / -1; color: #f59e0b; font-size: 11px; }
-    .gdc-kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-    .gdc-kpi {
-      padding: 10px 12px; border-radius: 9px; background: rgba(255,255,255,0.03);
-      border: 1px solid var(--border-color, rgba(255,255,255,0.09));
-    }
-    .gdc-kpi-num { font-size: 20px; font-weight: 700; margin-top: 2px; }
-    .gdc-skill-list { max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-    .gdc-skill-item {
-      padding: 8px 10px; border-radius: 8px; cursor: pointer;
-      border: 1px solid var(--border-color, rgba(255,255,255,0.08));
-    }
-    .gdc-skill-item.selected { border-color: var(--accent, #4f8cff); background: rgba(79,140,255,0.12); }
-    .gdc-dag-wrap {
-      position: relative; overflow: auto; min-height: 280px; padding: 16px;
-      border-radius: 10px; border: 1px solid var(--border-color, rgba(255,255,255,0.1));
-      background-image: radial-gradient(rgba(255,255,255,0.08) 1px, transparent 1px);
-      background-size: 18px 18px;
-    }
-    .gdc-dag-svg { position: absolute; inset: 0; pointer-events: none; }
-    .gdc-dag-node {
-      position: absolute; width: 210px; padding: 9px; border-radius: 10px;
-      background: var(--bg-panel, #1b2230); border: 1px solid rgba(79,140,255,0.42);
-      box-shadow: 0 6px 18px rgba(0,0,0,0.28); display: flex; flex-direction: column; gap: 6px;
-    }
-  `;
-  document.head.appendChild(style);
-}
-
 let activePatrolTimer: number | null = null;
 
 export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOptions): Promise<void> {
-  ensureConsoleStyles();
   const existing = document.getElementById("gdc-console-backdrop");
   if (existing) existing.remove();
   if (activePatrolTimer !== null) {
@@ -282,6 +187,7 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
     }
     if (!opts.detached) {
       backdrop.remove();
+      opts.onClose?.();
     }
   };
 
@@ -421,7 +327,7 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
 
     const taskRowsHtml =
       rows.length === 0
-        ? `<div style="opacity:0.7;padding:8px 0;">暂无待派发任务。点击「抓总管末条拆单」、切到「DAG 节点画布」选模板，或在下方按行粘贴选题。</div>`
+        ? `<div class="gdc-muted-py">暂无待派发任务。点击「抓总管末条拆单」、切到「DAG 节点画布」选模板，或在下方按行粘贴选题。</div>`
         : rows
             .map(
               (r, idx) => `
@@ -437,7 +343,9 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
             )
             .join("");
 
-    const recentWorkerMsgs = opts.group.messages
+    const liveGroup =
+      currentState?.groupChats.find((g) => g.id === opts.group.id) ?? opts.group;
+    const recentWorkerMsgs = liveGroup.messages
       .filter((m) => m.role === "assistant" && m.sender && (m.status === "error" || m.status === "needs_auth" || m.status === "done"))
       .slice(-4)
       .reverse();
@@ -445,8 +353,8 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
     const reassignHtml = recentWorkerMsgs
       .map(
         (m) => `
-        <div class="gdc-row" style="justify-content:space-between;padding:5px 0;border-bottom:1px dashed rgba(255,255,255,0.08);">
-          <span style="max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+        <div class="gdc-row gdc-row-dashed">
+          <span class="gdc-truncate-46">
             [${escapeHtml(m.status)}] <b>${escapeHtml(m.senderName)}</b>: ${escapeHtml((m.error || m.content || "").slice(0, 60))}
           </span>
           <div class="gdc-row">
@@ -460,7 +368,7 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
 
     return `
       <div class="gdc-card">
-        <div class="gdc-row" style="justify-content:space-between;margin-bottom:8px;">
+        <div class="gdc-row gdc-row-between gdc-mb-8">
           <b>协作者实时状态画像（总管：${escapeHtml(preview?.commanderAlias || "未指定")}）</b>
           <div class="gdc-row">
             <button class="gdc-btn" data-action="grab-last">抓总管末条拆单</button>
@@ -471,16 +379,16 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
       </div>
 
       <div class="gdc-card">
-        <div style="font-weight:600;margin-bottom:6px;">按行一对一拆单 / {{item}} 模板分片</div>
-        <div class="gdc-row" style="margin-bottom:6px;">
-          <input class="gdc-input" style="flex:1;" data-bind="split-template" value="${escapeHtml(splitTemplateText)}" placeholder="模板（含 {{item}}，例如：请针对「{{item}}」完成调研）" />
+        <div class="gdc-section-title">按行一对一拆单 / {{item}} 模板分片</div>
+        <div class="gdc-row gdc-mb-6">
+          <input class="gdc-input gdc-flex-1" data-bind="split-template" value="${escapeHtml(splitTemplateText)}" placeholder="模板（含 {{item}}，例如：请针对「{{item}}」完成调研）" />
           <button class="gdc-btn" data-action="apply-split">按行分配给空闲副号</button>
         </div>
         <textarea class="gdc-textarea" data-bind="split-lines" placeholder="每行粘贴 1 个选题或子任务，系统自动轮询分配给额度充足且空闲的副号...">${escapeHtml(splitLinesText)}</textarea>
       </div>
 
       <div class="gdc-card">
-        <div class="gdc-row" style="justify-content:space-between;margin-bottom:8px;">
+        <div class="gdc-row gdc-row-between gdc-mb-8">
           <b>待派发任务清单（支持 depends_on 拓扑分层 DAG）</b>
           <div class="gdc-row">
             <label><input type="checkbox" data-bind="anti-collision" ${attachAntiCollision ? "checked" : ""} /> 附带防撞车台账</label>
@@ -488,12 +396,12 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
             <button class="gdc-btn primary" data-action="execute-batch">一键派发（${rows.length} 项）</button>
           </div>
         </div>
-        <div style="display:flex;flex-direction:column;gap:6px;">${taskRowsHtml}</div>
+        <div class="gdc-col-gap-6">${taskRowsHtml}</div>
       </div>
 
       ${
         recentWorkerMsgs.length > 0
-          ? `<div class="gdc-card"><div style="font-weight:600;margin-bottom:6px;">近期成员任务快速换号重派</div>${reassignHtml}</div>`
+          ? `<div class="gdc-card"><div class="gdc-section-title">近期成员任务快速换号重派</div>${reassignHtml}</div>`
           : ""
       }
     `;
@@ -540,10 +448,10 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
       .map((r, idx) => {
         const pos = nodePos.get(r.id.trim()) ?? { x: 18, y: 18 };
         return `
-          <div class="gdc-dag-node" style="left:${pos.x}px;top:${pos.y}px;" data-dag-idx="${idx}">
-            <div class="gdc-row" style="justify-content:space-between;">
+          <div class="gdc-dag-node" data-dag-x="${pos.x}" data-dag-y="${pos.y}" data-dag-idx="${idx}">
+            <div class="gdc-row gdc-row-between">
               <b>节点 ${escapeHtml(r.id)}</b>
-              <span style="font-size:11px;opacity:0.75;">${r.dependsOnStr ? `依赖: ${escapeHtml(r.dependsOnStr)}` : "起始层"}</span>
+              <span class="gdc-sub-meta">${r.dependsOnStr ? `依赖: ${escapeHtml(r.dependsOnStr)}` : "起始层"}</span>
             </div>
             <select class="gdc-select" data-dag-member="${idx}">${buildWorkerOptionsHtml(r.memberKeyStr)}</select>
             <input class="gdc-input" data-dag-inst="${idx}" value="${escapeHtml(r.instruction)}" placeholder="节点执行提示词" />
@@ -554,7 +462,7 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
 
     return `
       <div class="gdc-card">
-        <div class="gdc-row" style="justify-content:space-between;">
+        <div class="gdc-row gdc-row-between">
           <div class="gdc-row">
             <b>内置多 Muse DAG 模板：</b>
             <button class="gdc-btn" data-dag-tpl="story">短片故事 4 节点</button>
@@ -565,12 +473,12 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
         </div>
       </div>
 
-      <div class="gdc-dag-wrap" style="min-height:${canvasH}px;">
-        <div style="position:relative;width:${canvasW}px;height:${canvasH}px;">
+      <div class="gdc-dag-wrap" data-dag-min-h="${canvasH}">
+        <div class="gdc-dag-canvas" data-dag-w="${canvasW}" data-dag-h="${canvasH}">
           <svg class="gdc-dag-svg" width="${canvasW}" height="${canvasH}">${edgesSvg.join("")}</svg>
           ${
             rows.length === 0
-              ? `<div style="padding:40px;opacity:0.7;">点击上方模板一键生成多 Muse 拓扑连线画布，或在「拆单派发」添加节点。</div>`
+              ? `<div class="gdc-dag-empty">点击上方模板一键生成多 Muse 拓扑连线画布，或在「拆单派发」添加节点。</div>`
               : nodesHtml
           }
         </div>
@@ -583,13 +491,13 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
     const ledger = preview?.activeLedger ?? [];
     const ledgerHtml =
       ledger.length === 0
-        ? `<div style="opacity:0.7;">当前无进行中台账任务。</div>`
+        ? `<div class="gdc-muted">当前无进行中台账任务。</div>`
         : ledger
             .map(
               (c) => `
-          <div class="gdc-row" style="justify-content:space-between;padding:6px 0;border-bottom:1px dashed rgba(255,255,255,0.08);">
+          <div class="gdc-row gdc-row-dashed-lg">
             <span>[${escapeHtml(c.status)}] <b>${escapeHtml(c.title)}</b></span>
-            <span style="opacity:0.8;">负责：${escapeHtml(c.currentOwnerName || "未指派")} · ${escapeHtml(c.stepLabel || "")}</span>
+            <span class="gdc-muted-80">负责：${escapeHtml(c.currentOwnerName || "未指派")} · ${escapeHtml(c.stepLabel || "")}</span>
           </div>
         `,
             )
@@ -604,7 +512,7 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
       </div>
 
       <div class="gdc-card">
-        <div class="gdc-row" style="justify-content:space-between;">
+        <div class="gdc-row gdc-row-between">
           <div class="gdc-row">
             <label><input type="checkbox" data-bind="auto-patrol" ${autoPatrolEnabled ? "checked" : ""} /> 开启 60 秒自动巡检</label>
             <button class="gdc-btn" data-action="patrol-now">立即巡检</button>
@@ -613,30 +521,45 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
         </div>
         ${
           p && p.reconciledCount && p.reconciledCount > 0
-            ? `<div style="margin-top:8px;color:#38bdf8;">巡检自动对账：已纠偏 ${p.reconciledCount} 张卡死/僵尸任务卡</div>`
+            ? `<div class="gdc-info-line">巡检自动对账：已纠偏 ${p.reconciledCount} 张卡死/僵尸任务卡</div>`
             : ""
         }
         ${
           p && p.quotaWarnMembers.length > 0
-            ? `<div style="margin-top:8px;color:#f59e0b;">额度 / 冷却告警：${escapeHtml(p.quotaWarnMembers.join("、"))}</div>`
-            : `<div style="margin-top:8px;opacity:0.75;">成员额度与冷却状态正常。</div>`
+            ? `<div class="gdc-warn-text">额度 / 冷却告警：${escapeHtml(p.quotaWarnMembers.join("、"))}</div>`
+            : `<div class="gdc-mt-8 gdc-muted-75">成员额度与冷却状态正常。</div>`
         }
       </div>
 
       <div class="gdc-card">
-        <div style="font-weight:600;margin-bottom:6px;">跨成员共享防撞车台账（活跃 ${ledger.length} 条）</div>
+        <div class="gdc-section-title">跨成员共享防撞车台账（活跃 ${ledger.length} 条）</div>
         ${ledgerHtml}
       </div>
     `;
   };
 
-  const renderSkillsTab = (): string => {
+  const renderSkillListHtml = (): string => {
     const filtered = localSkills.filter(
       (s) =>
         !skillSearch.trim() ||
         s.name.toLowerCase().includes(skillSearch.toLowerCase()) ||
         s.description.toLowerCase().includes(skillSearch.toLowerCase()),
     );
+    return filtered.length === 0
+      ? `<div class="gdc-muted">未扫描到本地 SKILL.md，请点击「扫描本地技能」。</div>`
+      : filtered
+          .map(
+            (s) => `
+        <div class="gdc-skill-item ${s.path === selectedSkillPath ? "selected" : ""}" data-select-skill="${escapeHtml(s.path)}">
+          <div><b>${escapeHtml(s.name)}</b></div>
+          <div class="gdc-skill-desc">${escapeHtml(s.description || s.path)}</div>
+        </div>
+      `,
+          )
+          .join("");
+  };
+
+  const renderSkillsTab = (): string => {
     const workers = preview?.workers ?? [];
     const memberChecks = workers
       .map((w) => {
@@ -645,33 +568,21 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
       })
       .join("");
 
-    const skillListHtml =
-      filtered.length === 0
-        ? `<div style="opacity:0.7;">未扫描到本地 SKILL.md，请点击「扫描本地技能」。</div>`
-        : filtered
-            .map(
-              (s) => `
-          <div class="gdc-skill-item ${s.path === selectedSkillPath ? "selected" : ""}" data-select-skill="${escapeHtml(s.path)}">
-            <div><b>${escapeHtml(s.name)}</b></div>
-            <div style="opacity:0.75;font-size:12px;">${escapeHtml(s.description || s.path)}</div>
-          </div>
-        `,
-            )
-            .join("");
+    const skillListHtml = renderSkillListHtml();
 
     return `
       <div class="gdc-card">
-        <div class="gdc-row" style="justify-content:space-between;margin-bottom:8px;">
-          <input class="gdc-input" style="flex:1;" data-bind="skill-search" value="${escapeHtml(skillSearch)}" placeholder="搜索本地 SKILL.md 技能..." />
+        <div class="gdc-row gdc-row-between gdc-mb-8">
+          <input class="gdc-input gdc-flex-1" data-bind="skill-search" value="${escapeHtml(skillSearch)}" placeholder="搜索本地 SKILL.md 技能..." />
           <button class="gdc-btn" data-action="scan-skills">扫描本地技能</button>
         </div>
         <div class="gdc-skill-list">${skillListHtml}</div>
       </div>
 
       <div class="gdc-card">
-        <div style="font-weight:600;margin-bottom:8px;">选择目标成员并批量下发</div>
-        <div class="gdc-workers" style="margin-bottom:10px;">${memberChecks || "<span>暂无可选成员</span>"}</div>
-        <div class="gdc-row" style="justify-content:flex-end;">
+        <div class="gdc-section-title-lg">选择目标成员并批量下发</div>
+        <div class="gdc-workers gdc-mb-10">${memberChecks || "<span>暂无可选成员</span>"}</div>
+        <div class="gdc-row gdc-row-end">
           <button class="gdc-btn" data-action="deploy-skill-silent">仅写入群共享技能库</button>
           <button class="gdc-btn primary" data-action="deploy-skill-notify">写入并批量通知选中成员加载</button>
         </div>
@@ -703,11 +614,11 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
 
     return `
       <div class="gdc-card">
-        <div class="gdc-row" style="justify-content:space-between;margin-bottom:8px;">
+        <div class="gdc-row gdc-row-between gdc-mb-8">
           <b>代理池多地区分配 & IP 自动对齐时区</b>
           <button class="gdc-btn" data-action="align-all-tz">一键全员按代理对齐时区</button>
         </div>
-        <div class="gdc-row" style="margin-bottom:8px;">
+        <div class="gdc-row gdc-mb-8">
           <select class="gdc-select" data-bind="tool-pool">${poolOpts || '<option value="">暂无代理池</option>'}</select>
           <select class="gdc-select" data-bind="tool-provider">
             <option value="muse" ${selectedProviderId === "muse" ? "selected" : ""}>Muse</option>
@@ -719,11 +630,11 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
           <label><input type="checkbox" data-bind="align-tz" ${alignTimezoneOnAssign ? "checked" : ""} /> 同步对齐时区</label>
           <button class="gdc-btn primary" data-action="assign-by-region">按所选地区分配</button>
         </div>
-        <div class="gdc-workers">${regionChips || '<span style="opacity:0.7;">当前代理池无订阅节点地区标签</span>'}</div>
+        <div class="gdc-workers">${regionChips || '<span class="gdc-muted">当前代理池无订阅节点地区标签</span>'}</div>
       </div>
 
       <div class="gdc-card">
-        <div class="gdc-row" style="justify-content:space-between;margin-bottom:8px;">
+        <div class="gdc-row gdc-row-between gdc-mb-8">
           <b>防风控指纹隔离 & 同 IP 告警阈值</b>
           <button class="gdc-btn primary" data-action="save-guard-settings">保存防风控配置</button>
         </div>
@@ -731,14 +642,14 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
           <label><input type="checkbox" data-bind="fp-guard" ${fpGuardEnabled ? "checked" : ""} /> 账号独立指纹扰动 (Canvas/WebGL/Audio)</label>
           <label><input type="checkbox" data-bind="webrtc-guard" ${webrtcGuardEnabled ? "checked" : ""} /> WebRTC 防真实 IP 泄漏</label>
           <label><input type="checkbox" data-bind="shared-ip-en" ${sharedIpEnabled ? "checked" : ""} /> 启用同 IP 告警</label>
-          <label>同 IP 允许上限 <input class="gdc-input" type="number" min="2" max="50" style="width:60px;" data-bind="shared-ip-th" value="${sharedIpThreshold}" /></label>
+          <label>同 IP 允许上限 <input class="gdc-input gdc-input-sm" type="number" min="2" max="50" data-bind="shared-ip-th" value="${sharedIpThreshold}" /></label>
         </div>
       </div>
 
       <div class="gdc-card">
-        <div style="font-weight:600;margin-bottom:6px;">本地桌面 AI 一键唤起桥（写入剪贴板 + 置顶目标窗口，零 Shell 执行）</div>
+        <div class="gdc-section-title">本地桌面 AI 一键唤起桥（写入剪贴板 + 置顶目标窗口，零 Shell 执行）</div>
         <textarea class="gdc-textarea" data-bind="desktop-ai-text" placeholder="粘贴或编辑要投递给 Antigravity / Cursor / Claude 桌面端的文本...">${escapeHtml(desktopAiText)}</textarea>
-        <div class="gdc-row" style="margin-top:8px;">${aiBtns || "<span>点击刷新扫描本机桌面 AI 窗口</span>"}</div>
+        <div class="gdc-row gdc-mt-8">${aiBtns || "<span>点击刷新扫描本机桌面 AI 窗口</span>"}</div>
       </div>
     `;
   };
@@ -765,7 +676,7 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
           <button class="gdc-tab ${activeTab === "tools" ? "active" : ""}" data-tab="tools">运营工具箱</button>
         </div>
         <div class="gdc-body">
-          ${statusBanner ? `<div class="gdc-card" style="padding:8px 12px;border-color:rgba(79,140,255,0.4);">${escapeHtml(statusBanner)}</div>` : ""}
+          ${statusBanner ? `<div class="gdc-card gdc-card-banner">${escapeHtml(statusBanner)}</div>` : ""}
           ${
             activeTab === "dispatch"
               ? renderDispatchTab()
@@ -780,6 +691,21 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
         </div>
       </div>
     `;
+
+    // Apply dynamic DAG geometry via CSSOM after DOM insertion (Release-CSP safe)
+    const dagWrap = backdrop.querySelector<HTMLElement>(".gdc-dag-wrap[data-dag-min-h]");
+    if (dagWrap?.dataset.dagMinH) {
+      dagWrap.style.minHeight = `${dagWrap.dataset.dagMinH}px`;
+    }
+    const dagCanvas = backdrop.querySelector<HTMLElement>(".gdc-dag-canvas[data-dag-w]");
+    if (dagCanvas) {
+      if (dagCanvas.dataset.dagW) dagCanvas.style.width = `${dagCanvas.dataset.dagW}px`;
+      if (dagCanvas.dataset.dagH) dagCanvas.style.height = `${dagCanvas.dataset.dagH}px`;
+    }
+    backdrop.querySelectorAll<HTMLElement>(".gdc-dag-node[data-dag-x]").forEach((el) => {
+      if (el.dataset.dagX) el.style.left = `${el.dataset.dagX}px`;
+      if (el.dataset.dagY) el.style.top = `${el.dataset.dagY}px`;
+    });
 
     backdrop.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach((btn) => {
       btn.onclick = () => {
@@ -822,9 +748,22 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
     backdrop.querySelector<HTMLInputElement>('[data-bind="register-cards"]')?.addEventListener("change", (e) => {
       registerTaskCards = (e.target as HTMLInputElement).checked;
     });
+    const bindSkillListHandlers = () => {
+      backdrop.querySelectorAll<HTMLElement>("[data-select-skill]").forEach((el) => {
+        el.onclick = () => {
+          selectedSkillPath = el.dataset.selectSkill ?? "";
+          render();
+        };
+      });
+    };
+
     backdrop.querySelector<HTMLInputElement>('[data-bind="skill-search"]')?.addEventListener("input", (e) => {
       skillSearch = (e.target as HTMLInputElement).value;
-      render();
+      const listEl = backdrop.querySelector<HTMLElement>(".gdc-skill-list");
+      if (listEl) {
+        listEl.innerHTML = renderSkillListHtml();
+        bindSkillListHandlers();
+      }
     });
 
     backdrop.querySelector<HTMLInputElement>('[data-bind="auto-patrol"]')?.addEventListener("change", (e) => {
@@ -835,7 +774,9 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
       }
       if (autoPatrolEnabled) {
         activePatrolTimer = window.setInterval(() => {
-          void loadPatrol(false).then(render);
+          void loadPatrol(false).then(() => {
+            if (activeTab === "patrol") render();
+          });
         }, 60_000);
         notify("已开启 60 秒自动巡检");
       } else {
