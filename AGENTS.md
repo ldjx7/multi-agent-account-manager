@@ -7,10 +7,10 @@
 
 ## 项目概览
 
-- **项目名称**：`multi-agent-account-manager`（产品名「叠号」，当前版本 0.7.0）
-- **业务定位**：多 AI Agent（Muse / Hark / Cue / 小豆等）多账号管理桌面与移动客户端，支持账号隔离、保活、代理池、群聊与跨端加密同步。
+- **项目名称**：`multi-agent-account-manager`（产品名「叠号」，当前上游基线 `v0.9.18`，本地分支标签 `v0.9.18-starnet.*`）
+- **业务定位**：多 AI Agent（Muse / Hark / Cue / 小豆等）多账号管理桌面与移动客户端，支持账号隔离、保活、代理池、群聊与跨端加密同步，以及纯本地运行的扩展能力（API 网关、批量号池导入、Moltskin 指纹浏览、群调度、AI 创作工坊）。
 - **核心维护者**：上游 `ldjx7`；本地个性化分支由本机使用者维护。
-- **代码仓库与默认分支**：上游 `https://github.com/ldjx7/multi-agent-account-manager`（remote `origin`，默认分支 `main`）。本地个性化开发分支 `codex/cue-local-customizations`，**只提交不推送**，与上游差异见 `PROJECT_CONTEXT.md`「六、本地分支与上游差异」。
+- **代码仓库与默认分支**：上游 `https://github.com/ldjx7/multi-agent-account-manager`（remote `upstream`，默认分支 `main`）。个人 Fork 仓库 `git@github-xusofty:xusofty-cyber/multi-agent-account-manager.git`（remote `origin`，本地分支 `local-custom` → 推送至 `origin/codex/local-custom`），**禁止推送到 `upstream`**，与上游差异见 `PROJECT_CONTEXT.md`「六、本地分支与上游差异」。
 
 ## 常用开发命令（CLI 上下文）
 
@@ -39,11 +39,11 @@ npx tsc --noEmit                                       # TS 类型检查
 
 | 类别 | 技术选型与版本 | 补充说明 |
 |---|---|---|
-| **语言 & 运行时** | TypeScript 5.7 / Rust | 前端以 `src/main.ts` 为主 |
+| **语言 & 运行时** | TypeScript 5.7 / Rust (1.85+) | 前端以 `src/main.ts`、`src/multi-grid.ts` 及 `src/extensions/local/` 为主 |
 | **包管理器 / 构建工具** | npm + Vite 6 / Cargo | Tauri CLI 通过 `npm run tauri` |
 | **核心框架** | Tauri 2（`tauri-runtime =2.12.3`、`wry =0.57.2`）、WebView2 | Android(Kotlin) / iOS(Swift) 壳 |
-| **持久层 & 存储** | 本地 JSON store（`src-tauri/src/storage.rs`）+ 前端 `localStorage` | 本地特色设置存 `localStorage`，不参与云同步 |
-| **CI/CD 配置** | `.github/workflows/release.yml`、`sync-server-docker.yml` | 属上游，本地分支不改 |
+| **持久层 & 存储** | 本地 JSON/SQLite（`storage.rs`、`accounts.db`、`studio.db`、`local-extensions-store.json`）+ 前端 `localStorage` | 本地特色设置与扩展配置不参与非预期外传 |
+| **CI/CD 配置** | `.github/workflows/release.yml`、`sync-server-docker.yml` | 支持 `v*-starnet.*` 标签触发全平台 Release 构建 |
 
 ## 架构核心红线
 
