@@ -87,15 +87,24 @@ impl SessionManager {
     };
 
     let min_cap = parsed_entries.len().saturating_add(1).max(2);
-    let mut prewarm_errs: Vec<String> = Vec::new();
-    for acc in missing_accounts {
-      if let Err(err) = self
-        .prewarm_desktop_account_internal(app, acc.clone(), true, Some(min_cap), true)
-        .await
-      {
-        prewarm_errs.push(format!("{}: {err}", acc.alias));
+    let tasks = missing_accounts.into_iter().map(|acc| {
+      let mgr = Arc::clone(self);
+      let app_c = app.clone();
+      let alias = acc.alias.clone();
+      async move {
+        let res = mgr
+          .prewarm_desktop_account_internal(&app_c, acc, true, Some(min_cap), true)
+          .await;
+        if res.is_ok() {
+          let locked = mgr.inner.lock().await;
+          mgr.sync_visible_extra_view_ids(&locked);
+          Self::apply_desktop_layout_locked(&app_c, &locked);
+        }
+        res.map_err(|err| format!("{alias}: {err}"))
       }
-    }
+    });
+    let results = futures_util::future::join_all(tasks).await;
+    let prewarm_errs: Vec<String> = results.into_iter().filter_map(Result::err).collect();
 
     let mut locked = self.inner.lock().await;
     let now = now_ms();
@@ -2898,20 +2907,23 @@ impl SessionManager {
             let host_uuid_peers = key_for_load.uuid.clone();
             let wv_label_peers = wv.label().to_string();
             tauri::async_runtime::spawn(async move {
-              let snap = mgr_peers.get_snapshot().await;
-              let peers: Vec<serde_json::Value> = snap
-                .accounts
-                .iter()
-                .filter(|a| a.provider_id.is_muse() && a.uuid != host_uuid_peers)
-                .map(|a| {
-                  serde_json::json!({
-                    "uuid": a.uuid,
-                    "alias": a.alias,
-                    "email": a.account_email,
-                    "userId": a.remote_user_id,
+              let peers: Vec<serde_json::Value> = {
+                let locked = mgr_peers.inner.lock().await;
+                locked
+                  .store
+                  .accounts
+                  .iter()
+                  .filter(|a| a.provider_id.is_muse() && a.uuid != host_uuid_peers)
+                  .map(|a| {
+                    serde_json::json!({
+                      "uuid": a.uuid,
+                      "alias": a.alias,
+                      "email": a.account_email,
+                      "userId": a.remote_user_id,
+                    })
                   })
-                })
-                .collect();
+                  .collect()
+              };
               if let Ok(peers_json) = serde_json::to_string(&peers) {
                 if let Some(target_wv) = app_peers.get_webview(&wv_label_peers) {
                   let _ = target_wv.eval(&format!(
@@ -3111,22 +3123,29 @@ impl SessionManager {
     let webview = main_win.add_child(build(), init_pos, init_size)
       .map_err(|error| format!("创建独立账号视图失败: {error}"))?;
 
-    let (effective_zoom, keep_behind, keep_offscreen_win) = {
+    let (effective_zoom, keep_behind, keep_offscreen_win, is_extra_visible) = {
       let locked = self.inner.lock().await;
       locked.invalidate_webview_layout_cache(webview.label());
       let eff = self.effective_webview_zoom_locked(&locked, key);
       locked.record_extra_zoom_cache(webview.label(), eff, self.ui_zoom_factor());
       let in_flight = locked.in_flight_group_members.contains_key(key);
+      let extra_vis = !locked.desktop_extra_blocked
+        && locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == key);
       (
         eff,
         cfg!(target_os = "macos")
           && locked.active_slot.as_ref().is_none_or(|s| !s.committed)
           && in_flight,
         cfg!(windows) && in_flight,
+        extra_vis,
       )
     };
     let _ = webview.set_zoom(effective_zoom);
-    if keep_behind {
+    if is_extra_visible {
+      let locked = self.inner.lock().await;
+      self.sync_visible_extra_view_ids(&locked);
+      Self::apply_desktop_layout_locked(app, &locked);
+    } else if keep_behind {
       #[cfg(target_os = "macos")]
       if let Some(mgr_wv) = app.get_webview("manager") {
         platform::raise_macos_webview_to_front(&mgr_wv);
@@ -3151,7 +3170,7 @@ impl SessionManager {
   ) {
     let mgr = Arc::clone(self);
     tauri::async_runtime::spawn(async move {
-      for wait_ms in [2500_u64, 2000_u64, 2500_u64, 3000_u64, 4000_u64, 5000_u64] {
+      for wait_ms in [800_u64, 1000_u64, 1500_u64, 2000_u64, 3000_u64, 4000_u64] {
         tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
         let probe_target = {
           let locked = mgr.inner.lock().await;

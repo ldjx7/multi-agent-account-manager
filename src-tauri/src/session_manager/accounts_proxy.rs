@@ -336,7 +336,7 @@ impl SessionManager {
         },
         cookie_expires_at_ms: None,
         cookie_session_only: false,
-        lightweight_chat: provider_id.is_xiaodou() || provider_id.is_dot(),
+        lightweight_chat: provider_id.is_xiaodou() || provider_id.is_dot() || provider_id.is_pickle(),
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
         video_quota_cooldown_until_ms: None,
@@ -424,7 +424,7 @@ impl SessionManager {
 
       if created_key.provider_id.is_cue() {
         let _ = self.refresh_cue_account_status(app, &created_key.uuid).await;
-      } else if created_key.provider_id.is_xiaodou() || created_key.provider_id.is_dot() {
+      } else if created_key.provider_id.is_xiaodou() || created_key.provider_id.is_dot() || created_key.provider_id.is_pickle() {
         let _ = self
           .refresh_lightweight_account_status(app, created_key.clone(), false)
           .await;
@@ -1203,6 +1203,39 @@ impl SessionManager {
 
     if let Some(tz) = timezone_update {
       updated.timezone = tz;
+    } else if updated.proxy_pool_id.is_some() || updated.proxy_url.is_some() {
+      let inferred_tz = if let Some(ref pid) = updated.proxy_pool_id {
+        locked
+          .store
+          .proxy_pools
+          .iter()
+          .find(|p| &p.id == pid)
+          .and_then(|pool| {
+            updated
+              .proxy_pool_node_id
+              .as_deref()
+              .and_then(|nid| pool.subscription_nodes.iter().find(|n| n.id == nid))
+              .map(|n| crate::session_manager::aihub_enhancements::extract_proxy_region_and_timezone(&n.name).1)
+              .filter(|tz| *tz != "UTC")
+              .map(ToString::to_string)
+              .or_else(|| {
+                pool
+                  .timezone
+                  .as_deref()
+                  .map(str::trim)
+                  .filter(|s| !s.is_empty())
+                  .map(ToString::to_string)
+              })
+          })
+      } else if let Some(ref purl) = updated.proxy_url {
+        let tz = crate::session_manager::aihub_enhancements::extract_proxy_region_and_timezone(purl).1;
+        (tz != "UTC").then(|| tz.to_string())
+      } else {
+        None
+      };
+      if let Some(tz) = inferred_tz {
+        updated.timezone = Some(tz);
+      }
     }
     if let Some(raw_group) = raw_group_name {
       updated.group_name = crate::storage::normalize_account_group_name(raw_group);
@@ -3112,7 +3145,7 @@ impl SessionManager {
       uuid: uuid.clone(),
     };
 
-    let (spec, url, default_host, proxy_raw, profile_dir) = {
+    let (spec, url, default_host, proxy_raw, profile_dir, app_data_dir) = {
       let locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() {
         return Err("存在 UUID 归属冲突，请先完成归属裁决".to_string());
@@ -3148,6 +3181,7 @@ impl SessionManager {
         default_host,
         effective_proxy_raw,
         crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid),
+        locked.app_data_dir.clone(),
       )
     };
 
@@ -3158,6 +3192,7 @@ impl SessionManager {
       &cookie_hosts,
       (now_ms() / 1000) as i64,
     )?;
+    let _ = crate::cookie_vault::upsert_account_cookies(&app_data_dir, &key, specs.clone());
     let cookie_hint = platform::extract_identity_hint_from_cookies(&specs);
 
     let win_cold_summary = self
@@ -3671,6 +3706,7 @@ impl SessionManager {
       }
       locked.account_page_errors.remove(&key);
       locked.cookie_identity_hints.remove(&key);
+      crate::cookie_vault::remove_account_cookies(&locked.app_data_dir, &key);
       if locked.cue_browser_waiting_uuid.as_deref() == Some(uuid.as_str()) {
         locked.cue_browser_waiting_uuid = None;
       }
@@ -4519,6 +4555,17 @@ impl SessionManager {
     };
 
     mgr.finish(attempt.clone());
+    // 串行重登节流保护：正常间隔 3 秒，遇到 429/Too Many Requests 退避 15 秒后再释放信号量
+    let is_rate_limited = !attempt.ok
+      && (attempt.detail.contains("Too Many Requests")
+        || attempt.detail.contains("429")
+        || attempt.status.contains("429"));
+    let cooldown = if is_rate_limited {
+      std::time::Duration::from_secs(15)
+    } else {
+      std::time::Duration::from_secs(3)
+    };
+    tokio::time::sleep(cooldown).await;
     Ok(attempt)
   }
 
@@ -4560,13 +4607,13 @@ impl SessionManager {
         .collect()
     };
     let count = expired_uuids.len();
-    for uuid in expired_uuids {
-      let this = Arc::clone(self);
-      let app_cloned = app.clone();
-      tauri::async_runtime::spawn(async move {
+    let this = Arc::clone(self);
+    let app_cloned = app.clone();
+    tauri::async_runtime::spawn(async move {
+      for uuid in expired_uuids {
         let _ = this.relogin_muse_account(&app_cloned, &uuid, true).await;
-      });
-    }
+      }
+    });
     Ok(count)
   }
 
@@ -5887,13 +5934,17 @@ impl SessionManager {
       let mut locked = self.inner.lock().await;
       for acc in &mut locked.store.accounts {
         if acc.provider_id.is_muse() {
-          if let Some((nid, _nname)) = uuid_to_node.get(&acc.uuid) {
+          if let Some((nid, nname)) = uuid_to_node.get(&acc.uuid) {
             acc.proxy_pool_id = Some(target_pool_id.clone());
             acc.proxy_pool_node_id = Some(nid.clone());
             acc.proxy_url = None;
             acc.proxy_via_relay = false;
             acc.proxy_relay_url = None;
             acc.proxy_skip_system_proxy = false;
+            let inferred_tz = crate::session_manager::aihub_enhancements::extract_proxy_region_and_timezone(nname).1;
+            if inferred_tz != "UTC" {
+              acc.timezone = Some(inferred_tz.to_string());
+            }
             assigned_accounts += 1;
           }
         }

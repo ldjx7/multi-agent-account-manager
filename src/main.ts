@@ -45,6 +45,17 @@ import {
   type PoolTelemetryItem,
   type ProxyTestStageState,
 } from "./proxy_geo";
+import {
+  accountSupportsDualMode,
+  classifyAccountIssue,
+  renderAttentionSectionHeader,
+  renderDrawerRecoveryCard,
+  renderIssueBadge,
+  renderRestSectionHeader,
+  renderTopbarRecoveryPill,
+  type AccountIssueActionKind,
+  type AccountIssueInfo,
+} from "./workbench-ux";
 
 function localizeProviderName(prov: Pick<ProviderInfo, "name"> | null | undefined): string {
   const raw = prov?.name ?? "";
@@ -402,6 +413,44 @@ type AccountProxyHealthResult = {
 };
 
 const proxyHealthMap = new Map<string, AccountProxyHealthResult>();
+
+interface DispatchTunnelStatusView {
+  mode: "off" | "tailscale" | "cloudflare_quick";
+  active: boolean;
+  publicUrl?: string;
+  tailscaleIp?: string;
+  tailscaleDns?: string;
+  error?: string;
+}
+
+interface WorkspaceGuardStateView {
+  config: {
+    allowedRoots: string[];
+    readPolicy: "allow" | "ask" | "deny";
+    writePolicy: "allow" | "ask" | "deny";
+    execPolicy: "allow" | "ask" | "deny";
+    rules: unknown[];
+  };
+  recentAudits: Array<{
+    tsMs: number;
+    caller: string;
+    tool: string;
+    category: string;
+    target: string;
+    decision: string;
+  }>;
+}
+
+interface DiscoveredMcpSourceItemView {
+  source: string;
+  config: McpServerConfig;
+}
+
+let dispatchTunnelCache: DispatchTunnelStatusView | null = null;
+let workspaceGuardCache: WorkspaceGuardStateView | null = null;
+let discoveredMcpCache: DiscoveredMcpSourceItemView[] = [];
+let localAgentProbeNotice = "";
+const recoveryInFlightKeys = new Set<string>();
 let proxyHealthInFlight = false;
 
 function proxyHealthKey(providerId: ProviderId, uuid: string): string {
@@ -650,7 +699,7 @@ const BROADCAST_CHANNEL_STORAGE_KEY = "diehao_broadcast_channel";
 function getDefaultBroadcastPrompt(): string {
   return t("你好");
 }
-const BROADCAST_PROTOCOL_PROVIDERS: readonly ProviderId[] = ["muse", "hark", "cue", "xiaodou", "dot", "gemini"];
+const BROADCAST_PROTOCOL_PROVIDERS: readonly ProviderId[] = ["muse", "hark", "cue", "xiaodou", "dot", "gemini", "pickle"];
 const museNetDraftState: {
   inviteUrl: string;
   hostUuid: string;
@@ -2356,6 +2405,15 @@ let dotCallbackDraft = "";
 let dotShowManualPaste = false;
 let geminiCookieDraft = "";
 let geminiShowCookiePaste = false;
+let pickleTokenDraft = "";
+let pickleShowTokenPaste = false;
+let pickle2faCodeDraft = "";
+let pickle2faMethodDraft = "";
+let pickleShowPhoneLogin = false;
+let picklePhoneDraft = "";
+let pickleRegionDraft = "US";
+let picklePhonePendingId = "";
+let picklePhoneCodeDraft = "";
 type XiaodouQrState = {
   uuid: string;
   token: string;
@@ -5436,7 +5494,7 @@ function toggleDesktopCollapsedGroup(groupKey: string): void {
   saveStringSetStorage(DESKTOP_COLLAPSED_GROUPS_KEY, desktopCollapsedGroups);
 }
 
-type AccountPresenceState = "online" | "low" | "limited" | "offline" | "unknown";
+export type AccountPresenceState = "online" | "low" | "limited" | "offline" | "unknown";
 
 function isCustomProviderId(providerId: string): boolean {
   return providerId.startsWith("custom-");
@@ -9154,6 +9212,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     activityMs: number;
     lastMsgMs: number;
     unread: number;
+    needsAttention?: boolean;
     html: string;
   };
 
@@ -9266,6 +9325,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     const pageErrInfo = parseAccountPageErrorDisplay(pageErrorRaw);
     const ipRisk = ipRiskMap.get(proxyHealthKey(acc.providerId, acc.uuid));
     const quotaState = resolveQuotaState(acc);
+    const rowIssue = resolveAccountIssue(state, acc);
     if (
       q &&
       !acc.alias.toLowerCase().includes(q) &&
@@ -9303,9 +9363,11 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     const ipRiskBadgeHtml = ipRisk
       ? `<span class="ip-risk-badge is-${ipRisk.level}" title="${escapeHtml(ipRisk.tooltip)}">${tHtml("{0}号同IP", ipRisk.count)}</span>`
       : "";
-    const proxyWarnBadgeHtml = pageErrInfo.isProxyError
-      ? `<span class="auth-status-badge proxy-warn" title="${escapeHtml(tBackend(pageErrInfo.text))}">${tHtml("代理异常")}</span>`
-      : "";
+    const issueBadgeHtml = rowIssue
+      ? renderIssueBadge(rowIssue)
+      : pageErrInfo.isProxyError
+        ? `<span class="auth-status-badge proxy-warn" title="${escapeHtml(tBackend(pageErrInfo.text))}">${tHtml("代理异常")}</span>`
+        : "";
     const latestDirectTs = latestMessageTimestamp(directChat?.messages);
     const timeMs = latestDirectTs || acc.createdAtMs;
     const timeText = latestDirectTs ? formatShortTime(latestDirectTs) : "";
@@ -9324,6 +9386,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       activityMs,
       lastMsgMs: latestDirectTs,
       unread,
+      needsAttention: Boolean(rowIssue),
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${pinned ? "pinned" : ""} ${isSelected ? "is-selected" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" data-chat-reorderable="${canDragChatRow(pinned) ? "1" : "0"}" ${canDragChatRow(pinned) || (isMultiGridActive() && !usesNativeDirectStage(acc)) ? `draggable="true"` : ""}>
           <button class="wx-row-select-check ${isSelected ? "checked" : ""}" data-chat-select-key="${escapeHtml(selKey)}" type="button" title="${tHtml("选择账号")}" aria-label="${tHtml("选择账号")}" aria-pressed="${isSelected}"></button>
@@ -9340,7 +9403,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
               ${renderVideoCooldownPillHtml(acc)}
               <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡协议") : t(" · 网页")}</span>
-              ${proxyWarnBadgeHtml}${ipRiskBadgeHtml}
+              ${issueBadgeHtml}${ipRiskBadgeHtml}
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
             <div class="wx-chat-sub">
@@ -9536,7 +9599,24 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     `;
   }
 
-  return `${accGroupBarHtml}${qqRecentBarHtml}${renderChatMultiSelectBar(visibleAccountKeys, "desktop")}${ipRiskBannerHtml}<div class="wx-chat-list ${chatMultiSelectMode ? "is-multi-select" : ""}">${displayEntries.map((e) => e.html).join("")}${hitsHtml}</div>`;
+  let listBodyHtml = "";
+  if (desktopRecentContactsMode === "all" && !q) {
+    const attentionEntries = displayEntries.filter((e) => e.needsAttention);
+    const normalEntries = displayEntries.filter((e) => !e.needsAttention);
+    if (attentionEntries.length > 0) {
+      listBodyHtml = `${renderAttentionSectionHeader(attentionEntries.length)}${attentionEntries.map((e) => e.html).join("")}${
+        normalEntries.length > 0
+          ? `${renderRestSectionHeader(t("全部会话"), normalEntries.length)}${normalEntries.map((e) => e.html).join("")}`
+          : ""
+      }`;
+    } else {
+      listBodyHtml = displayEntries.map((e) => e.html).join("");
+    }
+  } else {
+    listBodyHtml = displayEntries.map((e) => e.html).join("");
+  }
+
+  return `${accGroupBarHtml}${qqRecentBarHtml}${renderChatMultiSelectBar(visibleAccountKeys, "desktop")}${ipRiskBannerHtml}<div class="wx-chat-list ${chatMultiSelectMode ? "is-multi-select" : ""}">${listBodyHtml}${hitsHtml}</div>`;
 }
 
 function renderDesktopContactsTab(
@@ -10385,6 +10465,15 @@ function renderDesktopDetailDrawer(
         (acc.authState === "authenticated" || Boolean(acc.lightweightChat));
 
   const accountEmail = resolveAccountEmail(acc);
+  const drawerIssue = resolveAccountIssue(state, acc);
+  const drawerIpRisk = computeSameIpRiskMap(state).get(proxyHealthKey(acc.providerId, acc.uuid)) ?? null;
+  const drawerRecoveryHtml = renderDrawerRecoveryCard({
+    account: acc,
+    issue: drawerIssue,
+    supportsDirectMode: canToggleLightweight,
+    isDirectMode: lightweight,
+    ipRisk: drawerIpRisk,
+  });
   return `
     <aside class="wx-detail-drawer">
       ${closeHeader}
@@ -10395,7 +10484,7 @@ function renderDesktopDetailDrawer(
             <span class="wx-brand-tag">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
           </div>
           ${accountEmail ? `<div class="wx-drawer-kv"><span>${tHtml("账号邮箱")}</span><strong title="${escapeHtml(accountEmail)}">${escapeHtml(accountEmail)}</strong></div>` : ""}
-          <div class="wx-drawer-kv"><span>${tHtml("运行模式")}</span><strong>${acc.providerId === "cue" || acc.providerId === "dot" || acc.providerId === "gemini" ? t("⚡ 纯原生协议") : lightweight ? t("⚡ 轻量原生协议") : t("网页隔离模式")}</strong></div>
+          <div class="wx-drawer-kv"><span>${tHtml("运行模式")}</span><strong>${acc.providerId === "cue" || acc.providerId === "dot" || acc.providerId === "gemini" || acc.providerId === "pickle" ? t("⚡ 纯原生协议") : lightweight ? t("⚡ 轻量原生协议") : t("网页隔离模式")}</strong></div>
           <div class="wx-drawer-kv"><span>${tHtml("账号状态")}</span><strong class="${presence.state === "offline" || presence.state === "limited" ? "text-warn" : ""}" title="${escapeHtml(`${presence.label}${presence.resetText ? ` (${presence.resetText})` : ""}`)}">${escapeHtml(presence.label)}${presence.resetText ? ` (${escapeHtml(presence.resetText)})` : ""}</strong></div>
           ${(() => {
             const vInfo = computeMuseVideoQuotaInfo(acc);
@@ -10404,6 +10493,8 @@ function renderDesktopDetailDrawer(
           })()}
           ${cookieExp ? `<div class="wx-drawer-kv"><span>Cookie</span><strong class="${cookieExp.tone === "critical" || cookieExp.tone === "expired" ? "text-warn" : ""}" title="${escapeHtml(cookieExp.tooltip)}">${escapeHtml(cookieExp.shortText)}</strong></div>` : ""}
         </div>
+
+        ${drawerRecoveryHtml}
 
         ${
           acc.quotaDetail
@@ -10486,7 +10577,12 @@ function renderDesktopDetailDrawer(
               ? `<button id="gemini-open-browser-btn" class="wx-drawer-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("在外部浏览器打开")}</button>
                  <button id="gemini-toggle-paste-btn" class="wx-drawer-btn" type="button">${tHtml("导入 / 更新 Cookie")}</button>
                  <button id="gemini-logout-btn" class="wx-drawer-btn danger" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出当前账号")}</button>`
-              : ""
+              : acc.providerId === "pickle"
+                ? `<button id="pickle-google-webview-btn" class="wx-drawer-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("Google 账号登录")}</button>
+                   <button id="pickle-refresh-status-btn" class="wx-drawer-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("刷新连接与保活")}</button>
+                   <button id="pickle-toggle-paste-btn" class="wx-drawer-btn" type="button">${tHtml("导入 / 更新凭证")}</button>
+                   <button id="pickle-logout-btn" class="wx-drawer-btn danger" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出当前账号")}</button>`
+                : ""
           }
           <button class="wx-drawer-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button>
         </div>
@@ -10624,6 +10720,8 @@ function renderDesktopStageArea(
             }
           </div>`
         : "";
+    const stageIssue = resolveAccountIssue(state, activeAcc);
+    const stageRecoveryPillHtml = renderTopbarRecoveryPill(activeAcc, stageIssue, drawerOpen);
     return `
       <main class="wx-stage wx-stage-webview">
         <header class="wx-stage-header" data-wx-drag="1">
@@ -10634,11 +10732,13 @@ function renderDesktopStageArea(
             <span class="wx-brand-tag">${escapeHtml(localizeProviderShortName(prov))}</span>
             ${modeHtml}
             ${
-              presence.state === "limited"
-                ? `<button class="wx-limit-switch-btn" data-smart-switch-provider="${escapeHtml(activeAcc.providerId)}" type="button" title="${tHtml("当前账号已达限额，点击智能切到有余量的账号")}">${tHtml("已限额{0} · 智能切号", presence.resetText || stageResetText ? ` · ${escapeHtml(presence.resetText || stageResetText)}` : "")}</button>`
-                : stageQuotaText
-                  ? `<span class="wx-stage-quota-pill ${quotaState.status}" title="${escapeHtml(stageQuotaTitle)}">${escapeHtml(stageQuotaText)}</span>`
-                  : ""
+              stageRecoveryPillHtml
+                ? stageRecoveryPillHtml
+                : presence.state === "limited"
+                  ? `<button class="wx-limit-switch-btn" data-smart-switch-provider="${escapeHtml(activeAcc.providerId)}" type="button" title="${tHtml("当前账号已达限额，点击智能切到有余量的账号")}">${tHtml("已限额{0} · 智能切号", presence.resetText || stageResetText ? ` · ${escapeHtml(presence.resetText || stageResetText)}` : "")}</button>`
+                  : stageQuotaText
+                    ? `<span class="wx-stage-quota-pill ${quotaState.status}" title="${escapeHtml(stageQuotaTitle)}">${escapeHtml(stageQuotaText)}</span>`
+                    : ""
             }
             ${renderStageVideoPillHtml(activeAcc)}
             ${routeLabel ? `<span class="wx-stage-route-pill">${escapeHtml(routeLabel)}</span>` : ""}
@@ -10695,6 +10795,25 @@ function isSameKey(a: AccountKey | null, b: AccountRecord): boolean {
 
 function sameAccountKey(a: AccountKey, b: AccountKey): boolean {
   return a.providerId === b.providerId && a.uuid === b.uuid;
+}
+
+function resolveAccountIssue(
+  state: ManagerSnapshot,
+  acc: AccountRecord
+): AccountIssueInfo | null {
+  const pageErrorRaw = findAccountPageError(state, acc);
+  const pageErrInfo = parseAccountPageErrorDisplay(pageErrorRaw);
+  const presence = resolveAccountPresence(state, acc);
+  const supportsDirectMode = accountSupportsDualMode(acc);
+  return classifyAccountIssue({
+    account: acc,
+    presenceState: presence.state,
+    pageError: pageErrInfo.text || pageErrorRaw,
+    isProxyError: pageErrInfo.isProxyError,
+    proxyHealth: proxyHealthMap.get(proxyHealthKey(acc.providerId, acc.uuid)) ?? null,
+    supportsDirectMode,
+    isDirectMode: usesNativeDirectStage(acc),
+  });
 }
 
 function isMobilePlatform(platform: ManagerSnapshot["platform"] | undefined): boolean {
@@ -10895,6 +11014,7 @@ const BRAIN_PROTOCOL_PROVIDERS: ReadonlySet<ProviderId> = new Set([
   "xiaodou",
   "dot",
   "gemini",
+  "pickle",
 ]);
 
 function getBrainProviderShortLabel(providerId: ProviderId, state?: ManagerSnapshot): string {
@@ -10904,6 +11024,7 @@ function getBrainProviderShortLabel(providerId: ProviderId, state?: ManagerSnaps
   if (providerId === "xiaodou") return t("小豆");
   if (providerId === "dot") return "Dot";
   if (providerId === "gemini") return "Gemini";
+  if (providerId === "pickle") return "Pickle";
   const prov = state?.providers.find((p) => p.id === providerId);
   return prov ? localizeProviderShortName(prov) : providerId;
 }
@@ -14557,7 +14678,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         ${(() => {
           if (modal.translationEngine !== "muse_side_chat") return "";
           const selectedUuids = modal.translationMuseUuids;
-          const protoProviders = new Set(["muse", "hark", "cue", "xiaodou", "dot", "gemini"]);
+          const protoProviders = new Set(["muse", "hark", "cue", "xiaodou", "dot", "gemini", "pickle"]);
           const providerTagMap: Record<string, string> = {
             muse: "Muse",
             hark: "Hark",
@@ -14565,6 +14686,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             xiaodou: t("小豆"),
             dot: "Dot",
             gemini: "Gemini",
+            pickle: "Pickle",
           };
           const items: Array<{ id: string; tag: string; label: string }> = [];
           for (const a of state.accounts) {
@@ -15551,6 +15673,68 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <button id="mcp-local-copy-cfg-btn" class="mini-btn" type="button">${tHtml("复制 Claude / Codex 配置")}</button>
         </div>
         ${localMcpSt?.lastError ? `<div class="mcp-test-err">${escapeHtml(localMcpSt.lastError)}</div>` : ""}
+        <div class="mcp-tunnel-box" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border);">
+          <div class="mcp-section-head">
+            <span class="mcp-section-title">${tHtml("远程暴露隧道（供手机 / ChatGPT / Dot 跨网调度星型网）")}</span>
+            <span class="cu-perm-pill ${dispatchTunnelCache?.active ? "ok" : "warn"}">${dispatchTunnelCache?.active ? escapeHtml(dispatchTunnelCache.mode === "tailscale" ? "Tailscale HTTPS" : "Cloudflare Tunnel") : tHtml("未开启")}</span>
+          </div>
+          ${dispatchTunnelCache?.publicUrl ? `<input class="modal-input" readonly value="${escapeHtml(dispatchTunnelCache.publicUrl)}" style="margin-top:6px;" />` : ""}
+          <div class="mcp-btn-row" style="margin-top:6px;">
+            <button id="mcp-tunnel-ts-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("开启 Tailscale HTTPS")}</button>
+            <button id="mcp-tunnel-cf-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("开启 Cloudflare 临时隧道")}</button>
+            <button id="mcp-tunnel-stop-btn" class="mini-btn danger" type="button" ${saving ? "disabled" : ""}>${tHtml("关闭隧道")}</button>
+            <button id="mcp-tunnel-refresh-btn" class="mini-btn" type="button">${tHtml("刷新状态")}</button>
+          </div>
+          ${dispatchTunnelCache?.error ? `<div class="mcp-test-err">${escapeHtml(dispatchTunnelCache.error)}</div>` : ""}
+        </div>
+      </div>
+
+      <div class="mcp-section-box">
+        <div class="mcp-section-head">
+          <span class="mcp-section-title">${tHtml("工作区安全护栏（目录白名单 / 分级策略 / 敏感路径隔离）")}</span>
+          <button id="wg-load-btn" class="mini-btn" type="button">${tHtml("读取策略与审计")}</button>
+        </div>
+        <div class="setting-field" style="margin-top:6px;">
+          <label class="modal-desc" for="wg-roots-input">${tHtml("允许 AI 工具访问的工作区根目录（每行一个，留空则仅拦截 .git / .env / 密钥库）")}</label>
+          <textarea id="wg-roots-input" class="modal-input" rows="2" placeholder="E:\\project\\my-repo">${escapeHtml((workspaceGuardCache?.config.allowedRoots ?? []).join("\n"))}</textarea>
+        </div>
+        <div class="cu-grid-row" style="margin-top:6px;">
+          <div class="cu-field cu-field-sm">
+            <label class="modal-desc" for="wg-read-policy">${tHtml("读操作")}</label>
+            <select id="wg-read-policy" class="modal-input">
+              <option value="allow" ${(workspaceGuardCache?.config.readPolicy ?? "allow") === "allow" ? "selected" : ""}>Allow</option>
+              <option value="ask" ${workspaceGuardCache?.config.readPolicy === "ask" ? "selected" : ""}>Ask</option>
+              <option value="deny" ${workspaceGuardCache?.config.readPolicy === "deny" ? "selected" : ""}>Deny</option>
+            </select>
+          </div>
+          <div class="cu-field cu-field-sm">
+            <label class="modal-desc" for="wg-write-policy">${tHtml("写操作")}</label>
+            <select id="wg-write-policy" class="modal-input">
+              <option value="allow" ${workspaceGuardCache?.config.writePolicy === "allow" ? "selected" : ""}>Allow</option>
+              <option value="ask" ${(workspaceGuardCache?.config.writePolicy ?? "ask") === "ask" ? "selected" : ""}>Ask</option>
+              <option value="deny" ${workspaceGuardCache?.config.writePolicy === "deny" ? "selected" : ""}>Deny</option>
+            </select>
+          </div>
+          <div class="cu-field cu-field-sm">
+            <label class="modal-desc" for="wg-exec-policy">${tHtml("命令执行")}</label>
+            <select id="wg-exec-policy" class="modal-input">
+              <option value="allow" ${workspaceGuardCache?.config.execPolicy === "allow" ? "selected" : ""}>Allow</option>
+              <option value="ask" ${(workspaceGuardCache?.config.execPolicy ?? "ask") === "ask" ? "selected" : ""}>Ask</option>
+              <option value="deny" ${workspaceGuardCache?.config.execPolicy === "deny" ? "selected" : ""}>Deny</option>
+            </select>
+          </div>
+        </div>
+        <div class="mcp-btn-row" style="margin-top:6px;">
+          <button id="wg-save-btn" class="mini-btn primary" type="button" ${saving ? "disabled" : ""}>${tHtml("保存工作区策略")}</button>
+        </div>
+        ${
+          workspaceGuardCache && workspaceGuardCache.recentAudits.length > 0
+            ? `<div class="modal-hint" style="margin-top:6px;max-height:90px;overflow:auto;">${workspaceGuardCache.recentAudits
+                .slice(0, 6)
+                .map((a) => `<div>[${escapeHtml(a.decision)}] ${escapeHtml(a.caller)} · ${escapeHtml(a.tool)} → ${escapeHtml(a.target)}</div>`)
+                .join("")}</div>`
+            : ""
+        }
       </div>
 
       <div class="mcp-section-box">
@@ -15560,7 +15744,20 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <button class="skill-preset-chip" data-mcp-preset="playwright" type="button">+ Playwright ${tHtml("浏览器")}</button>
           <button class="skill-preset-chip" data-mcp-preset="filesystem" type="button">+ ${tHtml("桌面文件")}</button>
           <button class="skill-preset-chip" data-mcp-preset="http" type="button">+ HTTP MCP</button>
+          <button id="mcp-discover-local-btn" class="skill-preset-chip" type="button">+ ${tHtml("扫描本机 Claude / Cursor")}</button>
         </div>
+        ${
+          discoveredMcpCache.length > 0
+            ? `<div class="mcp-discovered-list" style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;">
+                ${discoveredMcpCache
+                  .map(
+                    (item, idx) =>
+                      `<button class="mini-btn" data-import-discovered-mcp="${idx}" type="button">+ ${escapeHtml(item.config.name)} (${escapeHtml(item.source)})</button>`
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
         <div class="cu-grid-row">
           <div class="cu-field">
             <input id="mcp-srv-name" class="modal-input" maxlength="40" placeholder="${tHtml("扩展名称（如：Playwright）")}" value="${escapeHtml(modal.mcpNameDraft)}" ${saving ? "disabled" : ""} />
@@ -17085,11 +17282,31 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ` : ""}
           </div>
         `
-        : `
-          <input id="ext-agent-cmd-input" class="modal-input" maxlength="260" placeholder="${tHtml("CLI 命令（例如 claude / codex / gemini）")}" value="${escapeHtml(eModal.commandDraft)}" ${saving ? "disabled" : ""} />
-          <input id="ext-agent-args-input" class="modal-input" maxlength="400" placeholder="${tHtml("命令参数，空格分隔（例如 -p 或 exec {prompt}；无 {prompt} 时走 stdin）")}" value="${escapeHtml(eModal.argsDraft)}" ${saving ? "disabled" : ""} />
-          <input id="ext-agent-workdir-input" class="modal-input" maxlength="260" placeholder="${tHtml("工作目录（选填，例如 /Users/name/project）")}" value="${escapeHtml(eModal.workdirDraft)}" ${saving ? "disabled" : ""} />
-        `;
+        : eModal.providerPresetDraft === "hermes"
+          ? `
+            <input id="ext-agent-url-input" class="modal-input" maxlength="260" placeholder="${tHtml("Hermes 网关地址（例如 http://127.0.0.1:8642）")}" value="${escapeHtml(eModal.baseUrlDraft)}" ${saving ? "disabled" : ""} />
+            <input id="ext-agent-key-input" class="modal-input" maxlength="512" type="password" placeholder="${tHtml("Hermes Bearer Token（选填）")}" value="${escapeHtml(eModal.apiKeyDraft)}" ${saving ? "disabled" : ""} />
+            <div class="ext-model-row">
+              <input id="ext-agent-model-input" class="modal-input" maxlength="120" placeholder="${tHtml("模型名称（选填，默认跟随 Hermes）")}" value="${escapeHtml(eModal.modelDraft)}" ${saving ? "disabled" : ""} />
+              <button id="ext-hermes-probe-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("探测 Hermes")}</button>
+            </div>
+            ${localAgentProbeNotice ? `<div class="modal-hint">${escapeHtml(localAgentProbeNotice)}</div>` : ""}
+          `
+          : eModal.providerPresetDraft === "orca"
+            ? `
+              <input id="ext-agent-cmd-input" class="modal-input" maxlength="260" placeholder="${tHtml("Orca CLI 路径（留空默认 orca）")}" value="${escapeHtml(eModal.commandDraft)}" ${saving ? "disabled" : ""} />
+              <div class="ext-model-row">
+                <input id="ext-agent-model-input" class="modal-input" maxlength="120" placeholder="${tHtml("Orca Bot 名称（必填）")}" value="${escapeHtml(eModal.modelDraft)}" ${saving ? "disabled" : ""} />
+                <button id="ext-orca-probe-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("探测 Orca Bots")}</button>
+              </div>
+              <input id="ext-agent-workdir-input" class="modal-input" maxlength="260" placeholder="${tHtml("远程 Orca 环境名 --environment（本机可留空）")}" value="${escapeHtml(eModal.workdirDraft)}" ${saving ? "disabled" : ""} />
+              ${localAgentProbeNotice ? `<div class="modal-hint">${escapeHtml(localAgentProbeNotice)}</div>` : ""}
+            `
+            : `
+              <input id="ext-agent-cmd-input" class="modal-input" maxlength="260" placeholder="${tHtml("CLI 命令（例如 claude / codex / gemini）")}" value="${escapeHtml(eModal.commandDraft)}" ${saving ? "disabled" : ""} />
+              <input id="ext-agent-args-input" class="modal-input" maxlength="400" placeholder="${tHtml("命令参数，空格分隔（例如 -p 或 exec {prompt}；无 {prompt} 时走 stdin）")}" value="${escapeHtml(eModal.argsDraft)}" ${saving ? "disabled" : ""} />
+              <input id="ext-agent-workdir-input" class="modal-input" maxlength="260" placeholder="${tHtml("工作目录（选填，例如 /Users/name/project）")}" value="${escapeHtml(eModal.workdirDraft)}" ${saving ? "disabled" : ""} />
+            `;
 
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
@@ -17100,6 +17317,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="skill-presets-row">
             <span class="skill-presets-label">${tHtml("快速填充：")}</span>
             ${presetsHtml}
+            <button id="ext-preset-hermes-btn" class="skill-preset-chip" type="button" ${saving ? "disabled" : ""}>+ Hermes ${tHtml("网关")}</button>
+            <button id="ext-preset-orca-btn" class="skill-preset-chip" type="button" ${saving ? "disabled" : ""}>+ Orca Bot</button>
           </div>
           <div class="skill-editor-box">
             <div class="ext-form-head">
@@ -20340,7 +20559,7 @@ function renderDesktopControlFloatingBar(): string {
 
 function usesNativeDirectStage(acc: AccountRecord | undefined): boolean {
   if (!acc) return false;
-  if (acc.providerId === "cue" || acc.providerId === "dot" || acc.providerId === "gemini") return true;
+  if (acc.providerId === "cue" || acc.providerId === "dot" || acc.providerId === "gemini" || acc.providerId === "pickle") return true;
   if (acc.providerId === "xiaodou") {
     return Boolean(acc.lightweightChat) || isMobilePlatform(snapshot?.platform);
   }
@@ -21489,7 +21708,8 @@ function renderNativeDirectStageCard(
   const isXiaodou = acc.providerId === "xiaodou";
   const isDot = acc.providerId === "dot";
   const isGemini = acc.providerId === "gemini";
-  const isPureNative = isCue || isXiaodou || isDot || isGemini;
+  const isPickle = acc.providerId === "pickle";
+  const isPureNative = isCue || isXiaodou || isDot || isGemini || isPickle;
   const canSwitchWebView = !isPureNative || (isXiaodou && !isMobilePlatform(state.platform));
   const supportsNativeSheet =
     state.platform === "macos" ||
@@ -21562,6 +21782,22 @@ function renderNativeDirectStageCard(
       `
       : "";
 
+  const picklePasteSection =
+    isPickle && pickleShowTokenPaste
+      ? `
+        <div class="cue-token-box">
+          <div class="cue-token-head">
+            <span>${tHtml("导入 / 更新 Pickle 会话凭证")}</span>
+            <button id="pickle-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("收起")}</button>
+          </div>
+          <textarea id="pickle-token-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴 pickle-desktop:// 回调 URL、JSON 凭证、login_session_jwt 或 session_token...")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(pickleTokenDraft)}</textarea>
+          <div class="cue-token-actions">
+            <button id="pickle-import-token-btn" class="btn mini-test-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("验证并更新")}</button>
+          </div>
+        </div>
+      `
+      : "";
+
   if (isAuthed) {
     const headerAvatarUrl = resolveAccountAvatarUrl(acc);
     const headerAvatar = headerAvatarUrl
@@ -21609,20 +21845,22 @@ function renderNativeDirectStageCard(
           ? `<button id="cue-agent-info-btn" class="wx-hdr-btn icon-only ${cueAgentPanelOpen && cueAgentOverviewUuid === acc.uuid ? "active" : ""}" type="button" title="Agent 信息" aria-label="打开 Agent 信息">${ICON_AGENT_INFO}</button>`
           : ""
       }
-      <button id="cue-refresh-status-btn" class="wx-hdr-btn icon-only" type="button" title="${cueStageBusy ? t("校验中...") : t("刷新额度与连接状态")}" ${cueStageBusy ? "disabled" : ""}>${ICON_REFRESH}</button>
+      <button id="${isPickle ? "pickle-refresh-status-btn" : "cue-refresh-status-btn"}" class="wx-hdr-btn icon-only" type="button" title="${cueStageBusy ? t("校验中...") : t("刷新额度与连接状态")}" ${cueStageBusy ? "disabled" : ""}>${ICON_REFRESH}</button>
       ${
         isCue
           ? `
             <button id="cue-browser-login-btn" class="wx-hdr-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重授")}</button>
             <button id="cue-toggle-paste-btn" class="wx-hdr-btn" type="button">Token</button>
           `
-          : ""
+          : isPickle
+            ? `<button id="pickle-toggle-paste-btn" class="wx-hdr-btn" type="button">Token</button>`
+            : ""
       }
     `;
     const presence = resolveAccountPresence(state, acc);
     const presenceDotHtml = `<span class="wx-hdr-presence ${presence.state}" title="${escapeHtml(presence.label)}"></span>`;
     const modeSegHtml = !canSwitchWebView
-      ? `<span class="wx-stage-mode-pill proto" title="${tHtml("{0} 原生协议通道", isCue ? "Cue" : isDot ? "Dot" : t("小豆"))}">${tHtml("⚡ 原生协议")}</span>`
+      ? `<span class="wx-stage-mode-pill proto" title="${tHtml("{0} 原生协议通道", isCue ? "Cue" : isDot ? "Dot" : isPickle ? "Pickle" : t("小豆"))}">${tHtml("⚡ 原生协议")}</span>`
       : `
         <div class="wx-mode-seg" role="group" aria-label="${tHtml("对话模式切换")}">
           <span class="wx-mode-opt active">${tHtml("⚡ 协议")}</span>
@@ -21768,7 +22006,9 @@ function renderNativeDirectStageCard(
             ? `<div class="cue-direct-drawer">${dotPasteSection}</div>`
             : isGemini && geminiShowCookiePaste
               ? `<div class="cue-direct-drawer">${geminiPasteSection}</div>`
-              : "",
+              : isPickle && pickleShowTokenPaste
+                ? `<div class="cue-direct-drawer">${picklePasteSection}</div>`
+                : "",
       emptyTitle: isPureNative
         ? t("{0} 原生单聊已就绪", localizeProviderShortName(provider))
         : t("{0} 原生轻量单聊已就绪", localizeProviderShortName(provider)),
@@ -21780,7 +22020,9 @@ function renderNativeDirectStageCard(
             ? t("已通过 OpenAI 官方 OAuth 授权直连 ChatGPT Dot，支持实时流式单聊与多 AI 群聊协同；无需打开网页。")
             : isGemini
               ? t("已接入 Gemini 原生协议（无内置 WebView 避免封控），支持流式对话、附件上传、多图生成与群聊协同。")
-              : t("当前已关闭右侧网页视图以节省内存并避免跳转遮挡；涉及授权确认或复杂网页操作时，可随时点击右上角「切回网页端」。"),
+              : isPickle
+                ? t("已接入 Pickle 原生协议（支持多账号隔离存储与会话保活刷新），支持直接对话与群聊协同。")
+                : t("当前已关闭右侧网页视图以节省内存并避免跳转遮挡；涉及授权确认或复杂网页操作时，可随时点击右上角「切回网页端」。"),
       isModal,
       canSwitchWebView,
       logoutBtnHtml: isDesktopBar
@@ -21793,7 +22035,9 @@ function renderNativeDirectStageCard(
               ? `<button id="dot-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
               : isGemini
                 ? `<button id="gemini-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
-                : "",
+                : isPickle
+                  ? `<button id="pickle-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
+                  : "",
     });
   }
 
@@ -21859,6 +22103,108 @@ function renderNativeDirectStageCard(
             : ""
         }
         ${geminiManualBoxHtml}
+        <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button></div>
+      </div>
+    `;
+  }
+
+  if (isPickle) {
+    const sfPending =
+      state.pickleSecondFactorPending?.uuid === acc.uuid
+        ? state.pickleSecondFactorPending.challenge
+        : null;
+    const sfMethod =
+      pickle2faMethodDraft ||
+      sfPending?.method ||
+      (sfPending?.totp ? "totp" : sfPending?.sms ? "sms" : sfPending?.recoveryCode ? "recovery_code" : "totp");
+    const sfBoxHtml = sfPending
+      ? `
+        <div class="cue-token-box">
+          <div class="cue-token-head">
+            <span>${tHtml("Pickle 两步验证（2FA）")}${sfPending.phone ? ` · ${escapeHtml(sfPending.phone)}` : ""}</span>
+            <button id="pickle-2fa-cancel-btn" class="mini-link-btn" type="button">${tHtml("取消")}</button>
+          </div>
+          <div class="cue-stage-actions">
+            ${sfPending.totp ? `<button class="btn ${sfMethod === "totp" ? "primary" : ""}" data-pickle-2fa-method="totp" type="button">${tHtml("验证器 (TOTP)")}</button>` : ""}
+            ${sfPending.sms ? `<button class="btn ${sfMethod === "sms" ? "primary" : ""}" data-pickle-2fa-method="sms" type="button">${tHtml("短信验证码")}</button>` : ""}
+            ${sfPending.recoveryCode ? `<button class="btn ${sfMethod === "recovery_code" ? "primary" : ""}" data-pickle-2fa-method="recovery_code" type="button">${tHtml("恢复码")}</button>` : ""}
+            ${sfPending.sms ? `<button id="pickle-2fa-send-sms-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${sfPending.smsSent ? tHtml("重发短信") : tHtml("发送短信")}</button>` : ""}
+          </div>
+          <input id="pickle-2fa-code-input" class="modal-input" maxlength="32" placeholder="${tHtml("输入 6 位 2FA 验证码或恢复码...")}" value="${escapeHtml(pickle2faCodeDraft)}" ${cueStageBusy ? "disabled" : ""} />
+          <div class="cue-stage-actions">
+            <button id="pickle-2fa-submit-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("提交 2FA 验证")}</button>
+          </div>
+        </div>
+      `
+      : "";
+    return `
+      <div class="${isModal ? "modal-card cue-stage-modal" : "stage-card cue-stage-card"}" data-pickle-uuid="${escapeHtml(acc.uuid)}">
+        ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${tHtml("Pickle · 原生协议账号")}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("关闭")}">✕</button></div>` : ""}
+        ${avatarHtml}
+        <div class="cue-stage-heading">
+          <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+          ${authBadge}
+        </div>
+        <div class="placeholder-desc">
+          ${
+            sfPending
+              ? t("Google 授权已完成，当前账号开启了两步验证（2FA）。请选择验证方式并输入验证码以完成 Pickle 登录。")
+              : t("Pickle 支持 Google 账号 OAuth 一键登录（内置隔离窗口自动捕获回调，或在外部浏览器登录后粘贴回调链接），也支持直接导入 JSON / Token 凭证。")
+          }
+        </div>
+        <div class="cue-meta-rows">
+          ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
+        </div>
+        ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+        ${sfBoxHtml}
+        <div class="cue-stage-actions">
+          <button id="pickle-launch-local-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("启动官方 Pickle 登录（推荐）")}</button>
+          <button id="pickle-import-local-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("从本机 Pickle 导入登录态")}</button>
+        </div>
+        <div class="cue-stage-actions">
+          ${!isMobilePlatform(state.platform) ? `<button id="pickle-apple-webview-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("Continue with Apple")}</button>` : ""}
+          ${!isMobilePlatform(state.platform) ? `<button id="pickle-google-webview-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("Continue with Google")}</button>` : ""}
+          <button id="pickle-google-external-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("外部浏览器 Google")}</button>
+          <button id="pickle-apple-external-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("外部浏览器 Apple")}</button>
+          <button id="pickle-phone-toggle-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("Continue with phone")}</button>
+        </div>
+        ${
+          pickleShowPhoneLogin
+            ? `
+              <div class="cue-token-box">
+                <div class="cue-token-head">
+                  <span>${tHtml("手机号验证码登录")}</span>
+                  <button id="pickle-phone-toggle-btn-close" class="mini-link-btn" type="button">${tHtml("收起")}</button>
+                </div>
+                <div class="cue-role-composer-row">
+                  <select id="pickle-region-select" class="modal-input modal-select" ${cueStageBusy ? "disabled" : ""}>
+                    <option value="US" ${pickleRegionDraft === "US" ? "selected" : ""}>US (+1)</option>
+                    <option value="KR" ${pickleRegionDraft === "KR" ? "selected" : ""}>KR (+82)</option>
+                    <option value="JP" ${pickleRegionDraft === "JP" ? "selected" : ""}>JP (+81)</option>
+                    <option value="CN" ${pickleRegionDraft === "CN" ? "selected" : ""}>CN (+86)</option>
+                    <option value="HK" ${pickleRegionDraft === "HK" ? "selected" : ""}>HK (+852)</option>
+                    <option value="SG" ${pickleRegionDraft === "SG" ? "selected" : ""}>SG (+65)</option>
+                  </select>
+                  <input id="pickle-phone-input" class="modal-input" placeholder="${tHtml("含区号手机号，如 +14155550100")}" value="${escapeHtml(picklePhoneDraft)}" ${cueStageBusy ? "disabled" : ""} />
+                  <button id="pickle-send-phone-code-btn" class="btn mini-test-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("发送验证码")}</button>
+                </div>
+                <div class="cue-role-composer-row">
+                  <input id="pickle-phone-code-input" class="modal-input" maxlength="12" placeholder="${tHtml("输入手机收到的验证码")}" value="${escapeHtml(picklePhoneCodeDraft)}" ${cueStageBusy ? "disabled" : ""} />
+                  <button id="pickle-verify-phone-code-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("验证并登录")}</button>
+                </div>
+              </div>
+            `
+            : ""
+        }
+        <div class="cue-token-box">
+          <div class="cue-token-head">
+            <span>${tHtml("导入 Pickle 会话凭证（独立隔离存储）")}</span>
+          </div>
+          <textarea id="pickle-token-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴 pickle-desktop:// 回调 URL、JSON（含 login_session_jwt / login_session_token）或原始 JWT / Token...")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(pickleTokenDraft)}</textarea>
+          <div class="cue-stage-actions">
+            <button id="pickle-import-token-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("导入凭证并连接")}</button>
+          </div>
+        </div>
         <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button></div>
       </div>
     `;
@@ -22201,6 +22547,22 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
     }
   }
 
+  if (provider.id === "pickle" && state.activeAccount?.providerId === "pickle") {
+    const activePickle = state.accounts.find(
+      (a) => a.providerId === "pickle" && a.uuid === state.activeAccount?.uuid
+    );
+    if (activePickle && usesNativeDirectStage(activePickle)) {
+      if (activePickle.authState === "authenticated") {
+        return renderNativeDirectStageCard(state, provider, activePickle, false);
+      }
+      return `
+        <main class="right-placeholder">
+          ${renderNativeDirectStageCard(state, provider, activePickle, false)}
+        </main>
+      `;
+    }
+  }
+
   if (
     (provider.id === "hark" || provider.id === "muse") &&
     state.activeAccount?.providerId === provider.id
@@ -22362,6 +22724,7 @@ function memberProviderTag(providerId: string): string {
   if (providerId === "xiaodou") return t("小豆");
   if (providerId === "dot") return "Dot";
   if (providerId === "gemini") return "Gemini";
+  if (providerId === "pickle") return "Pickle";
   if (providerId === "api") return "API";
   if (providerId === "cli") return "CLI";
   return providerId;
@@ -33354,6 +33717,231 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
+    document.querySelectorAll<HTMLButtonElement>("[data-pickle-2fa-method]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        pickle2faMethodDraft = btn.dataset.pickle2faMethod || "totp";
+        cueStageError = "";
+        rerenderPreservingScroll();
+      });
+    });
+
+    const pickle2faInput = document.querySelector<HTMLInputElement>("#pickle-2fa-code-input");
+    pickle2faInput?.addEventListener("input", () => {
+      pickle2faCodeDraft = pickle2faInput.value;
+      cueStageError = "";
+    });
+
+    document.querySelector("#pickle-2fa-send-sms-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        pickle2faMethodDraft = "sms";
+        snapshot = await invoke<ManagerSnapshot>("send_pickle_second_factor_sms", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#pickle-2fa-submit-btn")?.addEventListener("click", () => {
+      const code = pickle2faCodeDraft.trim();
+      if (!code) {
+        cueStageError = t("请输入 2FA 验证码");
+        rerenderPreservingScroll();
+        return;
+      }
+      const method =
+        pickle2faMethodDraft ||
+        snapshot?.pickleSecondFactorPending?.challenge.method ||
+        "totp";
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("verify_pickle_second_factor", {
+          uuid: activeCueUuid,
+          method,
+          code,
+        });
+        pickle2faCodeDraft = "";
+        pickle2faMethodDraft = "";
+      });
+    });
+
+    document.querySelector("#pickle-2fa-cancel-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        pickle2faCodeDraft = "";
+        pickle2faMethodDraft = "";
+        snapshot = await invoke<ManagerSnapshot>("cancel_pickle_second_factor", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#pickle-launch-local-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("launch_local_pickle_client", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#pickle-import-local-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("import_pickle_from_local_client", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#pickle-apple-webview-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("start_pickle_oauth_login", {
+          uuid: activeCueUuid,
+          provider: "apple",
+          mode: "webview",
+        });
+      });
+    });
+
+    document.querySelector("#pickle-apple-external-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("start_pickle_oauth_login", {
+          uuid: activeCueUuid,
+          provider: "apple",
+          mode: "external",
+        });
+      });
+    });
+
+    document.querySelector("#pickle-phone-toggle-btn")?.addEventListener("click", () => {
+      pickleShowPhoneLogin = !pickleShowPhoneLogin;
+      cueStageError = "";
+      rerenderPreservingScroll();
+    });
+
+    document.querySelector("#pickle-phone-toggle-btn-close")?.addEventListener("click", () => {
+      pickleShowPhoneLogin = false;
+      cueStageError = "";
+      rerenderPreservingScroll();
+    });
+
+    const pickleRegionSelect = document.querySelector<HTMLSelectElement>("#pickle-region-select");
+    pickleRegionSelect?.addEventListener("change", () => {
+      pickleRegionDraft = pickleRegionSelect.value || "US";
+    });
+
+    const picklePhoneInput = document.querySelector<HTMLInputElement>("#pickle-phone-input");
+    picklePhoneInput?.addEventListener("input", () => {
+      picklePhoneDraft = picklePhoneInput.value;
+      cueStageError = "";
+    });
+
+    const picklePhoneCodeInput = document.querySelector<HTMLInputElement>("#pickle-phone-code-input");
+    picklePhoneCodeInput?.addEventListener("input", () => {
+      picklePhoneCodeDraft = picklePhoneCodeInput.value;
+      cueStageError = "";
+    });
+
+    document.querySelector("#pickle-send-phone-code-btn")?.addEventListener("click", () => {
+      const phone = picklePhoneDraft.trim();
+      if (!phone) {
+        cueStageError = t("请先输入含国家区号的手机号");
+        rerenderPreservingScroll();
+        return;
+      }
+      void runCueStageAction(async () => {
+        picklePhonePendingId = await invoke<string>("send_pickle_phone_code", {
+          uuid: activeCueUuid,
+          phone,
+          region: pickleRegionDraft || "US",
+        });
+      });
+    });
+
+    document.querySelector("#pickle-verify-phone-code-btn")?.addEventListener("click", () => {
+      const code = picklePhoneCodeDraft.trim();
+      if (!picklePhonePendingId) {
+        cueStageError = t("请先点击「发送验证码」");
+        rerenderPreservingScroll();
+        return;
+      }
+      if (!code) {
+        cueStageError = t("请输入手机收到的验证码");
+        rerenderPreservingScroll();
+        return;
+      }
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("verify_pickle_phone_code", {
+          uuid: activeCueUuid,
+          pendingId: picklePhonePendingId,
+          code,
+        });
+        picklePhonePendingId = "";
+        picklePhoneCodeDraft = "";
+        pickleShowPhoneLogin = false;
+      });
+    });
+
+    document.querySelector("#pickle-google-webview-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("start_pickle_google_login", {
+          uuid: activeCueUuid,
+          mode: "webview",
+        });
+      });
+    });
+
+    document.querySelector("#pickle-google-external-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("start_pickle_google_login", {
+          uuid: activeCueUuid,
+          mode: "external",
+        });
+      });
+    });
+
+    document.querySelector("#pickle-toggle-paste-btn")?.addEventListener("click", () => {
+      pickleShowTokenPaste = !pickleShowTokenPaste;
+      cueStageError = "";
+      rerenderPreservingScroll();
+    });
+
+    const pickleTokenInput = document.querySelector<HTMLTextAreaElement>("#pickle-token-input");
+    pickleTokenInput?.addEventListener("input", () => {
+      pickleTokenDraft = pickleTokenInput.value;
+      cueStageError = "";
+    });
+
+    document.querySelector("#pickle-import-token-btn")?.addEventListener("click", () => {
+      const raw = pickleTokenDraft.trim();
+      if (!raw) {
+        cueStageError = t("请先粘贴 Pickle 回调 URL、JSON 凭证或 Session Token");
+        rerenderPreservingScroll();
+        return;
+      }
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("import_pickle_session_tokens", {
+          uuid: activeCueUuid,
+          rawInput: raw,
+        });
+        pickleTokenDraft = "";
+        pickleShowTokenPaste = false;
+      });
+    });
+
+    document.querySelector("#pickle-refresh-status-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("refresh_pickle_account_status", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#pickle-logout-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        pickleTokenDraft = "";
+        pickleShowTokenPaste = false;
+        snapshot = await invoke<ManagerSnapshot>("logout_pickle_account", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
     const cueDirectInput = document.querySelector<HTMLTextAreaElement>("#cue-direct-input");
     const submitCueDirect = async () => {
       if (cueDirectSending || document.querySelector("#cue-direct-stop-btn")) return;
@@ -33664,6 +34252,103 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         }
       } finally {
         copyingCookies.delete(copyKey);
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-recovery-action]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const action = btn.dataset.recoveryAction as AccountIssueActionKind | undefined;
+      const targetPid = btn.dataset.recoveryProvider as ProviderId | undefined;
+      const uuid = btn.dataset.recoveryUuid;
+      if (!action || !targetPid || !uuid) return;
+      const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
+      if (!acc) return;
+      const inFlightKey = `${action}:${targetPid}:${uuid}`;
+      if (recoveryInFlightKeys.has(inFlightKey)) return;
+      recoveryInFlightKeys.add(inFlightKey);
+      const isActive =
+        state.activeAccount?.providerId === targetPid &&
+        state.activeAccount?.uuid === uuid;
+      const optimistic = isActive ? { providerId: targetPid, uuid } : null;
+
+      try {
+        if (action === "smart-switch") {
+          await handleSmartSwitchProvider(targetPid);
+        } else if (action === "edit-account") {
+          await setModal({
+            kind: "rename",
+            account: acc,
+            draft: acc.autoAlias ? "" : acc.alias,
+            proxyDraft: acc.proxyUrl ?? "",
+            proxyRelayModeDraft: acc.proxyViaRelay ? "relay" : acc.proxySkipSystemProxy ? "none" : "system",
+            proxyRelayUrlDraft: acc.proxyRelayUrl ?? "",
+            proxyPoolIdDraft: acc.proxyPoolId ?? "",
+            proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "",
+            timezoneDraft: acc.timezone ?? "",
+            groupDraft: acc.groupName ?? "",
+            cookieDraft: "",
+            lightweightChat: Boolean(acc.lightweightChat),
+          });
+        } else if (action === "open-drawer") {
+          if (modal.kind !== "none" || state.conflicts.length > 0 || desktopDrawerOpen) return;
+          await setDesktopDrawerOpen(true);
+        } else if (action === "retest-proxy") {
+          showInlineNotice(t("正在检测 {0} 的代理线路…", localizeAccountAlias(acc.alias)));
+          try {
+            const res = await invoke<ProxyTestResult>("test_account_proxy", {
+              providerId: targetPid,
+              proxyUrl: acc.proxyUrl ?? "",
+              accountUuid: acc.uuid,
+              proxyPoolId: acc.proxyPoolId ?? null,
+              proxyPoolNodeId: acc.proxyPoolNodeId ?? null,
+              proxyViaRelay: Boolean(acc.proxyViaRelay),
+              proxyRelayUrl: acc.proxyRelayUrl ?? null,
+              proxySkipSystemProxy: Boolean(acc.proxySkipSystemProxy),
+            });
+            await refreshProxyHealth(targetPid);
+            showInlineNotice(
+              res.ok
+                ? t("线路检测通过：{0}", res.landingLabel || res.exitIp || targetPid)
+                : t("线路检测失败：{0}", res.message || t("不可达"))
+            );
+          } catch (err) {
+            showInlineNotice(t("线路检测失败：{0}", String(err)));
+          }
+        } else if (action === "relogin") {
+          if (targetPid === "muse") {
+            await triggerManualMuseRelogin(
+              uuid,
+              localizeAccountAlias(acc.alias),
+              (msg) => showInlineNotice(msg),
+              () => rerenderPreservingScroll()
+            );
+          } else if (targetPid === "cue") {
+            await callCommand("start_cue_browser_login", { uuid });
+          } else if (targetPid === "dot") {
+            await callCommand("start_dot_browser_login", { uuid });
+          } else if (targetPid === "pickle") {
+            await callCommand("start_pickle_google_login", { uuid, mode: "webview" });
+          } else if (targetPid === "hark" && state.harkBrowserWaitingUuid === uuid) {
+            await callCommand("reopen_hark_browser_login", { uuid });
+          } else {
+            await callCommand("reload_account", { providerId: targetPid, uuid }, optimistic);
+          }
+        } else if (action === "switch-webview" || action === "switch-direct") {
+          const wantDirect = action === "switch-direct";
+          if (Boolean(acc.lightweightChat) === wantDirect) return;
+          cueStageError = "";
+          await callCommand("set_account_lightweight_chat", {
+            providerId: targetPid,
+            uuid,
+            enabled: wantDirect,
+          });
+        } else if (action === "reload") {
+          await callCommand("reload_account", { providerId: targetPid, uuid }, optimistic);
+        }
+      } finally {
+        recoveryInFlightKeys.delete(inFlightKey);
       }
     });
   });
@@ -36617,6 +37302,165 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
+  document.querySelector("#mcp-tunnel-refresh-btn")?.addEventListener("click", async () => {
+    try {
+      dispatchTunnelCache = await invoke<DispatchTunnelStatusView>("get_dispatch_tunnel_status");
+      rerenderPreservingScroll();
+    } catch (err) {
+      showInlineNotice(String(err));
+    }
+  });
+  document.querySelector("#mcp-tunnel-ts-btn")?.addEventListener("click", async () => {
+    try {
+      dispatchTunnelCache = await invoke<DispatchTunnelStatusView>("start_dispatch_tunnel", { mode: "tailscale" });
+      showInlineNotice(t("Tailscale HTTPS 隧道已启动"));
+      rerenderPreservingScroll();
+    } catch (err) {
+      showInlineNotice(String(err));
+    }
+  });
+  document.querySelector("#mcp-tunnel-cf-btn")?.addEventListener("click", async () => {
+    try {
+      showInlineNotice(t("正在启动 Cloudflare 临时隧道…"));
+      dispatchTunnelCache = await invoke<DispatchTunnelStatusView>("start_dispatch_tunnel", { mode: "cloudflare_quick" });
+      showInlineNotice(t("Cloudflare 临时隧道已启动"));
+      rerenderPreservingScroll();
+    } catch (err) {
+      showInlineNotice(String(err));
+    }
+  });
+  document.querySelector("#mcp-tunnel-stop-btn")?.addEventListener("click", async () => {
+    try {
+      dispatchTunnelCache = await invoke<DispatchTunnelStatusView>("stop_dispatch_tunnel");
+      showInlineNotice(t("远程隧道已关闭"));
+      rerenderPreservingScroll();
+    } catch (err) {
+      showInlineNotice(String(err));
+    }
+  });
+  document.querySelector("#wg-load-btn")?.addEventListener("click", async () => {
+    try {
+      workspaceGuardCache = await invoke<WorkspaceGuardStateView>("get_workspace_guard_state");
+      rerenderPreservingScroll();
+    } catch (err) {
+      showInlineNotice(String(err));
+    }
+  });
+  document.querySelector("#wg-save-btn")?.addEventListener("click", async () => {
+    const rootsRaw = document.querySelector<HTMLTextAreaElement>("#wg-roots-input")?.value ?? "";
+    const readPolicy = (document.querySelector<HTMLSelectElement>("#wg-read-policy")?.value ?? "allow") as "allow" | "ask" | "deny";
+    const writePolicy = (document.querySelector<HTMLSelectElement>("#wg-write-policy")?.value ?? "ask") as "allow" | "ask" | "deny";
+    const execPolicy = (document.querySelector<HTMLSelectElement>("#wg-exec-policy")?.value ?? "ask") as "allow" | "ask" | "deny";
+    const allowedRoots = rootsRaw
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    try {
+      const savedCfg = await invoke<WorkspaceGuardStateView["config"]>("set_workspace_guard_config", {
+        config: {
+          allowedRoots,
+          readPolicy,
+          writePolicy,
+          execPolicy,
+          rules: workspaceGuardCache?.config.rules ?? [],
+        },
+      });
+      workspaceGuardCache = {
+        config: savedCfg,
+        recentAudits: workspaceGuardCache?.recentAudits ?? [],
+      };
+      showInlineNotice(t("工作区安全策略已保存"));
+      rerenderPreservingScroll();
+    } catch (err) {
+      showInlineNotice(String(err));
+    }
+  });
+  document.querySelector("#mcp-discover-local-btn")?.addEventListener("click", async () => {
+    try {
+      discoveredMcpCache = await invoke<DiscoveredMcpSourceItemView[]>("discover_local_mcp_configs_cmd");
+      if (discoveredMcpCache.length === 0) {
+        showInlineNotice(t("未在本机检测到 Claude / Cursor MCP 配置"));
+      }
+      rerenderPreservingScroll();
+    } catch (err) {
+      showInlineNotice(String(err));
+    }
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-import-discovered-mcp]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const idx = Number(btn.dataset.importDiscoveredMcp);
+      const item = discoveredMcpCache[idx];
+      if (!item) return;
+      try {
+        snapshot = await invoke<ManagerSnapshot>("upsert_mcp_server", { config: item.config });
+        showInlineNotice(t("已导入 MCP 扩展：{0}", item.config.name));
+        rerenderPreservingScroll();
+      } catch (err) {
+        showInlineNotice(String(err));
+      }
+    });
+  });
+
+  document.querySelector("#ext-preset-hermes-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "external-agents") return;
+    modal.formKind = "local_cli";
+    modal.providerPresetDraft = "hermes";
+    modal.nameDraft = modal.nameDraft.trim() || "Hermes Agent";
+    modal.baseUrlDraft = modal.baseUrlDraft.trim() || "http://127.0.0.1:8642";
+    modal.commandDraft = "hermes-http";
+    localAgentProbeNotice = "";
+    rerenderPreservingScroll();
+  });
+  document.querySelector("#ext-preset-orca-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "external-agents") return;
+    modal.formKind = "local_cli";
+    modal.providerPresetDraft = "orca";
+    modal.nameDraft = modal.nameDraft.trim() || "Orca Bot";
+    modal.commandDraft = modal.commandDraft.trim() || "orca";
+    localAgentProbeNotice = "";
+    rerenderPreservingScroll();
+  });
+  document.querySelector("#ext-hermes-probe-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "external-agents") return;
+    localAgentProbeNotice = t("正在探测 Hermes 网关…");
+    rerenderPreservingScroll();
+    try {
+      const res = await invoke<{ ok: boolean; models: string[]; error?: string }>("probe_hermes_gateway_cmd", {
+        baseUrl: modal.baseUrlDraft,
+        apiKey: modal.apiKeyDraft || null,
+      });
+      localAgentProbeNotice = res.ok
+        ? t("Hermes 连接成功，可用模型：{0}", res.models.join(", ") || t("默认"))
+        : t("探测失败：{0}", res.error || t("不可达"));
+      if (res.ok && !modal.modelDraft.trim() && res.models.length > 0) {
+        modal.modelDraft = res.models[0];
+      }
+    } catch (err) {
+      localAgentProbeNotice = String(err);
+    }
+    rerenderPreservingScroll();
+  });
+  document.querySelector("#ext-orca-probe-btn")?.addEventListener("click", async () => {
+    if (modal.kind !== "external-agents") return;
+    localAgentProbeNotice = t("正在探测 Orca CLI Bots…");
+    rerenderPreservingScroll();
+    try {
+      const res = await invoke<{ ok: boolean; bots: string[]; error?: string }>("probe_orca_bots_cmd", {
+        binary: modal.commandDraft || null,
+        environment: modal.workdirDraft || null,
+      });
+      localAgentProbeNotice = res.ok
+        ? t("Orca 在线，发现 Bots：{0}", res.bots.join(", ") || t("无"))
+        : t("探测失败：{0}", res.error || t("不可达"));
+      if (res.ok && !modal.modelDraft.trim() && res.bots.length > 0) {
+        modal.modelDraft = res.bots[0];
+      }
+    } catch (err) {
+      localAgentProbeNotice = String(err);
+    }
+    rerenderPreservingScroll();
+  });
+
   document.querySelector("#mcp-srv-add-btn")?.addEventListener("click", async () => {
     const cur = modal;
     if (cur.kind !== "settings" || cur.saving) return;
@@ -37627,6 +38471,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             proxySkipSystemProxy,
             groupName: normalizeAccountGroupName(currentModal.groupDraft),
           });
+        if (saved && currentModal.kind === "rename") {
+          proxyHealthMap.delete(proxyHealthKey(currentModal.account.providerId, currentModal.account.uuid));
+        }
         if (
           saved &&
           currentModal.kind === "rename" &&

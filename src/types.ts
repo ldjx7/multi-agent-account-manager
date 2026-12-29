@@ -920,6 +920,22 @@ export interface AccountPageError {
   message: string;
 }
 
+export interface PickleSecondFactorChallenge {
+  challengeId: string;
+  method: string;
+  phone: string;
+  totp: boolean;
+  sms: boolean;
+  smsSent: boolean;
+  recoveryCode: boolean;
+  apiBaseUrl: string;
+}
+
+export interface PickleSecondFactorPending {
+  uuid: string;
+  challenge: PickleSecondFactorChallenge;
+}
+
 export interface ManagerSnapshot {
   stateVersion?: number;
   platform: string;
@@ -949,6 +965,7 @@ export interface ManagerSnapshot {
   dotBrowserWaitingUuid?: string | null;
   dotOauthAuthorizeUrl?: string | null;
   geminiBrowserWaitingUuid?: string | null;
+  pickleSecondFactorPending?: PickleSecondFactorPending | null;
   officialRelayUrl?: string | null;
   officialServerUrl?: string | null;
   protocolCaptureEnabled?: boolean;

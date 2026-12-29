@@ -2015,16 +2015,60 @@ pub fn position_macos_traffic_lights(window: &tauri::Window, x: f64, center_y: f
 #[cfg(windows)]
 pub fn raise_windows_webview_to_front(webview: &tauri::Webview) {
   let _ = webview.with_webview(|platform_wv| unsafe {
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{HWND, RECT};
     use windows::Win32::UI::WindowsAndMessaging::{
-      SetWindowPos, HWND_TOP, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
-      SWP_NOSIZE,
+      GetClientRect, GetWindow, GetWindowRect, SetWindowPos, GW_CHILD, GW_HWNDNEXT, HWND_TOP,
+      SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
     };
 
-    let mut hwnd = HWND::default();
-    if platform_wv.controller().ParentWindow(&mut hwnd).is_ok() && !hwnd.is_invalid() {
+    let mut parent = HWND::default();
+    if platform_wv.controller().ParentWindow(&mut parent).is_err() || parent.is_invalid() {
+      return;
+    }
+    let mut target_bounds = RECT::default();
+    if platform_wv.controller().Bounds(&mut target_bounds).is_err() {
+      return;
+    }
+    let target_w = target_bounds.right - target_bounds.left;
+    let target_h = target_bounds.bottom - target_bounds.top;
+    if target_w <= 1 || target_h <= 1 {
+      return;
+    }
+
+    let mut p_win = RECT::default();
+    let mut p_cli = RECT::default();
+    let _ = GetWindowRect(parent, &mut p_win);
+    let _ = GetClientRect(parent, &mut p_cli);
+    let frame_w = (p_win.right - p_win.left) - (p_cli.right - p_cli.left);
+    let border_x = frame_w / 2;
+    let client_origin_x = p_win.left + border_x;
+    let client_origin_y = p_win.bottom - border_x - (p_cli.bottom - p_cli.top);
+
+    let mut best_child: Option<HWND> = None;
+    let mut best_score = i32::MAX;
+    let mut child = GetWindow(parent, GW_CHILD).unwrap_or_default();
+    while !child.is_invalid() {
+      let mut cr = RECT::default();
+      if GetWindowRect(child, &mut cr).is_ok() {
+        let cw = cr.right - cr.left;
+        let ch = cr.bottom - cr.top;
+        let rel_x = cr.left - client_origin_x;
+        let rel_y = cr.top - client_origin_y;
+        let diff = (cw - target_w).abs()
+          + (ch - target_h).abs()
+          + (rel_x - target_bounds.left).abs()
+          + (rel_y - target_bounds.top).abs();
+        if diff <= 16 && diff < best_score {
+          best_score = diff;
+          best_child = Some(child);
+        }
+      }
+      child = GetWindow(child, GW_HWNDNEXT).unwrap_or_default();
+    }
+
+    if let Some(target_hwnd) = best_child {
       let _ = SetWindowPos(
-        hwnd,
+        target_hwnd,
         Some(HWND_TOP),
         0,
         0,

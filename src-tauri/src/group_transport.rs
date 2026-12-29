@@ -99,6 +99,66 @@ pub fn normalize_external_agent_input(
       })
     }
     ExternalAgentKind::LocalCli => {
+      let clean_preset = provider_preset.trim().to_ascii_lowercase();
+      if clean_preset == "hermes" {
+        let norm_url = crate::protocol_hermes::normalize_hermes_base_url(base_url)?;
+        let clean_model: String = model.trim().chars().take(120).collect();
+        let clean_workdir = workdir
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+          .map(|s| s.chars().take(260).collect());
+        return Ok(ExternalAgentRecord {
+          id: clean_id,
+          kind,
+          name: clean_name,
+          base_url: norm_url,
+          api_key: api_key.trim().chars().take(512).collect(),
+          model: clean_model,
+          command: "hermes-http".to_string(),
+          args: Vec::new(),
+          workdir: clean_workdir,
+          created_at_ms: created_at_ms.unwrap_or_else(now_ms),
+          provider_preset: "hermes".to_string(),
+          supports_vision,
+          enable_computer_use,
+          host_device_id: None,
+          host_device_name: None,
+          avatar_url: clean_avatar_url,
+        });
+      }
+      if clean_preset == "orca" {
+        let clean_cmd = if command.trim().is_empty() {
+          "orca".to_string()
+        } else {
+          command.trim().chars().take(260).collect()
+        };
+        let clean_bot: String = model.trim().chars().take(120).collect();
+        if clean_bot.is_empty() {
+          return Err("请填写 Orca Bot 名称".to_string());
+        }
+        let clean_workdir = workdir
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+          .map(|s| s.chars().take(260).collect());
+        return Ok(ExternalAgentRecord {
+          id: clean_id,
+          kind,
+          name: clean_name,
+          base_url: String::new(),
+          api_key: String::new(),
+          model: clean_bot,
+          command: clean_cmd,
+          args: Vec::new(),
+          workdir: clean_workdir,
+          created_at_ms: created_at_ms.unwrap_or_else(now_ms),
+          provider_preset: "orca".to_string(),
+          supports_vision,
+          enable_computer_use,
+          host_device_id: None,
+          host_device_name: None,
+          avatar_url: clean_avatar_url,
+        });
+      }
       let clean_cmd = command.trim();
       if clean_cmd.is_empty() {
         return Err("CLI 命令不能为空（例如 claude 或 codex）".to_string());
@@ -1438,6 +1498,13 @@ pub async fn execute_local_cli_turn<F>(
 where
   F: FnMut(String),
 {
+  let preset = agent.provider_preset.trim().to_ascii_lowercase();
+  if preset == "hermes" {
+    return crate::protocol_hermes::execute_hermes_turn(agent, full_prompt, on_progress).await;
+  }
+  if preset == "orca" {
+    return crate::protocol_orca::execute_orca_turn(agent, full_prompt, on_progress).await;
+  }
   let (final_args, stdin_payload) = build_cli_args_and_stdin(&agent.args, full_prompt);
   let mut cmd = Command::new(&agent.command);
   cmd.args(&final_args);

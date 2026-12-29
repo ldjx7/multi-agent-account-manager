@@ -33,6 +33,45 @@ use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+
+#[cfg(desktop)]
+const MUSE_WEBVIEW_RECONNECT_NUDGE_JS: &str = r#"(() => {
+  try {
+    const host = (location.hostname || '').toLowerCase();
+    if (host !== 'muse.ai' && !host.endsWith('.muse.ai')) return;
+    const statusSel = 'header, [class*="status" i], [data-testid*="status" i], aside, main';
+    const els = document.querySelectorAll(statusSel);
+    const idleOrWarmingRe = /^(?:正在预热|预热中|空闲中|连接中|正在连接|已断开|warming\s*up|idle|reconnecting|disconnected)[….\s]*$/i;
+    const connectedRe = /^(?:已连接|connected)$/i;
+    let sawConnected = false;
+    let sawIdleOrWarming = false;
+    for (let i = 0; i < els.length && i < 80; i++) {
+      const root = els[i];
+      const nodes = root.querySelectorAll('span, div, p, button, strong');
+      for (let j = 0; j < nodes.length && j < 120; j++) {
+        const el = nodes[j];
+        if (el.children.length > 0) continue;
+        const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!txt || txt.length > 48) continue;
+        if (connectedRe.test(txt)) {
+          sawConnected = true;
+        } else if (idleOrWarmingRe.test(txt)) {
+          sawIdleOrWarming = true;
+        }
+      }
+      if (sawConnected) break;
+    }
+    if (!sawConnected && sawIdleOrWarming) {
+      const ve = new Event('visibilitychange');
+      ve.__maamAllow = true;
+      document.dispatchEvent(ve);
+      window.dispatchEvent(new Event('online'));
+      if (typeof PointerEvent === 'function') {
+        document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 24, clientY: 24 }));
+      }
+    }
+  } catch (_) {}
+})()"#;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
@@ -138,6 +177,13 @@ pub struct DesktopWebviewRectSpec {
   pub zoom_percent: Option<u16>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickleSecondFactorPending {
+  pub uuid: String,
+  pub challenge: crate::protocol_pickle::PickleSecondFactorChallenge,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManagerSnapshot {
@@ -173,6 +219,8 @@ pub struct ManagerSnapshot {
   pub dot_oauth_authorize_url: Option<String>,
   #[serde(default)]
   pub gemini_browser_waiting_uuid: Option<String>,
+  #[serde(default)]
+  pub pickle_second_factor_pending: Option<PickleSecondFactorPending>,
   pub official_relay_url: Option<String>,
   pub official_server_url: Option<String>,
   #[serde(default)]
@@ -539,6 +587,7 @@ pub(crate) struct InnerState {
   dot_browser_waiting_uuid: Option<String>,
   dot_oauth_authorize_url: Option<String>,
   gemini_browser_waiting_uuid: Option<String>,
+  pickle_second_factor_pending: Option<PickleSecondFactorPending>,
   xiaodou_pending_clear: HashSet<AccountKey>,
   xiaodou_sms_pre_cookies: HashMap<String, Vec<platform::ImportedCookieSpec>>,
   pub(crate) notice: Option<String>,
@@ -1209,6 +1258,7 @@ pub struct SessionManager {
   hark_login_state: std::sync::Mutex<PendingHarkLoginState>,
   dot_oauth_pending: std::sync::Mutex<Option<DotOAuthPending>>,
   gemini_browser_pending: std::sync::Mutex<Option<GeminiBrowserLoginPending>>,
+  pickle_oauth_pending: std::sync::Mutex<HashMap<String, String>>,
   direct_inflight_cancels:
     std::sync::Mutex<HashMap<(ProviderId, String, String), tokio::sync::oneshot::Sender<()>>>,
   cue_listeners: std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
@@ -1230,6 +1280,7 @@ pub struct SessionManager {
   self_hosted_rt: Arc<crate::self_hosted_sync::SelfHostedRealtimeRuntime>,
   group_stop_versions: std::sync::Mutex<HashMap<String, u64>>,
   in_flight_protocol_muse: std::sync::Mutex<HashMap<AccountKey, usize>>,
+  last_emitted_snapshot_hash: std::sync::atomic::AtomicU64,
   pub(crate) inner: Mutex<InnerState>,
 }
 
@@ -1396,6 +1447,7 @@ impl SessionManager {
       hark_login_state: std::sync::Mutex::new(PendingHarkLoginState::default()),
       dot_oauth_pending: std::sync::Mutex::new(None),
       gemini_browser_pending: std::sync::Mutex::new(None),
+      pickle_oauth_pending: std::sync::Mutex::new(HashMap::new()),
       direct_inflight_cancels: std::sync::Mutex::new(HashMap::new()),
       cue_listeners: std::sync::Mutex::new(HashMap::new()),
       cue_account_turn_locks: std::sync::Mutex::new(HashMap::new()),
@@ -1413,6 +1465,7 @@ impl SessionManager {
       self_hosted_rt,
       group_stop_versions: std::sync::Mutex::new(HashMap::new()),
       in_flight_protocol_muse: std::sync::Mutex::new(HashMap::new()),
+      last_emitted_snapshot_hash: std::sync::atomic::AtomicU64::new(0),
       inner: Mutex::new(InnerState {
         storage: loaded.storage,
         app_data_dir,
@@ -1445,6 +1498,7 @@ impl SessionManager {
         dot_browser_waiting_uuid: None,
         dot_oauth_authorize_url: None,
         gemini_browser_waiting_uuid: None,
+        pickle_second_factor_pending: None,
         xiaodou_pending_clear: HashSet::new(),
         xiaodou_sms_pre_cookies: HashMap::new(),
         notice: loaded.startup_notice,
@@ -2873,6 +2927,7 @@ impl SessionManager {
       dot_browser_waiting_uuid: locked.dot_browser_waiting_uuid.clone(),
       dot_oauth_authorize_url: locked.dot_oauth_authorize_url.clone(),
       gemini_browser_waiting_uuid: locked.gemini_browser_waiting_uuid.clone(),
+      pickle_second_factor_pending: locked.pickle_second_factor_pending.clone(),
       official_relay_url: crate::sync_bundle::official_relay_url(),
       official_server_url: crate::self_hosted_sync::official_server_url(),
       protocol_capture_enabled: locked.protocol_capture_enabled,
@@ -3333,7 +3388,40 @@ impl SessionManager {
   }
 
   pub(crate) fn emit_snapshot(&self, app: &AppHandle, snap: &ManagerSnapshot) {
+    use std::hash::{Hash, Hasher};
+    let mut snap_norm = snap.clone();
+    snap_norm.state_version = 0;
+    if let Ok(json_bytes) = serde_json::to_vec(&snap_norm) {
+      let mut hasher = std::collections::hash_map::DefaultHasher::new();
+      json_bytes.hash(&mut hasher);
+      let h = hasher.finish();
+      if h != 0 && self.last_emitted_snapshot_hash.swap(h, Ordering::AcqRel) == h {
+        return;
+      }
+    }
     let _ = app.emit_to("manager", "manager-state-changed", snap);
+  }
+
+  #[allow(dead_code)]
+  pub(crate) async fn run_with_abort_timeout<F, T>(
+    timeout: std::time::Duration,
+    label: &'static str,
+    fut: F,
+  ) -> Result<T, String>
+  where
+    F: std::future::Future<Output = Result<T, String>> + Send + 'static,
+    T: Send + 'static,
+  {
+    let mut handle = tauri::async_runtime::spawn(fut);
+    match tokio::time::timeout(timeout, &mut handle).await {
+      Ok(Ok(res)) => res,
+      Ok(Err(join_err)) => Err(format!("{label}执行任务异常终止: {join_err}")),
+      Err(_) => {
+        handle.abort();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), &mut handle).await;
+        Err(format!("{label}执行超时（{} 秒）", timeout.as_secs()))
+      }
+    }
   }
 
   pub(crate) fn emit_group_message_patch(
@@ -3847,6 +3935,9 @@ impl SessionManager {
     }
     if let Some(wv) = app.get_webview(&entry.webview_label) {
       let _ = wv.hide();
+      #[cfg(windows)]
+      platform::resume_windows_webview(&wv);
+      let _ = wv.eval("try{window.stop();if(document.body)document.body.innerHTML='';}catch(_){}");
       #[cfg(target_os = "macos")]
       platform::detach_macos_navigation_delegate(&wv);
       let _ = wv.close();
@@ -4186,6 +4277,17 @@ impl SessionManager {
         }
       }
 
+      let pressure = crate::memory_pressure::read_system();
+      crate::memory_pressure::update(pressure);
+      let pressure_cap = crate::memory_pressure::warm_pool_cap(max_warm, pressure);
+      if pressure != crate::memory_pressure::MemoryPressure::Normal && locked.warm_pool.len() > pressure_cap {
+        let before = locked.warm_pool.len();
+        Self::evict_warm_pool_if_needed(app, &mut locked, None, pressure_cap);
+        if locked.warm_pool.len() < before {
+          closed_any = true;
+        }
+      }
+
       if idle_reclaim_mins > 0 {
         let idle_ms = (idle_reclaim_mins as u64) * 60_000;
         let mut candidates: Vec<(AccountKey, u64)> = locked
@@ -4203,7 +4305,7 @@ impl SessionManager {
           .map(|(k, entry)| (k.clone(), entry.last_used_ms))
           .collect();
         candidates.sort_by_key(|(_, last_used)| *last_used);
-        let keep_recent = (max_warm / 2).clamp(2, 6).min(locked.warm_pool.len());
+        let keep_recent = (pressure_cap / 2).clamp(1, 6).min(locked.warm_pool.len());
         for (victim, _) in candidates {
           if locked.warm_pool.len() <= keep_recent {
             break;
@@ -4239,7 +4341,7 @@ impl SessionManager {
               && entry.paint_ready
               && entry.popup_label.is_none()
               && entry.last_used_ms > 0
-              && now.saturating_sub(entry.last_used_ms) >= 180_000
+              && now.saturating_sub(entry.last_used_ms) >= 30_000
               && locked.active_slot.as_ref().map(|s| &s.account_key) != Some(*k)
               && !locked.desktop_extra_webviews.iter().any(|(ek, ..)| ek == *k)
               && locked.in_flight_group_members.get(*k).copied().unwrap_or(0) == 0
@@ -4272,6 +4374,9 @@ impl SessionManager {
         let Some(wv) = app.get_webview(&wv_label) else {
           continue;
         };
+        if key.provider_id.is_muse() {
+          let _ = wv.eval(MUSE_WEBVIEW_RECONNECT_NUDGE_JS);
+        }
         if let Some(val) = Self::eval_json_callback(&wv, busy_check_js).await {
           if val.get("busy").and_then(|v| v.as_bool()).unwrap_or(false) {
             continue;
@@ -4671,8 +4776,10 @@ impl SessionManager {
               });
               #[cfg(target_os = "macos")]
               platform::apply_macos_webview_bottom_corners(&acc_wv, 19.0);
-              let _ = acc_wv.show();
             }
+            let _ = acc_wv.show();
+            #[cfg(windows)]
+            platform::resume_windows_webview(&acc_wv);
             platform::raise_desktop_webview_to_front(&acc_wv);
             if !locked.desktop_resizing {
               Self::set_right_webview_input_frozen(&acc_wv, false);
@@ -4729,8 +4836,8 @@ impl SessionManager {
             });
             #[cfg(target_os = "macos")]
             platform::apply_macos_webview_bottom_corners(&wv, 14.0);
-            let _ = wv.show();
           }
+          let _ = wv.show();
           platform::raise_desktop_webview_to_front(&wv);
           if !locked.desktop_resizing {
             Self::set_right_webview_input_frozen(&wv, false);
