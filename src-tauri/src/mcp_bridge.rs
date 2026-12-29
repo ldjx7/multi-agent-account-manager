@@ -1353,7 +1353,10 @@ fn load_local_attachments_for_mcp(
 fn is_reply_in_flight(status: GroupReplyStatus) -> bool {
   matches!(
     status,
-    GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming
+    GroupReplyStatus::Queued
+      | GroupReplyStatus::Sending
+      | GroupReplyStatus::Streaming
+      | GroupReplyStatus::Reconciling
   )
 }
 
@@ -1362,6 +1365,7 @@ fn status_to_str(status: GroupReplyStatus) -> &'static str {
     GroupReplyStatus::Queued => "queued",
     GroupReplyStatus::Sending => "sending",
     GroupReplyStatus::Streaming => "streaming",
+    GroupReplyStatus::Reconciling => "reconciling",
     GroupReplyStatus::WaitingApproval => "waiting_approval",
     GroupReplyStatus::Done => "done",
     GroupReplyStatus::NeedsAuth => "needs_auth",
