@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reassign-group-task-message"
+description = "Enables the reassign_group_task_message command without any pre-configured scope."
+commands.allow = ["reassign_group_task_message"]
+
+[[permission]]
+identifier = "deny-reassign-group-task-message"
+description = "Denies the reassign_group_task_message command without any pre-configured scope."
+commands.deny = ["reassign_group_task_message"]

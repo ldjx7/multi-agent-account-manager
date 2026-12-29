@@ -311,6 +311,8 @@ impl SessionManager {
         uuid: uuid.clone(),
         alias,
         account_email: None,
+        remote_user_id: None,
+      totp_secret: None,
         group_name,
         created_at_ms: now_ms(),
         auto_alias,
@@ -356,7 +358,7 @@ impl SessionManager {
       }
       self.mark_store_dirty();
       locked.selected_provider_id = provider_id.clone();
-      let dir = locked.app_data_dir.join("profiles").join(&uuid);
+      let dir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid);
       (AccountKey { provider_id, uuid }, dir)
     };
 
@@ -2592,7 +2594,7 @@ impl SessionManager {
     let uuid = Uuid::parse_str(&key.uuid).map_err(|_| "账号资料标识无效".to_string())?;
     let (profile_dir, existing, proxy) = {
       let locked = self.inner.lock().await;
-      let p_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
+      let p_dir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid);
       let existing_wv = locked
         .warm_pool
         .get(key)
@@ -3145,7 +3147,7 @@ impl SessionManager {
         url,
         default_host,
         effective_proxy_raw,
-        locked.app_data_dir.join("profiles").join(&key.uuid),
+        crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid),
       )
     };
 
@@ -3704,12 +3706,12 @@ impl SessionManager {
         } else {
           false
         };
-        let pdir = locked.app_data_dir.join("profiles").join(&uuid);
+        let pdir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid);
         (closed, removed_via_relay, pdir)
       }
       #[cfg(not(desktop))]
       {
-        let pdir = locked.app_data_dir.join("profiles").join(&uuid);
+        let pdir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid);
         (false, removed_via_relay, pdir)
       }
     };
@@ -4289,6 +4291,1942 @@ impl SessionManager {
         acc.alias.clone(),
       )
     })
+  }
+
+  /// 清理 WebView2 静态资源缓存（保留 Cookie、LocalStorage、IndexedDB 等登录态数据）。
+  pub async fn trim_webview_caches(&self) -> Result<TrimWebviewCachesResult, String> {
+    let profiles_dir = {
+      let locked = self.inner.lock().await;
+      crate::platform::resolve_profiles_dir(&locked.app_data_dir)
+    };
+    tokio::task::spawn_blocking(move || trim_webview_caches_blocking(&profiles_dir))
+      .await
+      .map_err(|e| format!("清理缓存任务异常: {e}"))?
+  }
+
+  pub async fn get_custom_profiles_dir(&self) -> CustomProfilesDirStatus {
+    let app_data_dir = {
+      let locked = self.inner.lock().await;
+      locked.app_data_dir.clone()
+    };
+    let custom_dir = crate::platform::read_custom_profiles_dir_override(&app_data_dir);
+    let effective_dir = crate::platform::resolve_profiles_dir(&app_data_dir);
+    let default_dir = app_data_dir.join("profiles");
+    CustomProfilesDirStatus {
+      custom_dir,
+      effective_dir: effective_dir.to_string_lossy().to_string(),
+      default_dir: default_dir.to_string_lossy().to_string(),
+    }
+  }
+
+  pub async fn set_custom_profiles_dir(
+    &self,
+    custom_dir: Option<&str>,
+  ) -> Result<CustomProfilesDirStatus, String> {
+    let app_data_dir = {
+      let locked = self.inner.lock().await;
+      locked.app_data_dir.clone()
+    };
+    let effective_dir = crate::platform::write_custom_profiles_dir_override(&app_data_dir, custom_dir)?;
+    let custom = crate::platform::read_custom_profiles_dir_override(&app_data_dir);
+    let default_dir = app_data_dir.join("profiles");
+    Ok(CustomProfilesDirStatus {
+      custom_dir: custom,
+      effective_dir: effective_dir.to_string_lossy().to_string(),
+      default_dir: default_dir.to_string_lossy().to_string(),
+    })
+  }
+
+  pub async fn start_muse_pc_node(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    account_uuid: &str,
+  ) -> Result<crate::muse_node::MuseNodeStatus, String> {
+    let clean_uuid = account_uuid.trim();
+    if clean_uuid.is_empty() {
+      return Err("请先指定一个 Muse 账号".to_string());
+    }
+    let (key, account_name, proxy_url) = {
+      let locked = self.inner.lock().await;
+      let acc = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id.is_muse() && a.uuid == clean_uuid)
+        .ok_or_else(|| format!("未找到指定的 Muse 账号: {clean_uuid}"))?;
+      let proxy = Self::resolve_account_effective_proxy(&locked.store, acc)?;
+      let name = if acc.alias.trim().is_empty() {
+        acc.uuid.clone()
+      } else {
+        acc.alias.clone()
+      };
+      (
+        AccountKey {
+          provider_id: acc.provider_id.clone(),
+          uuid: acc.uuid.clone(),
+        },
+        name,
+        proxy,
+      )
+    };
+    let cookie_header = self
+      .read_protocol_cookie_header_for_key(app, &key)
+      .await?;
+    crate::muse_node::global_muse_node().start(key.uuid, account_name, proxy_url, cookie_header)
+  }
+
+  pub fn stop_muse_pc_node(&self, account_uuid: Option<&str>) -> crate::muse_node::MuseNodeStatus {
+    crate::muse_node::global_muse_node().stop_account(account_uuid)
+  }
+
+  pub fn get_muse_pc_node_status(&self) -> crate::muse_node::MuseNodeStatus {
+    crate::muse_node::global_muse_node().status()
+  }
+
+  pub fn list_muse_pc_nodes(&self) -> Vec<crate::muse_node::MuseNodeStatus> {
+    crate::muse_node::global_muse_node().list_statuses()
+  }
+
+  pub fn set_muse_auto_relogin_config(
+    &self,
+    cfg: crate::muse_auto_relogin::MuseAutoReloginConfig,
+  ) -> crate::muse_auto_relogin::MuseAutoReloginStatus {
+    crate::muse_auto_relogin::MuseAutoReloginManager::global().set_config(cfg)
+  }
+
+  pub fn get_muse_auto_relogin_status(&self) -> crate::muse_auto_relogin::MuseAutoReloginStatus {
+    crate::muse_auto_relogin::MuseAutoReloginManager::global().get_status()
+  }
+
+  pub async fn relogin_muse_account(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_uuid: &str,
+    manual: bool,
+  ) -> Result<crate::muse_auto_relogin::MuseReloginAttempt, String> {
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let (alias, email, proxy_url, proxy_hint, account_totp_secret) = {
+      let locked = self.inner.lock().await;
+      let acc = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id.is_muse() && a.uuid == uuid)
+        .ok_or_else(|| "未找到对应的 Muse 账号".to_string())?;
+      let email = acc
+        .account_email
+        .as_deref()
+        .and_then(crate::storage::normalize_account_email)
+        .or_else(|| crate::storage::normalize_account_email(&acc.alias))
+        .ok_or_else(|| format!("账号「{}」未绑定邮箱，无法自动取验证码重登", acc.alias))?;
+      let proxy_url = Self::resolve_account_effective_proxy(&locked.store, acc)
+        .ok()
+        .flatten()
+        .and_then(|u| crate::proxy_bridge::resolve_local_http_proxy(&u).ok().or(Some(u)));
+      let proxy_hint = acc
+        .proxy_pool_node_id
+        .clone()
+        .or_else(|| acc.proxy_url.clone())
+        .unwrap_or_default();
+      let account_totp_secret = acc
+        .totp_secret
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+      (acc.alias.clone(), email, proxy_url, proxy_hint, account_totp_secret)
+    };
+
+    let mgr = crate::muse_auto_relogin::MuseAutoReloginManager::global();
+    let mut cfg = mgr.try_begin(&uuid, manual)?;
+    if let Some(secret) = account_totp_secret {
+      cfg
+        .totp_secrets
+        .insert(email.trim().to_ascii_lowercase(), secret.clone());
+      cfg
+        .totp_secrets
+        .insert(uuid.trim().to_ascii_lowercase(), secret);
+    }
+    let _in_flight_guard = mgr.in_flight_guard(uuid.clone());
+    let _permit = mgr
+      .semaphore()
+      .acquire_owned()
+      .await
+      .map_err(|_| "自动重登队列已关闭".to_string())?;
+    let started = std::time::Instant::now();
+
+    let overall_timeout = std::time::Duration::from_secs(cfg.otp_timeout_secs.saturating_add(60));
+    let res = match tokio::time::timeout(
+      overall_timeout,
+      crate::muse_auto_relogin::relogin_muse_via_protocol(
+        &uuid,
+        &email,
+        proxy_url.as_ref().map(|u| u.as_str()),
+        &proxy_hint,
+        &cfg,
+      ),
+    )
+    .await
+    {
+      Ok(r) => r,
+      Err(_) => Err((
+        "relogin_timeout".to_string(),
+        format!("自动重登总耗时超过 {}s 已强制中断", overall_timeout.as_secs()),
+      )),
+    };
+
+    let finished_at_secs = std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map(|d| d.as_secs())
+      .unwrap_or(0);
+
+    let attempt = match res {
+      Ok(cookies_json) => match self
+        .import_account_cookies(app, "muse", &uuid, &cookies_json)
+        .await
+      {
+        Ok(_) => crate::muse_auto_relogin::MuseReloginAttempt {
+          account_uuid: uuid.clone(),
+          alias,
+          email,
+          ok: true,
+          status: "ok".to_string(),
+          detail: "自动重登成功并已注入新 Cookie".to_string(),
+          finished_at_secs,
+          elapsed_ms: started.elapsed().as_millis() as u64,
+        },
+        Err(e) => crate::muse_auto_relogin::MuseReloginAttempt {
+          account_uuid: uuid.clone(),
+          alias,
+          email,
+          ok: false,
+          status: "import_cookie_failed".to_string(),
+          detail: e,
+          finished_at_secs,
+          elapsed_ms: started.elapsed().as_millis() as u64,
+        },
+      },
+      Err((status, detail)) => crate::muse_auto_relogin::MuseReloginAttempt {
+        account_uuid: uuid.clone(),
+        alias,
+        email,
+        ok: false,
+        status,
+        detail,
+        finished_at_secs,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+      },
+    };
+
+    mgr.finish(attempt.clone());
+    Ok(attempt)
+  }
+
+  pub async fn test_muse_mail_connection(
+    &self,
+    cfg: Option<crate::muse_auto_relogin::MuseAutoReloginConfig>,
+  ) -> crate::muse_auto_relogin::MuseMailTestResult {
+    let effective = cfg.unwrap_or_else(|| {
+      crate::muse_auto_relogin::MuseAutoReloginManager::global().get_config()
+    });
+    crate::muse_auto_relogin::test_mail_connection(&effective).await
+  }
+
+  pub async fn relogin_all_expired_muse_accounts(
+    self: &Arc<Self>,
+    app: &AppHandle,
+  ) -> Result<usize, String> {
+    let cfg = crate::muse_auto_relogin::MuseAutoReloginManager::global().get_config();
+    if !cfg.has_mail_credentials() {
+      return Err("未配置邮局取码凭据（请先保存管理员账号/Token/SSH 配置）".to_string());
+    }
+    let expired_uuids: Vec<String> = {
+      let locked = self.inner.lock().await;
+      locked
+        .store
+        .accounts
+        .iter()
+        .filter(|a| {
+          a.provider_id.is_muse()
+            && matches!(a.auth_state, AuthState::LoggedOut | AuthState::Unknown)
+            && a
+              .account_email
+              .as_deref()
+              .and_then(crate::storage::normalize_account_email)
+              .or_else(|| crate::storage::normalize_account_email(&a.alias))
+              .is_some()
+        })
+        .map(|a| a.uuid.clone())
+        .collect()
+    };
+    let count = expired_uuids.len();
+    for uuid in expired_uuids {
+      let this = Arc::clone(self);
+      let app_cloned = app.clone();
+      tauri::async_runtime::spawn(async move {
+        let _ = this.relogin_muse_account(&app_cloned, &uuid, true).await;
+      });
+    }
+    Ok(count)
+  }
+
+  pub async fn start_muse_relay(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    topic: String,
+    participants: Vec<crate::muse_relay::RelayParticipantInput>,
+    max_rounds: u32,
+    per_turn_timeout_secs: u64,
+    attachment_paths: Vec<String>,
+  ) -> Result<crate::muse_relay::RelayRunStatus, String> {
+    crate::muse_relay::start_muse_relay(
+      app.clone(),
+      Arc::clone(self),
+      topic,
+      participants,
+      max_rounds,
+      per_turn_timeout_secs,
+      attachment_paths,
+    )
+    .await
+  }
+
+  pub fn stop_muse_relay(&self, run_id: &str) -> Result<crate::muse_relay::RelayRunStatus, String> {
+    crate::muse_relay::MuseRelayManager::global().stop(run_id)
+  }
+
+  pub fn get_muse_relay_status(
+    &self,
+    run_id: &str,
+  ) -> Result<crate::muse_relay::RelayRunStatus, String> {
+    crate::muse_relay::MuseRelayManager::global()
+      .get(run_id)
+      .ok_or_else(|| format!("未找到接力会话: {run_id}"))
+  }
+
+  pub fn list_muse_relays(&self) -> Vec<crate::muse_relay::RelayRunStatus> {
+    crate::muse_relay::MuseRelayManager::global().list()
+  }
+
+  async fn resolve_muse_proxy_and_cookie(
+    &self,
+    app: &AppHandle,
+    raw_uuid: &str,
+  ) -> Result<(AccountKey, Option<url::Url>, String), String> {
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的 Muse 账号 UUID".to_string())?;
+    let key = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid,
+    };
+    let proxy_url = {
+      let locked = self.inner.lock().await;
+      let acc = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+        .ok_or_else(|| "未找到对应的 Muse 账号".to_string())?;
+      Self::resolve_account_effective_proxy(&locked.store, acc)?
+    };
+    let cookie_header = self.read_protocol_cookie_header_for_key(app, &key).await?;
+    Ok((key, proxy_url, cookie_header))
+  }
+
+  pub async fn get_muse_network_peers(
+    &self,
+    app: &AppHandle,
+    raw_uuid: &str,
+  ) -> Result<Vec<crate::protocol_muse::MusePeerContact>, String> {
+    let (_key, proxy_url, cookie_header) =
+      self.resolve_muse_proxy_and_cookie(app, raw_uuid).await?;
+    crate::protocol_muse::fetch_muse_peers_list(proxy_url.as_ref(), &cookie_header).await
+  }
+
+  pub async fn connect_muse_network_pair(
+    &self,
+    app: &AppHandle,
+    raw_host_uuid: &str,
+    raw_peer_uuid: &str,
+  ) -> Result<serde_json::Value, String> {
+    let (host_key, host_proxy, host_cookie) =
+      self.resolve_muse_proxy_and_cookie(app, raw_host_uuid).await?;
+    let (peer_key, peer_proxy, peer_cookie) =
+      self.resolve_muse_proxy_and_cookie(app, raw_peer_uuid).await?;
+    if host_key.uuid == peer_key.uuid {
+      return Err("发起号与接收号不能是同一个 Muse 账号".to_string());
+    }
+    if crate::muse_bus::MusePeerGraph::global().is_connected(&host_key.uuid, &peer_key.uuid) {
+      return Ok(serde_json::json!({
+        "status": "already_connected",
+        "cached": true,
+        "hostUuid": host_key.uuid,
+        "peerUuid": peer_key.uuid,
+      }));
+    }
+
+    let (host_uid, peer_uid, peer_alias) = {
+      let locked = self.inner.lock().await;
+      let h = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == host_key.provider_id && a.uuid == host_key.uuid);
+      let p = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == peer_key.provider_id && a.uuid == peer_key.uuid);
+      (
+        h.and_then(|a| a.remote_user_id.clone()),
+        p.and_then(|a| a.remote_user_id.clone()),
+        p.map(|a| a.alias.clone()).unwrap_or_default(),
+      )
+    };
+
+    let pair_res = crate::protocol_muse::pair_muse_accounts_over_noise(
+      host_proxy.as_ref(),
+      &host_cookie,
+      peer_proxy.as_ref(),
+      &peer_cookie,
+      peer_uid.as_deref(),
+      &peer_alias,
+    )
+    .await?;
+
+    crate::muse_bus::MusePeerGraph::global().mark_connected(&host_key.uuid, &peer_key.uuid);
+
+    if pair_res.already_connected {
+      let matched = pair_res.matched_peer.as_ref();
+      return Ok(serde_json::json!({
+        "status": "already_connected",
+        "peerStatus": matched.map(|m| m.status.as_str()).unwrap_or("verified"),
+        "peerMuseId": matched.map(|m| m.muse_id.as_str()).unwrap_or(""),
+        "hostRemoteUserId": host_uid,
+        "peerRemoteUserId": peer_uid,
+        "peers": pair_res.peers,
+      }));
+    }
+
+    Ok(serde_json::json!({
+      "status": "paired",
+      "inviteUrl": pair_res.invite_url,
+      "inviteId": pair_res.invite_id,
+      "hostConfirmed": pair_res.host_confirmed,
+      "peerConfirmed": pair_res.peer_confirmed,
+      "acceptResult": pair_res.accept_result,
+      "hostRemoteUserId": host_uid,
+      "peerRemoteUserId": peer_uid,
+      "peers": pair_res.peers,
+    }))
+  }
+
+  async fn send_direct_and_wait_reply(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    provider_id: &str,
+    account_uuid: &str,
+    prompt: &str,
+    timeout_secs: u64,
+  ) -> Result<(String, String, String), String> {
+    let retry_delays_secs = [0u64, 3, 8];
+    let mut last_err = String::new();
+    let mut assistant_msg_id: Option<String> = None;
+
+    for delay in retry_delays_secs {
+      if delay > 0 {
+        tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+      }
+      let snap_before = self.get_snapshot().await;
+      let prev_ids: std::collections::HashSet<String> = snap_before
+        .cue_direct_chats
+        .iter()
+        .find(|c| {
+          c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == provider_id
+            && c.account_uuid == account_uuid
+        })
+        .map(|c| c.messages.iter().map(|m| m.id.clone()).collect())
+        .unwrap_or_default();
+
+      match self
+        .send_direct_message(app, provider_id, account_uuid, prompt, None)
+        .await
+      {
+        Ok(snap_after) => {
+          assistant_msg_id = snap_after
+            .cue_direct_chats
+            .iter()
+            .find(|c| {
+              c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == provider_id
+                && c.account_uuid == account_uuid
+            })
+            .and_then(|c| {
+              c.messages
+                .iter()
+                .rev()
+                .find(|m| m.role != "user" && !prev_ids.contains(&m.id))
+                .or_else(|| c.messages.iter().rev().find(|m| m.role != "user"))
+                .map(|m| m.id.clone())
+            });
+          if assistant_msg_id.is_some() {
+            break;
+          }
+          last_err = "未找到对应的回复消息记录".to_string();
+        }
+        Err(err) => {
+          let lower = err.to_ascii_lowercase();
+          let transient = lower.contains("429")
+            || lower.contains("503")
+            || lower.contains("too many requests")
+            || lower.contains("noise")
+            || lower.contains("timeout")
+            || lower.contains("连接失败");
+          last_err = err;
+          if !transient {
+            break;
+          }
+        }
+      }
+    }
+
+    let Some(msg_id) = assistant_msg_id else {
+      return Err(if last_err.is_empty() {
+        "发送失败".to_string()
+      } else {
+        last_err
+      });
+    };
+
+    let deadline =
+      tokio::time::Instant::now() + std::time::Duration::from_secs(timeout_secs.clamp(15, 300));
+    loop {
+      let cur_snap = self.get_snapshot().await;
+      if let Some(m) = cur_snap
+        .cue_direct_chats
+        .iter()
+        .find(|c| {
+          c.provider_id.as_ref().map(|p| p.as_str()).unwrap_or("cue") == provider_id
+            && c.account_uuid == account_uuid
+        })
+        .and_then(|c| c.messages.iter().find(|m| m.id == msg_id))
+      {
+        if !matches!(
+          m.status,
+          crate::storage::GroupReplyStatus::Queued
+            | crate::storage::GroupReplyStatus::Sending
+            | crate::storage::GroupReplyStatus::Streaming
+        ) {
+          let status_str = match m.status {
+            crate::storage::GroupReplyStatus::Done => "done",
+            crate::storage::GroupReplyStatus::Error => "error",
+            crate::storage::GroupReplyStatus::NeedsAuth => "needs_auth",
+            crate::storage::GroupReplyStatus::WaitingApproval => "waiting_approval",
+            _ => "other",
+          };
+          if status_str == "done" {
+            return Ok((m.content.clone(), status_str.to_string(), msg_id));
+          }
+          return Err(
+            m.error
+              .clone()
+              .filter(|s| !s.trim().is_empty())
+              .unwrap_or_else(|| format!("回复状态异常: {status_str}")),
+          );
+        }
+      }
+      if tokio::time::Instant::now() >= deadline {
+        return Err("等待 Muse 回复超时".to_string());
+      }
+      tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+    }
+  }
+
+  pub async fn send_muse_network_message(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_host_uuid: &str,
+    raw_peer_identifier: &str,
+    task: &str,
+    mode: &str,
+  ) -> Result<serde_json::Value, String> {
+    let clean_task = task.trim();
+    if clean_task.is_empty() {
+      return Err("沟通任务内容不能为空".to_string());
+    }
+    let host_uuid =
+      normalize_uuid(raw_host_uuid).ok_or_else(|| "无效的发起 Muse 账号 UUID".to_string())?;
+    let peer_ident = raw_peer_identifier.trim();
+    if peer_ident.is_empty() {
+      return Err("目标 Muse 标识不能为空".to_string());
+    }
+
+    let snap = self.get_snapshot().await;
+    let host_acc = snap
+      .accounts
+      .iter()
+      .find(|a| a.provider_id.is_muse() && a.uuid == host_uuid)
+      .cloned()
+      .ok_or_else(|| "未找到发起 Muse 账号".to_string())?;
+
+    let peer_norm_uuid = normalize_uuid(peer_ident);
+    let peer_acc_opt = snap
+      .accounts
+      .iter()
+      .find(|a| {
+        a.provider_id.is_muse()
+          && (peer_norm_uuid.as_deref() == Some(a.uuid.as_str())
+            || a.remote_user_id
+              .as_deref()
+              .map(str::trim)
+              .is_some_and(|u| u == peer_ident)
+            || a.alias.trim().eq_ignore_ascii_case(peer_ident)
+            || a.account_email
+              .as_deref()
+              .map(str::trim)
+              .is_some_and(|e| e.eq_ignore_ascii_case(peer_ident)))
+      })
+      .cloned();
+
+    let clean_mode = mode.trim();
+    let peer_is_local_auth = peer_acc_opt
+      .as_ref()
+      .is_some_and(|a| a.auth_state != AuthState::LoggedOut);
+
+    if clean_mode == "protocol_relay" {
+      let peer_acc = peer_acc_opt.ok_or_else(|| {
+        format!("纯协议直通模式要求目标账号「{peer_ident}」在本地已添加")
+      })?;
+      if peer_acc.auth_state == AuthState::LoggedOut {
+        return Err(format!("目标账号「{}」未登录，无法协议直通", peer_acc.alias));
+      }
+      let host_uid_tag = host_acc
+        .remote_user_id
+        .as_deref()
+        .map(|u| format!(" / user_id: {u}"))
+        .unwrap_or_default();
+      let relay_prompt = format!(
+        "【Muse 协同请求 · 来自「{}」{}】\n\n{}",
+        host_acc.alias, host_uid_tag, clean_task
+      );
+      let (reply, status, msg_id) = self
+        .send_direct_and_wait_reply(app, "muse", &peer_acc.uuid, &relay_prompt, 120)
+        .await?;
+      return Ok(serde_json::json!({
+        "channelUsed": "protocol_relay",
+        "fallbackUsed": false,
+        "status": status,
+        "messageId": msg_id,
+        "hostAccountUuid": host_acc.uuid,
+        "peerAccountUuid": peer_acc.uuid,
+        "peerRemoteUserId": peer_acc.remote_user_id,
+        "reply": reply,
+      }));
+    }
+
+    if clean_mode != "official_only" {
+      if let Some(ref peer_acc) = peer_acc_opt {
+        if host_acc.auth_state != AuthState::LoggedOut && peer_acc.auth_state != AuthState::LoggedOut
+        {
+          let _ = self
+            .connect_muse_network_pair(app, &host_acc.uuid, &peer_acc.uuid)
+            .await;
+        }
+      }
+    }
+
+    let peer_hint = match peer_acc_opt {
+      Some(ref a) => {
+        let mut parts = vec![a.alias.clone()];
+        if let Some(email) = a.account_email.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          parts.push(format!("邮箱: {email}"));
+        }
+        if let Some(uid) = a.remote_user_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          parts.push(format!("用户ID: {uid}"));
+        }
+        parts.join("，")
+      }
+      None => peer_ident.to_string(),
+    };
+    let official_prompt = format!(
+      "请通过你的 Muse Network（官方互连）功能直接联系「{peer_hint}」的 Muse，完成以下沟通与协调任务，并向我汇报对方的回复内容与最终结论：\n\n{clean_task}"
+    );
+
+    match self
+      .send_direct_and_wait_reply(app, "muse", &host_acc.uuid, &official_prompt, 120)
+      .await
+    {
+      Ok((reply, status, msg_id)) => Ok(serde_json::json!({
+        "channelUsed": "official_muse_network",
+        "fallbackUsed": false,
+        "status": status,
+        "messageId": msg_id,
+        "hostAccountUuid": host_acc.uuid,
+        "peerAccountUuid": peer_acc_opt.as_ref().map(|a| a.uuid.clone()),
+        "peerRemoteUserId": peer_acc_opt.as_ref().and_then(|a| a.remote_user_id.clone()),
+        "reply": reply,
+      })),
+      Err(official_err) => {
+        if clean_mode == "official_only" || !peer_is_local_auth {
+          return Err(official_err);
+        }
+        let peer_acc = peer_acc_opt.unwrap();
+        let host_uid_tag = host_acc
+          .remote_user_id
+          .as_deref()
+          .map(|u| format!(" / user_id: {u}"))
+          .unwrap_or_default();
+        let fallback_prompt = format!(
+          "【Muse 协同请求（自动协议兜底）· 来自「{}」{}】\n\n{}",
+          host_acc.alias, host_uid_tag, clean_task
+        );
+        let (reply, status, msg_id) = self
+          .send_direct_and_wait_reply(app, "muse", &peer_acc.uuid, &fallback_prompt, 120)
+          .await
+          .map_err(|fb_err| {
+            format!("官方 Muse Network 失败({official_err})，协议兜底亦失败({fb_err})")
+          })?;
+        Ok(serde_json::json!({
+          "channelUsed": "protocol_fallback",
+          "fallbackUsed": true,
+          "officialError": official_err,
+          "status": status,
+          "messageId": msg_id,
+          "hostAccountUuid": host_acc.uuid,
+          "peerAccountUuid": peer_acc.uuid,
+          "peerRemoteUserId": peer_acc.remote_user_id,
+          "reply": reply,
+        }))
+      }
+    }
+  }
+
+  pub async fn ask_local_account_via_bus(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    from_uuid: &str,
+    target_ident: &str,
+    message: &str,
+    timeout_secs: u64,
+  ) -> Result<serde_json::Value, String> {
+    let snap = self.get_snapshot().await;
+    let target_trim = target_ident.trim();
+    let target_norm_uuid = normalize_uuid(target_trim);
+    let target_acc = snap
+      .accounts
+      .iter()
+      .find(|a| {
+        a.auth_state != AuthState::LoggedOut
+          && (target_norm_uuid.as_deref() == Some(a.uuid.as_str())
+            || a.remote_user_id
+              .as_deref()
+              .map(str::trim)
+              .is_some_and(|u| u == target_trim)
+            || a.alias.trim().eq_ignore_ascii_case(target_trim)
+            || a.account_email
+              .as_deref()
+              .map(str::trim)
+              .is_some_and(|e| e.eq_ignore_ascii_case(target_trim)))
+      })
+      .cloned()
+      .ok_or_else(|| format!("未找到在线目标账号「{target_trim}」"))?;
+
+    let from_label = if !from_uuid.trim().is_empty() {
+      snap
+        .accounts
+        .iter()
+        .find(|a| a.uuid == from_uuid.trim())
+        .map(|a| a.alias.clone())
+        .unwrap_or_else(|| "本机协同节点".to_string())
+    } else {
+      "本机协议总线".to_string()
+    };
+
+    let prompt = format!("【来自「{from_label}」的本机协同消息】\n\n{}", message.trim());
+    let pid = target_acc.provider_id.as_str().to_string();
+    let (reply, status, msg_id) = self
+      .send_direct_and_wait_reply(app, &pid, &target_acc.uuid, &prompt, timeout_secs)
+      .await?;
+
+    Ok(serde_json::json!({
+      "ok": true,
+      "channel": "local_protocol_bus",
+      "provider_id": pid,
+      "target_uuid": target_acc.uuid,
+      "target_alias": target_acc.alias,
+      "target_remote_user_id": target_acc.remote_user_id,
+      "status": status,
+      "message_id": msg_id,
+      "reply": reply,
+    }))
+  }
+
+  pub async fn start_muse_hub_batch_connect(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    hub_uuid: String,
+    peer_uuids: Vec<String>,
+    concurrency: Option<usize>,
+    interval_ms: Option<u64>,
+  ) -> Result<crate::muse_bus::MuseHubBatchStatus, String> {
+    crate::muse_bus::MuseHubBatchManager::global()
+      .start_hub_batch(
+        app.clone(),
+        Arc::clone(self),
+        hub_uuid,
+        peer_uuids,
+        concurrency.unwrap_or(2),
+        interval_ms.unwrap_or(1500),
+      )
+      .await
+  }
+
+  pub fn stop_muse_hub_batch_connect(&self) -> crate::muse_bus::MuseHubBatchStatus {
+    crate::muse_bus::MuseHubBatchManager::global().request_stop()
+  }
+
+  pub fn get_muse_hub_batch_status(&self) -> crate::muse_bus::MuseHubBatchStatus {
+    crate::muse_bus::MuseHubBatchManager::global().status()
+  }
+
+  pub fn get_muse_local_bus_info(&self) -> crate::muse_bus::MuseBusInfo {
+    crate::muse_bus::MuseLocalBus::global().info()
+  }
+
+  async fn load_or_generate_muse_topology(
+    &self,
+    force_regenerate: bool,
+    group_size_opt: Option<usize>,
+    l0_count_opt: Option<usize>,
+  ) -> Result<(serde_json::Value, std::path::PathBuf, &'static str), String> {
+    let (generic_path, legacy_path, muse_accounts) = {
+      let locked = self.inner.lock().await;
+      let dir = locked.app_data_dir.clone();
+      let accs: Vec<AccountRecord> = locked
+        .store
+        .accounts
+        .iter()
+        .filter(|a| a.provider_id.is_muse() && a.auth_state != AuthState::LoggedOut)
+        .cloned()
+        .collect();
+      (
+        dir.join("muse-network-topology.json"),
+        dir.join("muse-network-topology-123.json"),
+        accs,
+      )
+    };
+
+    if !force_regenerate {
+      for (path, src) in [(&generic_path, "custom_generic"), (&legacy_path, "custom_123")] {
+        if path.exists() {
+          if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+              if val.get("edges").and_then(|v| v.as_array()).is_some()
+                && val.get("groups").and_then(|v| v.as_array()).is_some()
+              {
+                return Ok((val, path.clone(), src));
+              }
+            }
+          }
+        }
+      }
+    }
+
+    let n = muse_accounts.len();
+    if n < 2 {
+      return Err("至少需要 2 个已登录的 Muse 账号才能生成星型网络拓扑".to_string());
+    }
+
+    // Dynamic L0 count: <20 => 1, 20..=60 => 2, >60 => 3 (overridable)
+    let default_l0 = if n < 20 {
+      1
+    } else if n <= 60 {
+      2
+    } else {
+      3
+    };
+    let l0_count = l0_count_opt
+      .unwrap_or(default_l0)
+      .clamp(1, 3)
+      .min(n.saturating_sub(1).max(1));
+    let group_size = group_size_opt.unwrap_or(12).clamp(4, 20);
+
+    // Prefer accounts with lower used quota_percent for L0 & L1 leadership roles
+    let mut ranked = muse_accounts;
+    ranked.sort_by_key(|a| a.quota_percent.unwrap_or(50));
+
+    let l0_roles = ["主总控", "热备总控", "额度与资产调度官"];
+    let l0_accs: Vec<AccountRecord> = ranked.drain(..l0_count).collect();
+    let l0_json: Vec<serde_json::Value> = l0_accs
+      .iter()
+      .enumerate()
+      .map(|(i, a)| {
+        serde_json::json!({
+          "code": format!("C{}", i + 1),
+          "role": l0_roles.get(i).copied().unwrap_or("总控"),
+          "alias": a.alias,
+          "uuid": a.uuid,
+          "resetLabel": a.quota_detail.as_ref().and_then(|d| d.plan_subtext.as_deref()).unwrap_or(""),
+        })
+      })
+      .collect();
+
+    let rem_len = ranked.len();
+    let group_count = ((rem_len + group_size - 1) / group_size).max(1);
+
+    // Pick managers (1 per group) and deputies (1 per group if enough accounts)
+    let mgr_count = group_count.min(ranked.len());
+    let managers: Vec<AccountRecord> = ranked.drain(..mgr_count).collect();
+    let dep_count = mgr_count.min(ranked.len());
+    let deputies: Vec<Option<AccountRecord>> = if dep_count > 0 {
+      let mut ds: Vec<Option<AccountRecord>> = ranked.drain(..dep_count).map(Some).collect();
+      while ds.len() < mgr_count {
+        ds.push(None);
+      }
+      ds
+    } else {
+      vec![None; mgr_count]
+    };
+
+    // Sort remaining members by quota reset label so staggered teams cluster cleanly
+    ranked.sort_by(|a, b| {
+      let ra = a
+        .quota_detail
+        .as_ref()
+        .and_then(|d| d.plan_subtext.as_deref())
+        .unwrap_or("");
+      let rb = b
+        .quota_detail
+        .as_ref()
+        .and_then(|d| d.plan_subtext.as_deref())
+        .unwrap_or("");
+      ra.cmp(rb).then_with(|| a.alias.cmp(&b.alias))
+    });
+
+    let mut buckets: Vec<Vec<AccountRecord>> = vec![Vec::new(); mgr_count];
+    if !ranked.is_empty() && mgr_count > 0 {
+      let per_bucket = (ranked.len() + mgr_count - 1) / mgr_count;
+      for (idx, acc) in ranked.into_iter().enumerate() {
+        let g_idx = (idx / per_bucket.max(1)).min(mgr_count - 1);
+        buckets[g_idx].push(acc);
+      }
+    }
+
+    let mut groups_json = Vec::with_capacity(mgr_count);
+    let mut edges_json = Vec::new();
+    let mut seen_edges = std::collections::HashSet::new();
+    let mut push_edge = |layer: &str, h: &AccountRecord, p: &AccountRecord| {
+      if h.uuid == p.uuid {
+        return;
+      }
+      let key = if h.uuid <= p.uuid {
+        format!("{}::{}", h.uuid, p.uuid)
+      } else {
+        format!("{}::{}", p.uuid, h.uuid)
+      };
+      if seen_edges.insert(key) {
+        edges_json.push(serde_json::json!({
+          "layer": layer,
+          "hostUuid": h.uuid,
+          "hostAlias": h.alias,
+          "peerUuid": p.uuid,
+          "peerAlias": p.alias,
+        }));
+      }
+    };
+
+    // 1. L0 ring
+    for i in 0..l0_accs.len() {
+      for j in (i + 1)..l0_accs.len() {
+        push_edge("L0-总控环", &l0_accs[i], &l0_accs[j]);
+      }
+    }
+
+    // 2. L0 -> L1 dual uplink + intra-group star
+    for i in 0..mgr_count {
+      let gid = format!("{:02}", i + 1);
+      let gname = format!("业务小组 {}", gid);
+      let mgr = &managers[i];
+      if let Some(c1) = l0_accs.first() {
+        push_edge("L0-L1主上行", c1, mgr);
+      }
+      if let Some(c2) = l0_accs.get(1) {
+        push_edge("L0-L1热备上行", c2, mgr);
+      }
+      let mesh_layer = format!("G{gid}-组内全互联");
+      let mut group_all: Vec<&AccountRecord> = Vec::with_capacity(2 + buckets[i].len());
+      group_all.push(mgr);
+      let dep_json = if let Some(ref dep) = deputies[i] {
+        group_all.push(dep);
+        serde_json::json!({
+          "alias": dep.alias,
+          "uuid": dep.uuid,
+          "resetLabel": dep.quota_detail.as_ref().and_then(|d| d.plan_subtext.as_deref()).unwrap_or(""),
+        })
+      } else {
+        serde_json::Value::Null
+      };
+      let members_json: Vec<serde_json::Value> = buckets[i]
+        .iter()
+        .map(|m| {
+          group_all.push(m);
+          serde_json::json!({
+            "alias": m.alias,
+            "uuid": m.uuid,
+            "role": "组员",
+            "resetLabel": m.quota_detail.as_ref().and_then(|d| d.plan_subtext.as_deref()).unwrap_or(""),
+          })
+        })
+        .collect();
+      // Intra-group full mesh: every pair in the same team connects directly (1-hop)
+      for a in 0..group_all.len() {
+        for b in (a + 1)..group_all.len() {
+          push_edge(&mesh_layer, group_all[a], group_all[b]);
+        }
+      }
+      groups_json.push(serde_json::json!({
+        "id": gid,
+        "name": gname,
+        "manager": {
+          "alias": mgr.alias,
+          "uuid": mgr.uuid,
+          "resetLabel": mgr.quota_detail.as_ref().and_then(|d| d.plan_subtext.as_deref()).unwrap_or(""),
+        },
+        "deputy": dep_json,
+        "members": members_json,
+      }));
+    }
+
+    // 3. L1 manager ring + L2 deputy escape edges
+    if mgr_count >= 2 {
+      for i in 0..mgr_count {
+        let next = (i + 1) % mgr_count;
+        push_edge("L1-主管环", &managers[i], &managers[next]);
+        if let Some(ref dep) = deputies[i] {
+          push_edge("L2-副主管逃生边", dep, &managers[next]);
+        }
+      }
+    }
+
+    let topo = serde_json::json!({
+      "version": 2,
+      "generatedAutomatically": true,
+      "totalAccounts": n,
+      "totalEdges": edges_json.len(),
+      "l0": l0_json,
+      "groups": groups_json,
+      "edges": edges_json,
+    });
+
+    if let Ok(pretty) = serde_json::to_string_pretty(&topo) {
+      let _ = std::fs::write(&generic_path, pretty);
+    }
+
+    Ok((topo, generic_path, "auto_generated"))
+  }
+
+  pub async fn generate_muse_star_topology(
+    &self,
+    force_regenerate: Option<bool>,
+    group_size: Option<usize>,
+    l0_count: Option<usize>,
+  ) -> Result<serde_json::Value, String> {
+    let (val, path, source) = self
+      .load_or_generate_muse_topology(
+        force_regenerate.unwrap_or(false),
+        group_size,
+        l0_count,
+      )
+      .await?;
+    let total_accounts = val
+      .get("totalAccounts")
+      .and_then(|v| v.as_u64())
+      .unwrap_or(0);
+    let l0_len = val
+      .get("l0")
+      .and_then(|v| v.as_array())
+      .map(|a| a.len())
+      .unwrap_or(0);
+    let groups_len = val
+      .get("groups")
+      .and_then(|v| v.as_array())
+      .map(|a| a.len())
+      .unwrap_or(0);
+    let edges_len = val
+      .get("edges")
+      .and_then(|v| v.as_array())
+      .map(|a| a.len())
+      .unwrap_or(0);
+    Ok(serde_json::json!({
+      "source": source,
+      "path": path.to_string_lossy().to_string(),
+      "totalAccounts": total_accounts,
+      "l0Count": l0_len,
+      "groupCount": groups_len,
+      "totalEdges": edges_len,
+    }))
+  }
+
+  pub async fn get_muse_star_topology(&self) -> Result<serde_json::Value, String> {
+    let (mut val, path, source) = self
+      .load_or_generate_muse_topology(false, None, None)
+      .await?;
+    if let Some(obj) = val.as_object_mut() {
+      obj.insert(
+        "path".to_string(),
+        serde_json::Value::String(path.display().to_string()),
+      );
+      obj.insert(
+        "source".to_string(),
+        serde_json::Value::String(source.to_string()),
+      );
+    }
+    Ok(val)
+  }
+
+  pub async fn start_muse_topology_file_connect(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    concurrency: Option<usize>,
+    interval_ms: Option<u64>,
+  ) -> Result<crate::muse_bus::MuseHubBatchStatus, String> {
+    let (val, _path, _source) = self
+      .load_or_generate_muse_topology(false, None, None)
+      .await?;
+    let edges_val = val
+      .get("edges")
+      .cloned()
+      .ok_or_else(|| "拓扑配置文件缺少 edges 字段".to_string())?;
+    let edges: Vec<crate::muse_bus::MuseTopologyEdge> = serde_json::from_value(edges_val)
+      .map_err(|e| format!("解析拓扑边列表失败: {e}"))?;
+    crate::muse_bus::MuseHubBatchManager::global()
+      .start_topology_batch(
+        app.clone(),
+        Arc::clone(self),
+        edges,
+        concurrency.unwrap_or(2),
+        interval_ms.unwrap_or(1500),
+      )
+      .await
+  }
+
+  pub async fn sync_muse_topology_groups(
+    self: &Arc<Self>,
+    app: &AppHandle,
+  ) -> Result<serde_json::Value, String> {
+    let (val, _path, _source) = self
+      .load_or_generate_muse_topology(false, None, None)
+      .await?;
+
+    let l0_arr = val
+      .get("l0")
+      .and_then(|v| v.as_array())
+      .ok_or_else(|| "拓扑配置缺少 l0 字段".to_string())?;
+    let groups_arr = val
+      .get("groups")
+      .and_then(|v| v.as_array())
+      .ok_or_else(|| "拓扑配置缺少 groups 字段".to_string())?;
+
+    let mk_key = |uuid: &str| AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid: uuid.trim().to_string(),
+    };
+    let mk_role = |uuid: &str, role: String| crate::storage::GroupMemberRole {
+      member: mk_key(uuid),
+      role,
+      cue_agent_uid: None,
+      work_note: String::new(),
+      work_note_updated_at_ms: 0,
+      muse_session_mode: None,
+    };
+
+    struct DesiredGroup {
+      name: String,
+      members: Vec<AccountKey>,
+      commander: Option<AccountKey>,
+      roles: Vec<crate::storage::GroupMemberRole>,
+      shared_context: String,
+    }
+
+    let mut desired: Vec<DesiredGroup> = Vec::new();
+    let mut account_tags: std::collections::HashMap<String, String> =
+      std::collections::HashMap::new();
+
+    let total_accounts = val
+      .get("totalAccounts")
+      .and_then(|v| v.as_u64())
+      .unwrap_or(0);
+    let group_count = groups_arr.len();
+    let l0_aliases: Vec<String> = l0_arr
+      .iter()
+      .filter_map(|item| item.get("alias").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(ToString::to_string))
+      .collect();
+    let l0_summary = if l0_aliases.is_empty() {
+      "总控环".to_string()
+    } else {
+      l0_aliases.join("/")
+    };
+
+    // 1. L0 总控环
+    let mut l0_members = Vec::new();
+    let mut l0_roles = Vec::new();
+    let mut c1_key: Option<AccountKey> = None;
+    for item in l0_arr {
+      let uuid = item.get("uuid").and_then(|v| v.as_str()).unwrap_or("").trim();
+      if uuid.is_empty() {
+        continue;
+      }
+      let code = item.get("code").and_then(|v| v.as_str()).unwrap_or("");
+      let role = item.get("role").and_then(|v| v.as_str()).unwrap_or("总控");
+      let key = mk_key(uuid);
+      if code == "C1" || c1_key.is_none() {
+        if code == "C1" {
+          c1_key = Some(key.clone());
+        } else if c1_key.is_none() {
+          c1_key = Some(key.clone());
+        }
+      }
+      l0_members.push(key);
+      l0_roles.push(mk_role(uuid, format!("{code} · {role}")));
+      account_tags.insert(uuid.to_string(), "L0-总控环".to_string());
+    }
+    desired.push(DesiredGroup {
+      name: "星网·L0总控环".to_string(),
+      members: l0_members.clone(),
+      commander: c1_key.clone(),
+      roles: l0_roles.clone(),
+      shared_context: format!(
+        "{total_accounts}人星型网络顶层总控环（{l0_summary}）。负责顶层任务拆解、跨组协调与异常接管。"
+      ),
+    });
+
+    // 2. L1 主管指挥部 (3位总控 + 10位主管 = 13人)
+    let mut l1_members = l0_members.clone();
+    let mut l1_roles = l0_roles.clone();
+    for g in groups_arr {
+      let gid = g.get("id").and_then(|v| v.as_str()).unwrap_or("");
+      let gname = g.get("name").and_then(|v| v.as_str()).unwrap_or("");
+      if let Some(mgr_u) = g
+        .get("manager")
+        .and_then(|m| m.get("uuid"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      {
+        l1_members.push(mk_key(mgr_u));
+        l1_roles.push(mk_role(mgr_u, format!("{gid}组主管 · {gname}")));
+      }
+    }
+    desired.push(DesiredGroup {
+      name: "星网·L1主管指挥部".to_string(),
+      members: l1_members,
+      commander: c1_key,
+      roles: l1_roles,
+      shared_context: format!(
+        "{total_accounts}人星型网络中枢指挥群（L0总控环 + {group_count}个业务组主管）。用于顶层一键派发跨组任务、同步各组额度/进度与结果汇总。"
+      ),
+    });
+
+    // 3. 10 个业务小组群（每组 12 人：主管 + 副主管 + 10 组员）
+    for g in groups_arr {
+      let gid = g.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+      let raw_name = g.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+      let short_name = raw_name
+        .replace(" / ", "")
+        .replace(" · ", "")
+        .replace(' ', "");
+      let group_title = format!("星网·{gid} {short_name}");
+      let account_tag = format!("{gid}-{short_name}");
+
+      let mut members = Vec::new();
+      let mut roles = Vec::new();
+      let mut commander = None;
+      let mut mgr_alias = String::new();
+      let mut dep_alias = String::new();
+
+      if let Some(mgr) = g.get("manager") {
+        let u = mgr.get("uuid").and_then(|v| v.as_str()).unwrap_or("").trim();
+        mgr_alias = mgr.get("alias").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if !u.is_empty() {
+          let k = mk_key(u);
+          commander = Some(k.clone());
+          members.push(k);
+          roles.push(mk_role(u, format!("主管（Hub）· {raw_name}")));
+          account_tags.insert(u.to_string(), account_tag.clone());
+        }
+      }
+      if let Some(dep) = g.get("deputy") {
+        let u = dep.get("uuid").and_then(|v| v.as_str()).unwrap_or("").trim();
+        dep_alias = dep.get("alias").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if !u.is_empty() {
+          members.push(mk_key(u));
+          roles.push(mk_role(u, "副主管（热备/逃生位）".to_string()));
+          account_tags.insert(u.to_string(), account_tag.clone());
+        }
+      }
+      if let Some(m_arr) = g.get("members").and_then(|v| v.as_array()) {
+        for m in m_arr {
+          let u = m.get("uuid").and_then(|v| v.as_str()).unwrap_or("").trim();
+          let role = m.get("role").and_then(|v| v.as_str()).unwrap_or("组员");
+          if !u.is_empty() {
+            members.push(mk_key(u));
+            roles.push(mk_role(u, role.to_string()));
+            account_tags.insert(u.to_string(), account_tag.clone());
+          }
+        }
+      }
+
+      desired.push(DesiredGroup {
+        name: group_title,
+        members,
+        commander,
+        roles,
+        shared_context: format!(
+          "{total_accounts}人星型网络【{gid} · {raw_name}】专属工作群。主管：{mgr_alias}（对接总控 {l0_summary}）；副主管：{dep_alias}（主管异常时顶替并具备跨组逃生边）。组内成员均已通过 Muse Network 两两全互联直连，可直接 1 跳对话；跨组协作经由主管/总控星型路由。"
+        ),
+      });
+    }
+
+    let mut created = 0usize;
+    let mut updated = 0usize;
+    let mut tagged_accounts = 0usize;
+    let mut group_names = Vec::new();
+
+    {
+      let mut locked = self.inner.lock().await;
+      let existing_muse_uuids: std::collections::HashSet<String> = locked
+        .store
+        .accounts
+        .iter()
+        .filter(|a| a.provider_id.is_muse())
+        .map(|a| a.uuid.clone())
+        .collect();
+
+      // Tag all 123 Muse accounts with their team group_name
+      for acc in &mut locked.store.accounts {
+        if acc.provider_id.is_muse() {
+          if let Some(tag) = account_tags.get(&acc.uuid) {
+            if acc.group_name.as_deref() != Some(tag.as_str()) {
+              acc.group_name = Some(tag.clone());
+              tagged_accounts += 1;
+            }
+          }
+        }
+      }
+
+      for dg in desired {
+        let valid_members: Vec<AccountKey> = dg
+          .members
+          .into_iter()
+          .filter(|k| existing_muse_uuids.contains(&k.uuid))
+          .collect();
+        if valid_members.is_empty() {
+          continue;
+        }
+        let valid_roles: Vec<crate::storage::GroupMemberRole> = dg
+          .roles
+          .into_iter()
+          .filter(|r| existing_muse_uuids.contains(&r.member.uuid))
+          .collect();
+        let valid_commander = dg
+          .commander
+          .filter(|k| existing_muse_uuids.contains(&k.uuid));
+
+        group_names.push(dg.name.clone());
+
+        if let Some(existing) = locked
+          .store
+          .group_chats
+          .iter_mut()
+          .find(|g| g.name == dg.name)
+        {
+          existing.members = valid_members;
+          existing.commander = valid_commander;
+          existing.member_roles = valid_roles;
+          existing.shared_context = dg.shared_context;
+          updated += 1;
+        } else {
+          locked.store.group_chats.push(crate::storage::GroupChatRecord {
+            id: Uuid::new_v4().hyphenated().to_string(),
+            name: dg.name,
+            members: valid_members,
+            created_at_ms: now_ms(),
+            messages: Vec::new(),
+            shared_context: dg.shared_context,
+            shared_skills: Vec::new(),
+            member_roles: valid_roles,
+            workflow_mode: crate::storage::GroupWorkflowMode::Parallel,
+            max_relay_hops: 2,
+            commander: valid_commander,
+            thread_bindings: Vec::new(),
+            cross_member_context: true,
+            allow_relay_return: true,
+            max_revisits_per_member: 3,
+            task_cards: Vec::new(),
+            relay_templates: Vec::new(),
+            automation: Default::default(),
+            muse_session_mode: None,
+          });
+          created += 1;
+        }
+      }
+
+      locked.persist_metadata()?;
+      self.mark_store_dirty();
+    }
+
+    let snap = self.get_snapshot().await;
+    self.emit_snapshot(app, &snap);
+
+    Ok(serde_json::json!({
+      "created": created,
+      "updated": updated,
+      "totalGroups": group_names.len(),
+      "taggedAccounts": tagged_accounts,
+      "groupNames": group_names,
+    }))
+  }
+
+  pub async fn assign_muse_topology_proxies(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    yaml_path: Option<String>,
+    pool_id: Option<String>,
+    pool_name: Option<String>,
+  ) -> Result<serde_json::Value, String> {
+    let (topo, _path, _source) = self
+      .load_or_generate_muse_topology(false, None, None)
+      .await?;
+    let l0_arr = topo
+      .get("l0")
+      .and_then(|v| v.as_array())
+      .cloned()
+      .unwrap_or_default();
+    let groups_arr = topo
+      .get("groups")
+      .and_then(|v| v.as_array())
+      .cloned()
+      .unwrap_or_default();
+
+    let clean_yaml = yaml_path
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(ToString::to_string);
+
+    let parsed_nodes = if let Some(ref yp) = clean_yaml {
+      let raw = std::fs::read_to_string(yp)
+        .map_err(|e| format!("读取代理配置文件 {yp} 失败: {e}"))?;
+      let nodes = crate::singbox_sidecar::parse_subscription_content(&raw)?;
+      if nodes.is_empty() {
+        return Err(format!("代理配置文件 {yp} 中未解析出可用节点"));
+      }
+      Some(nodes)
+    } else {
+      None
+    };
+
+    let (target_pool_id, target_pool_name, all_nodes) = {
+      let mut locked = self.inner.lock().await;
+      if let Some(nodes) = parsed_nodes {
+        let pname = pool_name
+          .as_deref()
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+          .unwrap_or("星网专属代理池")
+          .to_string();
+        let ts = now_ms();
+        let pid = if let Some(existing) = locked
+          .store
+          .proxy_pools
+          .iter_mut()
+          .find(|p| p.name == pname)
+        {
+          existing.subscription_nodes = nodes.clone();
+          existing.subscription_updated_at_ms = Some(ts);
+          existing.bypass_tun = true;
+          existing.dynamic_rotating = false;
+          existing.updated_at_ms = ts;
+          existing.id.clone()
+        } else {
+          let new_id = Uuid::new_v4().hyphenated().to_string();
+          locked.store.proxy_pools.push(crate::storage::ProxyPool {
+            id: new_id.clone(),
+            name: pname.clone(),
+            proxies: Vec::new(),
+            timezone: None,
+            subscription_url: None,
+            node_filter: None,
+            subscription_nodes: nodes.clone(),
+            subscription_updated_at_ms: Some(ts),
+            bypass_tun: true,
+            dynamic_rotating: false,
+            updated_at_ms: ts,
+          });
+          new_id
+        };
+        (pid, pname, nodes)
+      } else {
+        let pool = if let Some(ref pid) = pool_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+          locked
+            .store
+            .proxy_pools
+            .iter()
+            .find(|p| p.id == *pid)
+            .cloned()
+        } else {
+          locked
+            .store
+            .proxy_pools
+            .iter()
+            .find(|p| !p.subscription_nodes.is_empty())
+            .cloned()
+        }
+        .ok_or_else(|| "未找到可用代理池，请填写 Clash YAML 路径或先添加代理池".to_string())?;
+        if pool.subscription_nodes.is_empty() {
+          return Err(format!("代理池「{}」暂无可用节点", pool.name));
+        }
+        (pool.id, pool.name, pool.subscription_nodes)
+      }
+    };
+
+    // Deduplicate nodes by server host so each group gets a distinct egress server
+    let mut unique_nodes = Vec::new();
+    let mut seen_servers = std::collections::HashSet::new();
+    for node in &all_nodes {
+      let srv = node.server.trim().to_ascii_lowercase();
+      if !srv.is_empty() && seen_servers.insert(srv) {
+        unique_nodes.push(node.clone());
+      }
+    }
+    if unique_nodes.is_empty() {
+      unique_nodes = all_nodes.clone();
+    }
+
+    // Pick L0 node (prefer non-relay / Osaka / first unique node) and separate remaining for teams
+    let l0_idx = unique_nodes
+      .iter()
+      .position(|n| !n.name.contains("春川"))
+      .unwrap_or(0);
+    let l0_node = unique_nodes[l0_idx].clone();
+    let team_nodes: Vec<crate::storage::SubscriptionNode> = unique_nodes
+      .iter()
+      .enumerate()
+      .filter(|(i, _)| *i != l0_idx)
+      .map(|(_, n)| n.clone())
+      .collect();
+    let effective_team_nodes = if team_nodes.is_empty() {
+      vec![l0_node.clone()]
+    } else {
+      team_nodes
+    };
+
+    // Build uuid -> (node_id, node_name) assignment map + human-readable group summary
+    let mut uuid_to_node: std::collections::HashMap<String, (String, String)> =
+      std::collections::HashMap::new();
+    let mut mapping_summary = Vec::new();
+
+    let mut l0_count = 0usize;
+    for item in &l0_arr {
+      if let Some(u) = item
+        .get("uuid")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      {
+        uuid_to_node.insert(u.to_string(), (l0_node.id.clone(), l0_node.name.clone()));
+        l0_count += 1;
+      }
+    }
+    mapping_summary.push(serde_json::json!({
+      "group": "L0 总控环",
+      "accountCount": l0_count,
+      "nodeName": l0_node.name,
+      "server": l0_node.server,
+    }));
+
+    for (idx, g) in groups_arr.iter().enumerate() {
+      let node = &effective_team_nodes[idx % effective_team_nodes.len()];
+      let gid = g.get("id").and_then(|v| v.as_str()).unwrap_or("");
+      let gname = g.get("name").and_then(|v| v.as_str()).unwrap_or("");
+      let mut cnt = 0usize;
+
+      for field in ["manager", "deputy"] {
+        if let Some(u) = g
+          .get(field)
+          .and_then(|m| m.get("uuid"))
+          .and_then(|v| v.as_str())
+          .map(str::trim)
+          .filter(|s| !s.is_empty())
+        {
+          uuid_to_node.insert(u.to_string(), (node.id.clone(), node.name.clone()));
+          cnt += 1;
+        }
+      }
+      if let Some(members) = g.get("members").and_then(|v| v.as_array()) {
+        for m in members {
+          if let Some(u) = m
+            .get("uuid")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+          {
+            uuid_to_node.insert(u.to_string(), (node.id.clone(), node.name.clone()));
+            cnt += 1;
+          }
+        }
+      }
+      mapping_summary.push(serde_json::json!({
+        "group": format!("{gid} · {gname}"),
+        "accountCount": cnt,
+        "nodeName": node.name,
+        "server": node.server,
+      }));
+    }
+
+    let mut assigned_accounts = 0usize;
+    {
+      let mut locked = self.inner.lock().await;
+      for acc in &mut locked.store.accounts {
+        if acc.provider_id.is_muse() {
+          if let Some((nid, _nname)) = uuid_to_node.get(&acc.uuid) {
+            acc.proxy_pool_id = Some(target_pool_id.clone());
+            acc.proxy_pool_node_id = Some(nid.clone());
+            acc.proxy_url = None;
+            acc.proxy_via_relay = false;
+            acc.proxy_relay_url = None;
+            acc.proxy_skip_system_proxy = false;
+            assigned_accounts += 1;
+          }
+        }
+      }
+      locked.persist_metadata()?;
+      self.mark_store_dirty();
+    }
+
+    let _ = self.sync_singbox_runtime(app).await;
+    let snap = self.get_snapshot().await;
+    self.emit_snapshot(app, &snap);
+
+    Ok(serde_json::json!({
+      "poolId": target_pool_id,
+      "poolName": target_pool_name,
+      "totalNodes": all_nodes.len(),
+      "uniqueServerNodes": unique_nodes.len(),
+      "assignedAccounts": assigned_accounts,
+      "mappings": mapping_summary,
+    }))
+  }
+
+  pub fn maybe_spawn_muse_auto_relogin(self: &Arc<Self>, app: AppHandle, uuid: String) {
+    let cfg = crate::muse_auto_relogin::MuseAutoReloginManager::global().get_config();
+    if !cfg.enabled || !cfg.has_mail_credentials() {
+      return;
+    }
+    let this = Arc::clone(self);
+    tauri::async_runtime::spawn(async move {
+      let _ = this.relogin_muse_account(&app, &uuid, false).await;
+    });
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  pub async fn batch_import_accounts(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    items: Vec<BatchImportAccountItem>,
+    raw_proxy_url: Option<&str>,
+    raw_timezone: Option<&str>,
+    raw_proxy_pool_id: Option<&str>,
+    raw_proxy_pool_node_id: Option<&str>,
+    proxy_via_relay: Option<bool>,
+    raw_proxy_relay_url: Option<&str>,
+    proxy_skip_system_proxy: Option<bool>,
+  ) -> Result<BatchImportAccountsResult, String> {
+    if items.is_empty() {
+      return Err("请先提供至少 1 个待导入账号".to_string());
+    }
+    if items.len() > 100 {
+      return Err("单次批量导入最多支持 100 个账号".to_string());
+    }
+
+    let total = items.len();
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+    let mut results = Vec::with_capacity(total);
+
+    for (idx, item) in items.into_iter().enumerate() {
+      let alias = if item.alias.trim().is_empty() {
+        format!("批量导入 {}", idx + 1)
+      } else {
+        item.alias.trim().to_string()
+      };
+      let raw_ck = item.raw_cookies.trim().to_string();
+      if raw_ck.is_empty() {
+        failed += 1;
+        results.push(BatchImportAccountRowResult {
+          index: idx,
+          alias,
+          uuid: None,
+          ok: false,
+          error: Some("Cookie 内容为空".to_string()),
+        });
+        continue;
+      }
+
+      match self
+        .add_account_inner_with_relay(
+          app,
+          raw_provider,
+          &alias,
+          raw_proxy_url,
+          raw_timezone,
+          Some(&raw_ck),
+          raw_proxy_pool_id,
+          raw_proxy_pool_node_id,
+          proxy_via_relay,
+          raw_proxy_relay_url,
+          proxy_skip_system_proxy,
+          false,
+        )
+        .await
+      {
+        Ok((_, key, created_alias, _)) => {
+          succeeded += 1;
+          results.push(BatchImportAccountRowResult {
+            index: idx,
+            alias: created_alias,
+            uuid: Some(key.uuid),
+            ok: true,
+            error: None,
+          });
+        }
+        Err(err) => {
+          failed += 1;
+          results.push(BatchImportAccountRowResult {
+            index: idx,
+            alias,
+            uuid: None,
+            ok: false,
+            error: Some(err),
+          });
+        }
+      }
+    }
+
+    if succeeded > 0 {
+      crate::observability::record_feature("account.batch_import");
+    }
+    let snapshot = self.get_snapshot().await;
+    Ok(BatchImportAccountsResult {
+      total,
+      succeeded,
+      failed,
+      results,
+      snapshot,
+    })
+  }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrimWebviewCachesResult {
+  pub freed_bytes: u64,
+  pub cleaned_profiles: usize,
+  pub skipped_locked: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomProfilesDirStatus {
+  pub custom_dir: Option<String>,
+  pub effective_dir: String,
+  pub default_dir: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchImportAccountItem {
+  #[serde(default)]
+  pub alias: String,
+  pub raw_cookies: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchImportAccountRowResult {
+  pub index: usize,
+  pub alias: String,
+  pub uuid: Option<String>,
+  pub ok: bool,
+  pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchImportAccountsResult {
+  pub total: usize,
+  pub succeeded: usize,
+  pub failed: usize,
+  pub results: Vec<BatchImportAccountRowResult>,
+  pub snapshot: ManagerSnapshot,
+}
+
+fn trim_dir_contents(path: &std::path::Path, freed: &mut u64, skipped: &mut usize) -> bool {
+  let Ok(entries) = std::fs::read_dir(path) else {
+    return false;
+  };
+  let mut removed_any = false;
+  for entry in entries.flatten() {
+    let p = entry.path();
+    let Ok(meta) = entry.metadata() else {
+      continue;
+    };
+    if meta.is_dir() {
+      if trim_dir_contents(&p, freed, skipped) {
+        removed_any = true;
+      }
+      let _ = std::fs::remove_dir(&p);
+    } else if meta.is_file() {
+      let len = meta.len();
+      match std::fs::remove_file(&p) {
+        Ok(()) => {
+          *freed = freed.saturating_add(len);
+          removed_any = true;
+        }
+        Err(_) => {
+          *skipped += 1;
+        }
+      }
+    }
+  }
+  removed_any
+}
+
+fn trim_webview_caches_blocking(profiles_dir: &std::path::Path) -> Result<TrimWebviewCachesResult, String> {
+  if !profiles_dir.exists() {
+    return Ok(TrimWebviewCachesResult {
+      freed_bytes: 0,
+      cleaned_profiles: 0,
+      skipped_locked: 0,
+    });
+  }
+  let Ok(entries) = std::fs::read_dir(profiles_dir) else {
+    return Err("读取 profiles 缓存目录失败".to_string());
+  };
+
+  const CACHE_SUBDIRS: &[&str] = &[
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "DawnCache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
+    "GraphiteDawnCache",
+    "ShaderCache",
+    "GrShaderCache",
+    "blob_storage",
+    "Crashpad",
+    "BrowserMetrics",
+    "Service Worker/CacheStorage",
+    "Service Worker/ScriptCache",
+  ];
+
+  let mut freed_bytes = 0u64;
+  let mut cleaned_profiles = 0usize;
+  let mut skipped_locked = 0usize;
+
+  for entry in entries.flatten() {
+    let profile_path = entry.path();
+    if !profile_path.is_dir() {
+      continue;
+    }
+    let mut profile_cleaned = false;
+    let roots = [
+      profile_path.join("EBWebView").join("Default"),
+      profile_path.join("EBWebView"),
+      profile_path.clone(),
+    ];
+    for root in roots {
+      if !root.is_dir() {
+        continue;
+      }
+      for sub in CACHE_SUBDIRS {
+        let target = root.join(sub);
+        if target.is_dir() {
+          if trim_dir_contents(&target, &mut freed_bytes, &mut skipped_locked) {
+            profile_cleaned = true;
+          }
+          let _ = std::fs::remove_dir(&target);
+        }
+      }
+      // 清理根目录下的 BrowserMetrics-*.pma 等临时指标文件
+      if let Ok(files) = std::fs::read_dir(&root) {
+        for f in files.flatten() {
+          let fp = f.path();
+          if fp.is_file()
+            && fp
+              .extension()
+              .and_then(|e| e.to_str())
+              .is_some_and(|e| e.eq_ignore_ascii_case("pma"))
+          {
+            let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+            if std::fs::remove_file(&fp).is_ok() {
+              freed_bytes = freed_bytes.saturating_add(len);
+              profile_cleaned = true;
+            }
+          }
+        }
+      }
+    }
+    if profile_cleaned {
+      cleaned_profiles += 1;
+    }
+  }
+
+  Ok(TrimWebviewCachesResult {
+    freed_bytes,
+    cleaned_profiles,
+    skipped_locked,
+  })
+}
+
+#[cfg(test)]
+mod trim_cache_tests {
+  use super::trim_webview_caches_blocking;
+
+  #[test]
+  fn trims_static_cache_and_preserves_cookies_and_storage() {
+    let base = std::env::temp_dir().join(format!(
+      "maam-trim-cache-test-{}",
+      std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+    ));
+    let def_dir = base.join("acc-1").join("EBWebView").join("Default");
+    let cache_dir = def_dir.join("Cache");
+    let code_cache_dir = def_dir.join("Code Cache");
+    let net_dir = def_dir.join("Network");
+    let ls_dir = def_dir.join("Local Storage");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    std::fs::create_dir_all(&code_cache_dir).unwrap();
+    std::fs::create_dir_all(&net_dir).unwrap();
+    std::fs::create_dir_all(&ls_dir).unwrap();
+
+    std::fs::write(cache_dir.join("data_0"), vec![b'a'; 1024]).unwrap();
+    std::fs::write(code_cache_dir.join("wasm_0"), vec![b'b'; 2048]).unwrap();
+    std::fs::write(net_dir.join("Cookies"), b"keep-cookie").unwrap();
+    std::fs::write(ls_dir.join("000003.log"), b"keep-ls").unwrap();
+
+    let res = trim_webview_caches_blocking(&base).unwrap();
+    assert_eq!(res.freed_bytes, 3072);
+    assert_eq!(res.cleaned_profiles, 1);
+    assert_eq!(res.skipped_locked, 0);
+    assert!(!cache_dir.exists());
+    assert!(!code_cache_dir.exists());
+    assert!(net_dir.join("Cookies").exists());
+    assert!(ls_dir.join("000003.log").exists());
+
+    let _ = std::fs::remove_dir_all(&base);
   }
 }
 

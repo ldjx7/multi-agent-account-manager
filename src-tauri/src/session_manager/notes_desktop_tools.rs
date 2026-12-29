@@ -2422,7 +2422,11 @@ impl SessionManager {
       let locked = self.inner.lock().await;
       Self::resolve_member_alias_locked(&locked, member_key).unwrap_or_else(|| "助手".to_string())
     };
-    let chat_key = format!("group:{group_id}");
+    let chat_key = format!(
+      "group:{group_id}:{}:{}",
+      member_key.provider_id.as_str(),
+      member_key.uuid
+    );
     self
       .execute_chat_desktop_action_blocks(
         app,
@@ -3378,7 +3382,7 @@ impl SessionManager {
       #[cfg(not(desktop))]
       let closed = false;
 
-      let pdir = locked.app_data_dir.join("profiles").join(&uuid);
+      let pdir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&uuid);
       (active_matches, closed, pdir)
     };
 
@@ -3452,7 +3456,9 @@ impl SessionManager {
     telemetry_enabled: Option<bool>,
     raw_shortcut: &str,
     auto_approve: Option<bool>,
+    auto_approve_always: Option<bool>,
     isolate_same_proxy_keep_alive: Option<bool>,
+    keep_alive_chitchat_enabled: Option<bool>,
     shared_ip_warning_enabled: Option<bool>,
     max_warm_desktop_views: Option<u8>,
     idle_reclaim_mins: Option<u16>,
@@ -3553,6 +3559,7 @@ impl SessionManager {
       let next_prevent_sleep = prevent_sleep.unwrap_or(previous.prevent_sleep);
       let next_telemetry_enabled = telemetry_enabled.unwrap_or(previous.telemetry_enabled);
       let next_isolate = isolate_same_proxy_keep_alive.unwrap_or(previous.isolate_same_proxy_keep_alive);
+      let next_chitchat = keep_alive_chitchat_enabled.unwrap_or(previous.keep_alive_chitchat_enabled);
       let next_shared_ip_warning = shared_ip_warning_enabled.unwrap_or(previous.shared_ip_warning_enabled);
       let next_max_warm = max_warm_desktop_views
         .map(normalize_max_warm_desktop_views)
@@ -3650,7 +3657,9 @@ impl SessionManager {
         crate::storage::CURRENT_TELEMETRY_CONSENT_VERSION;
       locked.store.settings.global_shortcut = shortcut;
       locked.store.settings.auto_approve = next_auto_approve;
+      locked.store.settings.auto_approve_always = auto_approve_always.unwrap_or(previous.auto_approve_always);
       locked.store.settings.isolate_same_proxy_keep_alive = next_isolate;
+      locked.store.settings.keep_alive_chitchat_enabled = next_chitchat;
       locked.store.settings.shared_ip_warning_enabled = next_shared_ip_warning;
       locked.store.settings.max_warm_desktop_views = next_max_warm;
       locked.store.settings.idle_reclaim_mins = next_idle_reclaim;
@@ -3845,7 +3854,7 @@ impl SessionManager {
             .and_then(|m| m.get(&thread_cache_key).cloned());
 
           let outcome = if key.provider_id.is_dot() {
-            let dot_profile_dir = app_data_dir.join("profiles").join(&key.uuid);
+            let dot_profile_dir = crate::platform::resolve_profiles_dir(&app_data_dir).join(&key.uuid);
             let cookie_header = self
               .read_protocol_cookie_header_for_key(app, key)
               .await
@@ -3931,7 +3940,7 @@ impl SessionManager {
               )
               .await
             } else if key.provider_id.is_gemini() {
-              let gemini_profile_dir = app_data_dir.join("profiles").join(&key.uuid);
+              let gemini_profile_dir = crate::platform::resolve_profiles_dir(&app_data_dir).join(&key.uuid);
               crate::protocol_gemini::send_and_stream_reply(
                 &gemini_profile_dir,
                 &key.uuid,

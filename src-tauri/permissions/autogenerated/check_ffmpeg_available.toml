@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-check-ffmpeg-available"
+description = "Enables the check_ffmpeg_available command without any pre-configured scope."
+commands.allow = ["check_ffmpeg_available"]
+
+[[permission]]
+identifier = "deny-check-ffmpeg-available"
+description = "Denies the check_ffmpeg_available command without any pre-configured scope."
+commands.deny = ["check_ffmpeg_available"]

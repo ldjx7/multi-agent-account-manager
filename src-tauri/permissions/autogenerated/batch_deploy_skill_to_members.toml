@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-batch-deploy-skill-to-members"
+description = "Enables the batch_deploy_skill_to_members command without any pre-configured scope."
+commands.allow = ["batch_deploy_skill_to_members"]
+
+[[permission]]
+identifier = "deny-batch-deploy-skill-to-members"
+description = "Denies the batch_deploy_skill_to_members command without any pre-configured scope."
+commands.deny = ["batch_deploy_skill_to_members"]

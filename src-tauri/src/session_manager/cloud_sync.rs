@@ -321,7 +321,7 @@ impl SessionManager {
     let mut cookie_account_count = 0usize;
     let profiles_root = {
       let locked = self.inner.lock().await;
-      locked.app_data_dir.join("profiles")
+      crate::platform::resolve_profiles_dir(&locked.app_data_dir)
     };
 
     for acc in &accounts {
@@ -834,6 +834,20 @@ impl SessionManager {
               || incoming.auth_updated_at_ms >= existing.auth_updated_at_ms)
           {
             existing.account_email = incoming.account_email.clone();
+          }
+          if incoming.remote_user_id.is_some()
+            && (existing.remote_user_id.is_none()
+              || accept_cookie
+              || incoming.auth_updated_at_ms >= existing.auth_updated_at_ms)
+          {
+            existing.remote_user_id = incoming.remote_user_id.clone();
+          }
+          if incoming.totp_secret.is_some()
+            && (existing.totp_secret.is_none()
+              || accept_cookie
+              || incoming.auth_updated_at_ms >= existing.auth_updated_at_ms)
+          {
+            existing.totp_secret = incoming.totp_secret.clone();
           }
           let incoming_group = incoming
             .group_name
@@ -1598,7 +1612,7 @@ impl SessionManager {
                 provider_id: acc.provider_id.clone(),
                 uuid: acc.uuid.clone(),
               },
-              app_data_dir.join("profiles").join(&acc.uuid),
+              crate::platform::resolve_profiles_dir(&app_data_dir).join(&acc.uuid),
               creds.clone(),
             ));
           }
@@ -1648,7 +1662,7 @@ impl SessionManager {
         pending_cookie_writes.push((
           key,
           spec,
-          app_data_dir.join("profiles").join(&acc.uuid),
+          crate::platform::resolve_profiles_dir(&app_data_dir).join(&acc.uuid),
           merged_specs,
         ));
       }

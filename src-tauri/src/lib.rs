@@ -18,6 +18,11 @@ mod protocol_cue;
 mod protocol_dot;
 mod protocol_gemini;
 mod protocol_hark;
+mod muse_auto_relogin;
+mod muse_bus;
+mod muse_node;
+mod muse_relay;
+mod short_video_studio;
 mod protocol_muse;
 mod protocol_xiaodou;
 mod providers;
@@ -124,6 +129,359 @@ async fn add_account(
       group_name.as_deref(),
     )
     .await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn batch_import_accounts(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  provider_id: String,
+  items: Vec<crate::session_manager::BatchImportAccountItem>,
+  proxy_url: Option<String>,
+  timezone: Option<String>,
+  proxy_pool_id: Option<String>,
+  proxy_pool_node_id: Option<String>,
+  proxy_via_relay: Option<bool>,
+  proxy_relay_url: Option<String>,
+  proxy_skip_system_proxy: Option<bool>,
+) -> Result<crate::session_manager::BatchImportAccountsResult, String> {
+  mgr
+    .batch_import_accounts(
+      &app,
+      &provider_id,
+      items,
+      proxy_url.as_deref(),
+      timezone.as_deref(),
+      proxy_pool_id.as_deref(),
+      proxy_pool_node_id.as_deref(),
+      proxy_via_relay,
+      proxy_relay_url.as_deref(),
+      proxy_skip_system_proxy,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn trim_webview_caches(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<crate::session_manager::TrimWebviewCachesResult, String> {
+  mgr.trim_webview_caches().await
+}
+
+#[tauri::command]
+async fn get_custom_profiles_dir(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<crate::session_manager::CustomProfilesDirStatus, String> {
+  Ok(mgr.get_custom_profiles_dir().await)
+}
+
+#[tauri::command]
+async fn set_custom_profiles_dir(
+  mgr: State<'_, Arc<SessionManager>>,
+  custom_dir: Option<String>,
+) -> Result<crate::session_manager::CustomProfilesDirStatus, String> {
+  mgr.set_custom_profiles_dir(custom_dir.as_deref()).await
+}
+
+#[tauri::command]
+async fn start_muse_pc_node(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  account_uuid: String,
+) -> Result<crate::muse_node::MuseNodeStatus, String> {
+  mgr.start_muse_pc_node(&app, &account_uuid).await
+}
+
+#[tauri::command]
+async fn stop_muse_pc_node(
+  mgr: State<'_, Arc<SessionManager>>,
+  account_uuid: Option<String>,
+) -> Result<crate::muse_node::MuseNodeStatus, String> {
+  Ok(mgr.stop_muse_pc_node(account_uuid.as_deref()))
+}
+
+#[tauri::command]
+async fn get_muse_pc_node_status(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<crate::muse_node::MuseNodeStatus, String> {
+  Ok(mgr.get_muse_pc_node_status())
+}
+
+#[tauri::command]
+async fn list_muse_pc_nodes(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<Vec<crate::muse_node::MuseNodeStatus>, String> {
+  Ok(mgr.list_muse_pc_nodes())
+}
+
+#[tauri::command]
+async fn preview_commander_dispatch_from_last_reply(
+  mgr: State<'_, Arc<SessionManager>>,
+  group_id: String,
+) -> Result<crate::session_manager::CommanderDispatchPreview, String> {
+  mgr.preview_commander_dispatch_from_last_reply(group_id).await
+}
+
+#[tauri::command]
+async fn batch_dispatch_group_tasks(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  group_id: String,
+  items: Vec<crate::session_manager::BatchDispatchItemInput>,
+  attach_anti_collision: bool,
+  register_task_cards: bool,
+) -> Result<ManagerSnapshot, String> {
+  mgr
+    .batch_dispatch_group_tasks(&app, group_id, items, attach_anti_collision, register_task_cards)
+    .await
+}
+
+#[tauri::command]
+async fn reassign_group_task_message(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  group_id: String,
+  msg_id: String,
+  new_member: AccountKey,
+  new_instruction: Option<String>,
+) -> Result<ManagerSnapshot, String> {
+  mgr
+    .reassign_group_task_message(&app, group_id, msg_id, new_member, new_instruction)
+    .await
+}
+
+#[tauri::command]
+async fn patrol_and_nudge_group_tasks(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  group_id: String,
+  summarize_to_commander: bool,
+) -> Result<crate::session_manager::GroupPatrolReport, String> {
+  mgr
+    .patrol_and_nudge_group_tasks(&app, group_id, summarize_to_commander)
+    .await
+}
+
+#[tauri::command]
+async fn scan_local_skills() -> Result<Vec<crate::session_manager::LocalSkillEntry>, String> {
+  SessionManager::scan_local_skills()
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn batch_deploy_skill_to_members(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  group_id: String,
+  members: Vec<AccountKey>,
+  skill_name: String,
+  skill_description: String,
+  skill_content: String,
+  notify_members: bool,
+) -> Result<ManagerSnapshot, String> {
+  mgr
+    .batch_deploy_skill_to_members(
+      &app,
+      group_id,
+      members,
+      skill_name,
+      skill_description,
+      skill_content,
+      notify_members,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn list_proxy_pool_regions(
+  mgr: State<'_, Arc<SessionManager>>,
+  pool_id: String,
+) -> Result<Vec<crate::session_manager::ProxyRegionSummary>, String> {
+  mgr.list_proxy_pool_regions(pool_id).await
+}
+
+#[tauri::command]
+async fn assign_proxy_pool_by_regions(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  pool_id: String,
+  provider_id: String,
+  regions: Vec<String>,
+  only_unassigned: bool,
+  align_timezone: bool,
+) -> Result<crate::session_manager::RegionAssignResult, String> {
+  mgr
+    .assign_proxy_pool_by_regions(
+      &app,
+      pool_id,
+      provider_id,
+      regions,
+      only_unassigned,
+      align_timezone,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn align_account_timezones_from_proxies(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  provider_id: Option<String>,
+) -> Result<crate::session_manager::TimezoneAlignResult, String> {
+  mgr
+    .align_account_timezones_from_proxies(&app, provider_id)
+    .await
+}
+
+#[tauri::command]
+async fn update_aihub_guard_settings(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  shared_ip_warning_enabled: Option<bool>,
+  shared_ip_warning_threshold: Option<u8>,
+  fingerprint_guard_enabled: Option<bool>,
+  webrtc_leak_guard_enabled: Option<bool>,
+) -> Result<ManagerSnapshot, String> {
+  mgr
+    .update_aihub_guard_settings(
+      &app,
+      shared_ip_warning_enabled,
+      shared_ip_warning_threshold,
+      fingerprint_guard_enabled,
+      webrtc_leak_guard_enabled,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn open_detached_tool_window(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  view: String,
+  group_id: Option<String>,
+  title: Option<String>,
+) -> Result<String, String> {
+  mgr
+    .open_detached_tool_window(&app, view, group_id, title)
+    .await
+}
+
+#[tauri::command]
+async fn list_desktop_ai_targets() -> Result<Vec<crate::session_manager::DesktopAiTarget>, String> {
+  Ok(SessionManager::list_desktop_ai_targets())
+}
+
+#[tauri::command]
+async fn send_text_to_desktop_ai(app_id: String, text: String) -> Result<String, String> {
+  SessionManager::send_text_to_desktop_ai(app_id, text)
+}
+
+#[tauri::command]
+async fn set_extra_desktop_webviews(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  specs: Vec<crate::session_manager::DesktopWebviewRectSpec>,
+  hidden: bool,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可配置多宫格视图".to_string());
+  }
+  #[cfg(desktop)]
+  {
+    mgr.set_extra_desktop_webviews(&app, specs, hidden).await
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = (app, mgr, specs, hidden);
+    Ok(())
+  }
+}
+
+#[tauri::command]
+async fn set_muse_auto_relogin_config(
+  mgr: State<'_, Arc<SessionManager>>,
+  config: crate::muse_auto_relogin::MuseAutoReloginConfig,
+) -> Result<crate::muse_auto_relogin::MuseAutoReloginStatus, String> {
+  Ok(mgr.set_muse_auto_relogin_config(config))
+}
+
+#[tauri::command]
+async fn get_muse_auto_relogin_status(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<crate::muse_auto_relogin::MuseAutoReloginStatus, String> {
+  Ok(mgr.get_muse_auto_relogin_status())
+}
+
+#[tauri::command]
+async fn relogin_muse_account(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  account_uuid: String,
+) -> Result<crate::muse_auto_relogin::MuseReloginAttempt, String> {
+  mgr.relogin_muse_account(&app, &account_uuid, true).await
+}
+
+#[tauri::command]
+async fn test_muse_mail_connection(
+  mgr: State<'_, Arc<SessionManager>>,
+  config: Option<crate::muse_auto_relogin::MuseAutoReloginConfig>,
+) -> Result<crate::muse_auto_relogin::MuseMailTestResult, String> {
+  Ok(mgr.test_muse_mail_connection(config).await)
+}
+
+#[tauri::command]
+async fn relogin_all_expired_muse_accounts(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<usize, String> {
+  mgr.relogin_all_expired_muse_accounts(&app).await
+}
+
+#[tauri::command]
+async fn start_muse_relay(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  topic: String,
+  participants: Vec<crate::muse_relay::RelayParticipantInput>,
+  max_rounds: Option<u32>,
+  per_turn_timeout_secs: Option<u64>,
+  attachment_paths: Option<Vec<String>>,
+) -> Result<crate::muse_relay::RelayRunStatus, String> {
+  mgr
+    .start_muse_relay(
+      &app,
+      topic,
+      participants,
+      max_rounds.unwrap_or(2),
+      per_turn_timeout_secs.unwrap_or(120),
+      attachment_paths.unwrap_or_default(),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn stop_muse_relay(
+  mgr: State<'_, Arc<SessionManager>>,
+  run_id: String,
+) -> Result<crate::muse_relay::RelayRunStatus, String> {
+  mgr.stop_muse_relay(&run_id)
+}
+
+#[tauri::command]
+async fn get_muse_relay_status(
+  mgr: State<'_, Arc<SessionManager>>,
+  run_id: String,
+) -> Result<crate::muse_relay::RelayRunStatus, String> {
+  mgr.get_muse_relay_status(&run_id)
+}
+
+#[tauri::command]
+async fn list_muse_relays(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<Vec<crate::muse_relay::RelayRunStatus>, String> {
+  Ok(mgr.list_muse_relays())
 }
 
 #[tauri::command]
@@ -252,6 +610,51 @@ async fn refresh_cue_account_status(
 }
 
 #[tauri::command]
+async fn get_cue_agent_overview(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<protocol_cue::CueAgentOverview, String> {
+  if !webview.label().starts_with("cue-screen-") && webview.label() != "manager" {
+    return Err("仅 Cue 对话页可以读取 Agent 信息".to_string());
+  }
+  mgr.get_cue_agent_overview(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn update_cue_account_settings(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  patch: protocol_cue::CueAccountSettingsPatch,
+) -> Result<protocol_cue::CueAccountPreferences, String> {
+  if webview.label() != "manager" {
+    return Err("仅 Cue 对话页可以更新账户设置".to_string());
+  }
+  mgr.update_cue_account_settings(&app, &uuid, patch).await
+}
+
+#[tauri::command]
+async fn restart_cue_screen_live(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  device_id: String,
+  device_name: String,
+  session_id: String,
+) -> Result<protocol_cue::CueScreenLiveConnection, String> {
+  if !webview.label().starts_with("cue-screen-") {
+    return Err("仅 Cue 云电脑窗口可以重建实时连接".to_string());
+  }
+  mgr
+    .restart_cue_screen_live(&app, &uuid, &device_id, &device_name, &session_id)
+    .await
+}
+
+#[tauri::command]
 async fn sync_cue_agents(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -290,6 +693,63 @@ async fn save_cue_custom_role(
       role_prompt.as_deref(),
     )
     .await
+}
+
+#[tauri::command]
+async fn keep_cue_screen_live(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  target_device_id: String,
+  viewer_id: String,
+  session_id: String,
+) -> Result<(), String> {
+  if !webview.label().starts_with("cue-screen-") {
+    return Err("仅 Cue 云电脑窗口可以维持实时连接".to_string());
+  }
+  mgr
+    .keep_cue_screen_live(&app, &uuid, &target_device_id, &viewer_id, &session_id)
+    .await
+}
+
+#[tauri::command]
+async fn stop_cue_screen_live(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  target_device_id: String,
+  viewer_id: String,
+  session_id: String,
+) -> Result<(), String> {
+  if !webview.label().starts_with("cue-screen-") {
+    return Err("仅 Cue 云电脑窗口可以结束实时连接".to_string());
+  }
+  mgr
+    .stop_cue_screen_live(&app, &uuid, &target_device_id, &viewer_id, &session_id)
+    .await
+}
+
+#[tauri::command]
+async fn open_cue_cloud_computer(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅 Cue 对话页可以打开云电脑".to_string());
+  }
+  #[cfg(desktop)]
+  {
+    return mgr.open_cue_cloud_computer(&app, &uuid).await;
+  }
+  #[cfg(not(desktop))]
+  {
+    let _ = (app, mgr, uuid);
+    Err("当前平台暂不支持独立云电脑窗口".to_string())
+  }
 }
 
 #[tauri::command]
@@ -1312,12 +1772,46 @@ async fn switch_account(
 }
 
 #[tauri::command]
+async fn send_keep_alive_chitchat(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  provider_id: String,
+  uuid: String,
+) -> Result<bool, String> {
+  mgr.send_keep_alive_chitchat(&app, &provider_id, &uuid).await
+}
+
+#[tauri::command]
 async fn set_modal_active(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
   active: bool,
 ) -> Result<(), String> {
   mgr.set_modal_active(&app, active).await
+}
+
+/// 锁屏无操作检测：主窗口聚焦时返回系统最后输入 tick（覆盖账号子 WebView 内的输入），否则 None。
+#[tauri::command]
+fn get_window_last_input_tick(app: AppHandle) -> Option<u32> {
+  #[cfg(windows)]
+  {
+    use tauri::Manager;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let focused = app.get_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false);
+    if !focused {
+      return None;
+    }
+    let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    if unsafe { GetLastInputInfo(&mut info) }.as_bool() {
+      return Some(info.dwTime);
+    }
+    None
+  }
+  #[cfg(not(windows))]
+  {
+    let _ = app;
+    None
+  }
 }
 
 #[tauri::command]
@@ -1337,11 +1831,235 @@ async fn open_muse_network_url(
   webview: tauri::Webview,
   uuid: String,
   url: Option<String>,
+  auto_confirm: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以打开 Muse 互联链接".to_string());
   }
-  mgr.open_muse_network_url(&app, &uuid, url).await
+  mgr
+    .open_muse_network_url(&app, &uuid, url, auto_confirm.unwrap_or(false))
+    .await
+}
+
+#[tauri::command]
+async fn get_muse_network_peers(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<Vec<crate::protocol_muse::MusePeerContact>, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以查询 Muse 互联列表".to_string());
+  }
+  mgr.get_muse_network_peers(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn connect_muse_network_pair(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  host_uuid: String,
+  peer_uuid: String,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以建立 Muse 互联".to_string());
+  }
+  mgr
+    .connect_muse_network_pair(&app, &host_uuid, &peer_uuid)
+    .await
+}
+
+#[tauri::command]
+async fn send_muse_network_message(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  host_uuid: String,
+  peer_identifier: String,
+  task: String,
+  mode: Option<String>,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以发起 Muse 互联沟通".to_string());
+  }
+  mgr
+    .send_muse_network_message(
+      &app,
+      &host_uuid,
+      &peer_identifier,
+      &task,
+      mode.as_deref().unwrap_or("auto"),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn start_muse_hub_batch_connect(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  hub_uuid: String,
+  peer_uuids: Vec<String>,
+  concurrency: Option<usize>,
+  interval_ms: Option<u64>,
+) -> Result<crate::muse_bus::MuseHubBatchStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以启动批量互连".to_string());
+  }
+  mgr
+    .start_muse_hub_batch_connect(&app, hub_uuid, peer_uuids, concurrency, interval_ms)
+    .await
+}
+
+#[tauri::command]
+async fn stop_muse_hub_batch_connect(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<crate::muse_bus::MuseHubBatchStatus, String> {
+  Ok(mgr.stop_muse_hub_batch_connect())
+}
+
+#[tauri::command]
+async fn get_muse_hub_batch_status(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<crate::muse_bus::MuseHubBatchStatus, String> {
+  Ok(mgr.get_muse_hub_batch_status())
+}
+
+#[tauri::command]
+async fn get_muse_local_bus_info(
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<crate::muse_bus::MuseBusInfo, String> {
+  Ok(mgr.get_muse_local_bus_info())
+}
+
+#[tauri::command]
+async fn start_muse_topology_file_connect(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  concurrency: Option<usize>,
+  interval_ms: Option<u64>,
+) -> Result<crate::muse_bus::MuseHubBatchStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以启动拓扑批量互连".to_string());
+  }
+  mgr
+    .start_muse_topology_file_connect(&app, concurrency, interval_ms)
+    .await
+}
+
+#[tauri::command]
+async fn sync_muse_topology_groups(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以按星网同步建群".to_string());
+  }
+  mgr.sync_muse_topology_groups(&app).await
+}
+
+#[tauri::command]
+async fn generate_muse_star_topology(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  force_regenerate: Option<bool>,
+  group_size: Option<usize>,
+  l0_count: Option<usize>,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以生成星型网络拓扑".to_string());
+  }
+  mgr
+    .generate_muse_star_topology(force_regenerate, group_size, l0_count)
+    .await
+}
+
+#[tauri::command]
+async fn get_muse_star_topology(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以查看星型网络拓扑".to_string());
+  }
+  mgr.get_muse_star_topology().await
+}
+
+#[tauri::command]
+async fn start_short_video_job(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  config: crate::short_video_studio::ShortVideoJobConfig,
+) -> Result<crate::short_video_studio::ShortVideoJobStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以启动短视频流水线".to_string());
+  }
+  crate::short_video_studio::ShortVideoStudioManager::global()
+    .start_job(app, Arc::clone(&mgr), config)
+    .await
+}
+
+#[tauri::command]
+async fn stop_short_video_job(
+  webview: tauri::Webview,
+  job_id: String,
+) -> Result<crate::short_video_studio::ShortVideoJobStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以停止短视频流水线".to_string());
+  }
+  crate::short_video_studio::ShortVideoStudioManager::global().stop(&job_id)
+}
+
+#[tauri::command]
+async fn get_short_video_job(
+  job_id: String,
+) -> Result<crate::short_video_studio::ShortVideoJobStatus, String> {
+  crate::short_video_studio::ShortVideoStudioManager::global()
+    .get(&job_id)
+    .ok_or_else(|| format!("未找到短视频任务: {job_id}"))
+}
+
+#[tauri::command]
+async fn list_short_video_jobs() -> Result<Vec<crate::short_video_studio::ShortVideoJobStatus>, String> {
+  Ok(crate::short_video_studio::ShortVideoStudioManager::global().list())
+}
+
+#[tauri::command]
+async fn check_ffmpeg_available() -> Result<serde_json::Value, String> {
+  Ok(crate::short_video_studio::check_ffmpeg_available())
+}
+
+#[tauri::command]
+async fn open_short_video_output_dir(
+  app: AppHandle,
+  webview: tauri::Webview,
+  path: String,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以打开短视频输出目录".to_string());
+  }
+  crate::short_video_studio::open_output_path(&app, &path)
+}
+
+#[tauri::command]
+async fn assign_muse_topology_proxies(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  yaml_path: Option<String>,
+  pool_id: Option<String>,
+  pool_name: Option<String>,
+) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以按星网分配代理节点".to_string());
+  }
+  mgr
+    .assign_muse_topology_proxies(&app, yaml_path, pool_id, pool_name)
+    .await
 }
 
 #[tauri::command]
@@ -1805,7 +2523,9 @@ async fn update_app_settings(
   telemetry_enabled: Option<bool>,
   global_shortcut: String,
   auto_approve: Option<bool>,
+  auto_approve_always: Option<bool>,
   isolate_same_proxy_keep_alive: Option<bool>,
+  keep_alive_chitchat_enabled: Option<bool>,
   shared_ip_warning_enabled: Option<bool>,
   max_warm_desktop_views: Option<u8>,
   idle_reclaim_mins: Option<u16>,
@@ -1843,7 +2563,9 @@ async fn update_app_settings(
       telemetry_enabled,
       &global_shortcut,
       auto_approve,
+      auto_approve_always,
       isolate_same_proxy_keep_alive,
+      keep_alive_chitchat_enabled,
       shared_ip_warning_enabled,
       max_warm_desktop_views,
       idle_reclaim_mins,
@@ -4589,6 +5311,11 @@ pub fn run() {
           site_adapters::sync_remote_adapters(adapters_dir).await;
         });
       }
+      if let Ok(bus_data_dir) = app.path().app_data_dir() {
+        crate::muse_bus::MusePeerGraph::global().init_storage(&bus_data_dir);
+        crate::muse_auto_relogin::MuseAutoReloginManager::global().init_storage(&bus_data_dir);
+      }
+      crate::muse_bus::MuseLocalBus::global().start(app.handle().clone(), Arc::clone(&session_mgr));
       session_mgr.start_observability_loop();
       #[cfg(desktop)]
       {
@@ -4614,6 +5341,24 @@ pub fn run() {
       mark_manager_ui_painted,
       select_provider,
       add_account,
+      batch_import_accounts,
+      trim_webview_caches,
+      get_custom_profiles_dir,
+      set_custom_profiles_dir,
+      start_muse_pc_node,
+      stop_muse_pc_node,
+      get_muse_pc_node_status,
+      list_muse_pc_nodes,
+      set_extra_desktop_webviews,
+      set_muse_auto_relogin_config,
+      get_muse_auto_relogin_status,
+      relogin_muse_account,
+      test_muse_mail_connection,
+      relogin_all_expired_muse_accounts,
+      start_muse_relay,
+      stop_muse_relay,
+      get_muse_relay_status,
+      list_muse_relays,
       rename_account,
       test_account_proxy,
       check_ip_purity,
@@ -4629,6 +5374,12 @@ pub fn run() {
       start_cue_browser_login,
       import_cue_token_or_cookies,
       refresh_cue_account_status,
+      get_cue_agent_overview,
+      update_cue_account_settings,
+      restart_cue_screen_live,
+      keep_cue_screen_live,
+      stop_cue_screen_live,
+      open_cue_cloud_computer,
       sync_cue_agents,
       select_cue_agent,
       save_cue_custom_role,
@@ -4677,9 +5428,29 @@ pub fn run() {
       reveal_downloaded_file,
       pick_download_directory,
       switch_account,
+      send_keep_alive_chitchat,
       set_modal_active,
+      get_window_last_input_tick,
       focus_manager_webview,
       open_muse_network_url,
+      get_muse_network_peers,
+      connect_muse_network_pair,
+      send_muse_network_message,
+      start_muse_hub_batch_connect,
+      stop_muse_hub_batch_connect,
+      get_muse_hub_batch_status,
+      get_muse_local_bus_info,
+      start_muse_topology_file_connect,
+      sync_muse_topology_groups,
+      generate_muse_star_topology,
+      get_muse_star_topology,
+      start_short_video_job,
+      stop_short_video_job,
+      get_short_video_job,
+      list_short_video_jobs,
+      check_ffmpeg_available,
+      open_short_video_output_dir,
+      assign_muse_topology_proxies,
       set_ui_zoom,
       set_desktop_drawer_open,
       set_desktop_resizing,
@@ -4746,6 +5517,19 @@ pub fn run() {
       convert_heic_to_jpeg,
       update_group_workflow,
       stop_group_relay,
+      preview_commander_dispatch_from_last_reply,
+      batch_dispatch_group_tasks,
+      reassign_group_task_message,
+      patrol_and_nudge_group_tasks,
+      scan_local_skills,
+      batch_deploy_skill_to_members,
+      list_proxy_pool_regions,
+      assign_proxy_pool_by_regions,
+      align_account_timezones_from_proxies,
+      update_aihub_guard_settings,
+      open_detached_tool_window,
+      list_desktop_ai_targets,
+      send_text_to_desktop_ai,
       reset_group_thread_binding,
       get_site_adapters,
       save_site_adapter_overrides,

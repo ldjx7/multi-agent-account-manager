@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-muse-auto-relogin-config"
+description = "Enables the set_muse_auto_relogin_config command without any pre-configured scope."
+commands.allow = ["set_muse_auto_relogin_config"]
+
+[[permission]]
+identifier = "deny-set-muse-auto-relogin-config"
+description = "Denies the set_muse_auto_relogin_config command without any pre-configured scope."
+commands.deny = ["set_muse_auto_relogin_config"]

@@ -9,6 +9,8 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "build:fast": "tauri build --no-bundle -- --profile release-fast",
+    "build:fast:bundle": "tauri build -- --profile release-fast",
     "pro:apply": "node scripts/tauri-pro.mjs apply",
     "pro:clean": "node scripts/tauri-pro.mjs clean",
     "dev:pro": "node scripts/tauri-pro.mjs dev",
@@ -18,6 +20,7 @@
     "@dagrejs/dagre": "^3.1.5",
     "@tauri-apps/api": "2.12.5",
     "@xyflow/react": "^13.1.0",
+    "livekit-client": "^2.26.2",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

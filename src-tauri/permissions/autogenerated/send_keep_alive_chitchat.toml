@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-send-keep-alive-chitchat"
+description = "Enables the send_keep_alive_chitchat command without any pre-configured scope."
+commands.allow = ["send_keep_alive_chitchat"]
+
+[[permission]]
+identifier = "deny-send-keep-alive-chitchat"
+description = "Denies the send_keep_alive_chitchat command without any pre-configured scope."
+commands.deny = ["send_keep_alive_chitchat"]

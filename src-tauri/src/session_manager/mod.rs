@@ -40,7 +40,6 @@ use url::Url;
 use uuid::Uuid;
 
 pub const APP_TITLE: &str = "叠号";
-const MAX_GROUP_MEMBERS: usize = 30;
 const BROWSER_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 const REVIEW_INLINE_CHAR_LIMIT: usize = 1200;
 const REVIEW_FALLBACK_CHAR_LIMIT: usize = 4500;
@@ -88,6 +87,17 @@ mod webview_scripts;
 use webview_scripts::*;
 
 mod accounts_proxy;
+pub use accounts_proxy::{
+  BatchImportAccountItem, BatchImportAccountRowResult, BatchImportAccountsResult,
+  CustomProfilesDirStatus,
+  TrimWebviewCachesResult,
+};
+mod aihub_enhancements;
+#[cfg(desktop)]
+pub use aihub_enhancements::build_account_fingerprint_guard_js;
+pub use aihub_enhancements::{
+  DesktopAiTarget, ProxyRegionSummary, RegionAssignResult, TimezoneAlignResult,
+};
 mod auth_providers;
 mod bridges_im;
 mod cloud_sync;
@@ -95,6 +105,10 @@ mod direct_chat;
 #[cfg(has_local_extensions)]
 pub(crate) use direct_chat::ResolvedBrainTarget;
 mod group_chat;
+mod group_dispatch_console;
+pub use group_dispatch_console::{
+  BatchDispatchItemInput, CommanderDispatchPreview, GroupPatrolReport, LocalSkillEntry,
+};
 mod group_execution;
 mod media_cache;
 mod notes_desktop_tools;
@@ -111,8 +125,6 @@ pub struct AccountPageError {
   pub message: String,
 }
 
-#[cfg(desktop)]
-#[cfg_attr(not(has_local_extensions), allow(dead_code))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopWebviewRectSpec {
@@ -567,6 +579,7 @@ pub(crate) struct InnerState {
   self_hosted_sync_status: crate::self_hosted_sync::SelfHostedSyncStatus,
   pub(crate) remote_hosts: HashMap<String, crate::storage::RemoteHostPresence>,
   last_direct_stream_push_ms: HashMap<String, u64>,
+  group_auto_retry_counts: HashMap<String, u8>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1462,6 +1475,7 @@ impl SessionManager {
         self_hosted_sync_status: Default::default(),
         remote_hosts: HashMap::new(),
         last_direct_stream_push_ms: HashMap::new(),
+        group_auto_retry_counts: HashMap::new(),
       }),
     }
   }
@@ -4043,7 +4057,7 @@ impl SessionManager {
       "EBWebView/Default/Service Worker/CacheStorage",
       "EBWebView/Default/Service Worker/ScriptCache",
     ];
-    let profiles_dir = app_data_dir.join("profiles");
+    let profiles_dir = crate::platform::resolve_profiles_dir(&app_data_dir);
     let Ok(rd) = std::fs::read_dir(&profiles_dir) else {
       return (Vec::new(), Vec::new());
     };
@@ -4787,7 +4801,7 @@ impl SessionManager {
           let proxy = Self::resolve_account_effective_proxy(&locked.store, a)
             .ok()
             .flatten();
-          let pdir = locked.app_data_dir.join("profiles").join(&a.uuid);
+          let pdir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&a.uuid);
           Some((key, proxy, pdir))
         })
         .collect()
@@ -5028,6 +5042,7 @@ struct DesktopProbeResult {
   page_diag: String,
   typed: String,
   email: String,
+  remote_user_id: String,
   display_name: String,
   avatar: String,
   quota_text: String,

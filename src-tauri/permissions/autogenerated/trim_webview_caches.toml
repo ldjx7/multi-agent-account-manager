@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-trim-webview-caches"
+description = "Enables the trim_webview_caches command without any pre-configured scope."
+commands.allow = ["trim_webview_caches"]
+
+[[permission]]
+identifier = "deny-trim-webview-caches"
+description = "Denies the trim_webview_caches command without any pre-configured scope."
+commands.deny = ["trim_webview_caches"]

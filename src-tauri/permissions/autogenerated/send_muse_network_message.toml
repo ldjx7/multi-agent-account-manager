@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-send-muse-network-message"
+description = "Enables the send_muse_network_message command without any pre-configured scope."
+commands.allow = ["send_muse_network_message"]
+
+[[permission]]
+identifier = "deny-send-muse-network-message"
+description = "Denies the send_muse_network_message command without any pre-configured scope."
+commands.deny = ["send_muse_network_message"]

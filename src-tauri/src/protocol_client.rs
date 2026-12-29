@@ -163,6 +163,13 @@ pub fn is_retryable_transport_or_tls_error(err: &reqwest::Error) -> bool {
   )
 }
 
+pub fn is_rate_limit_error_message(msg: &str) -> bool {
+  let low = msg.to_ascii_lowercase();
+  ["429", "too many requests", "rate limit", "限流", "请求过于频繁"]
+    .iter()
+    .any(|kw| low.contains(kw))
+}
+
 pub fn is_transient_pre_send_error_message(msg: &str) -> bool {
   let low = msg.to_ascii_lowercase();
   [
@@ -183,6 +190,12 @@ pub fn is_transient_pre_send_error_message(msg: &str) -> bool {
     "http 503",
     "http 504",
     "http 429",
+    "http error: 429",
+    "http error: 5",
+    "429",
+    "too many requests",
+    "rate limit",
+    "ws 连接失败",
     "tls",
     "handshake",
     "connection closed",

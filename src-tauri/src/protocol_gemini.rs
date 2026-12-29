@@ -1992,13 +1992,13 @@ pub mod desktop_browser_login {
     #[link(name = "crypt32")]
     extern "system" {
       fn CryptUnprotectData(
-        p_data_in: *mut DataBlob,
+        p_data_in: *const c_void,
         ppsz_data_descr: *mut *mut u16,
-        p_optional_entropy: *mut DataBlob,
+        p_optional_entropy: *const c_void,
         pv_reserved: *mut c_void,
         p_prompt_struct: *mut c_void,
         dw_flags: u32,
-        p_data_out: *mut DataBlob,
+        p_data_out: *mut c_void,
       ) -> i32;
     }
 
@@ -2025,7 +2025,7 @@ pub mod desktop_browser_login {
         return Err(format!("{display_name} 密钥格式不受支持，请使用手动粘贴 Cookie"));
       }
       let mut enc_bytes = decoded[5..].to_vec();
-      let mut in_blob = DataBlob {
+      let in_blob = DataBlob {
         cb_data: enc_bytes.len() as u32,
         pb_data: enc_bytes.as_mut_ptr(),
       };
@@ -2035,13 +2035,13 @@ pub mod desktop_browser_login {
       };
       let ok = unsafe {
         CryptUnprotectData(
-          &mut in_blob,
+          (&in_blob as *const DataBlob).cast(),
           std::ptr::null_mut(),
-          std::ptr::null_mut(),
+          std::ptr::null(),
           std::ptr::null_mut(),
           std::ptr::null_mut(),
           0,
-          &mut out_blob,
+          (&mut out_blob as *mut DataBlob).cast(),
         )
       };
       if ok == 0 || out_blob.pb_data.is_null() {

@@ -30,10 +30,61 @@ const MUSE_SINGLE_WRITE_FALLBACK_MAX: usize = 8 * 1024 * 1024;
 #[cfg_attr(not(desktop), allow(dead_code))]
 const MUSE_MAX_LOCAL_STREAM_BYTES: u64 = 200 * 1024 * 1024;
 const CREDS_CACHE_TTL: Duration = Duration::from_secs(240);
-const SERVICE_DAEMON: u64 = 0;
-const SERVICE_SENTINEL: u64 = 1;
+pub(crate) const SERVICE_DAEMON: u64 = 0;
+pub(crate) const SERVICE_SENTINEL: u64 = 1;
+
+/// 官方 7.19 客户端在 `chat.stream` 中声明的能力集合（对应 7.19 嵌入前端 `x3e()`）。
+const MUSE_CHAT_STREAM_CAPABILITIES: &[&str] = &[
+  "chat_cancel",
+  "delta_stream",
+  "custom_reactions",
+  "custom_reactions_facebook_thumbs_up_v1",
+];
+/// 官方 7.19 客户端在 `chat.subscribe` 中声明的能力集合（对应 7.19 嵌入前端 `S3e()`，在 `x3e()` 基础上追加语音字幕能力）。
+const MUSE_CHAT_SUBSCRIBE_CAPABILITIES: &[&str] = &[
+  "chat_cancel",
+  "delta_stream",
+  "custom_reactions",
+  "custom_reactions_facebook_thumbs_up_v1",
+  "voice_reply_captions",
+  "voice_user_live_transcript",
+];
+/// 官方 7.19 桌面端在 Noise 握手 query 中附加的 `app_version`（源自 UA 中的 `HatchWindows/<ver>`）。
+const MUSE_APP_VERSION: &str = "HatchWindows/7.19.0.0";
+
+/// 构造 `POST /chat/subscribe` 请求体，字段与 7.19 客户端 `w3e()`/`C3e()` 对齐：
+/// `{after_stream_seq, after_chat_event_seq, capabilities, session_id?}`。
+fn muse_chat_subscribe_body(session_id: Option<&str>) -> String {
+  let mut v = serde_json::json!({
+    "after_stream_seq": 0,
+    "after_chat_event_seq": 0,
+    "capabilities": MUSE_CHAT_SUBSCRIBE_CAPABILITIES,
+  });
+  if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
+    v["session_id"] = Value::String(sid.to_string());
+  }
+  v.to_string()
+}
+
+/// 构造 `POST /chat/stream` 请求体，`capabilities` 与 7.19 客户端 `x3e()` 对齐。
+fn muse_chat_stream_body(
+  items: &[Value],
+  node_id: &str,
+  session_id: Option<&str>,
+) -> String {
+  let mut v = serde_json::json!({
+    "items": items,
+    "node_id": node_id,
+    "capabilities": MUSE_CHAT_STREAM_CAPABILITIES,
+  });
+  if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
+    v["session_id"] = Value::String(sid.to_string());
+  }
+  v.to_string()
+}
 
 static MUSE_CREDS_CACHE: OnceLock<Mutex<HashMap<String, (MuseGatewayCreds, Instant)>>> = OnceLock::new();
+static MUSE_ACTIVE_SESSIONS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 static MUSE_SUB_ACTION_ID: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static MUSE_SIDE_CHAT_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 
@@ -212,6 +263,8 @@ pub struct MuseGatewayCreds {
   pub gateway_url: String,
   pub auth_token: String,
   pub notary_token: Option<String>,
+  /// 7.19 `/api/hatch/token` 返回的 `notaryTokenExpirationTs`（毫秒或秒级时间戳，已归一为 Unix 秒）。
+  pub notary_expires_at: Option<u64>,
 }
 
 fn muse_creds_cache_key(cookie_header: &str, proxy_url: Option<&url::Url>) -> String {
@@ -766,6 +819,7 @@ pub async fn fetch_gateway_creds(
   client: &reqwest::Client,
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
+  force_refresh: bool,
 ) -> ProtocolOutcome<MuseGatewayCreds> {
   let mut leased: Option<(String, String, String)> = None;
   let mut fatal_status: Option<String> = None;
@@ -878,7 +932,10 @@ pub async fn fetch_gateway_creds(
   };
 
   let token_url = format!("{MUSE_ORIGIN}/api/hatch/token");
-  let token_body = serde_json::json!({ "vmAddress": gateway_url, "vmName": vm_name });
+  let mut token_body = serde_json::json!({ "vmAddress": gateway_url, "vmName": vm_name });
+  if force_refresh {
+    token_body["force_refresh"] = Value::Bool(true);
+  }
   let tok_resp = match post_muse_json_with_retry(
     client,
     proxy_url,
@@ -915,9 +972,33 @@ pub async fn fetch_gateway_creds(
   let Ok(tok_json) = tok_resp.json::<Value>().await else {
     return ProtocolOutcome::FallbackWebView("Muse token JSON 无效".to_string());
   };
-  let Some(auth_token) = tok_json.get("token").and_then(|s| s.as_str()).filter(|s| !s.is_empty()) else {
+  let Some(auth_token) = tok_json
+    .get("token")
+    .or_else(|| tok_json.get("authToken"))
+    .and_then(|s| s.as_str())
+    .filter(|s| !s.is_empty())
+  else {
     return ProtocolOutcome::FallbackWebView("Muse 缺少 gateway auth_token".to_string());
   };
+  // 7.19 校验 token 响应中的 vmId 必须与请求的 vmName 一致，避免拿到别的 VM 的 token。
+  if let Some(resp_vm) = tok_json
+    .get("vmId")
+    .or_else(|| tok_json.get("vm_id"))
+    .and_then(|s| s.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+  {
+    if resp_vm != vm_name && resp_vm != vm_id {
+      return ProtocolOutcome::FallbackWebView(format!(
+        "Muse token 响应的 vmId ({resp_vm}) 与请求的 VM ({vm_name}) 不一致"
+      ));
+    }
+  }
+  let notary_expires_at = parse_muse_epoch_secs(
+    tok_json
+      .get("notaryTokenExpirationTs")
+      .or_else(|| tok_json.get("notary_token_expiration_ts")),
+  );
 
   let mut notary_token = tok_json
     .get("notary_token")
@@ -957,7 +1038,23 @@ pub async fn fetch_gateway_creds(
     gateway_url,
     auth_token: auth_token.to_string(),
     notary_token,
+    notary_expires_at,
   })
+}
+
+/// 把 `notaryTokenExpirationTs` 归一为 Unix 秒（官方字段可能是毫秒或秒级时间戳，0/负数视为未知）。
+fn parse_muse_epoch_secs(v: Option<&Value>) -> Option<u64> {
+  let raw = match v? {
+    Value::Number(n) => n
+      .as_u64()
+      .or_else(|| n.as_f64().filter(|f| *f > 0.0).map(|f| f as u64))?,
+    Value::String(s) => s.trim().parse::<u64>().ok()?,
+    _ => return None,
+  };
+  if raw == 0 {
+    return None;
+  }
+  Some(if raw > 100_000_000_000 { raw / 1000 } else { raw })
 }
 
 pub struct PbWriter(Vec<u8>);
@@ -1071,6 +1168,33 @@ fn encrypt_noise_request(
   path: &str,
   body: &[u8],
 ) -> Result<Vec<Vec<u8>>, String> {
+  encrypt_noise_request_ex(
+    transport,
+    send_nonce,
+    stream_id,
+    service,
+    verb,
+    path,
+    &[],
+    None,
+    body,
+  )
+}
+
+/// 与 `encrypt_noise_request` 相同，但允许追加自定义请求头（如 `/fs/*` 需要的 `authorization: Bearer`）
+/// 并覆盖默认的 `content-type`（如 `multipart/form-data; boundary=...`）。
+#[allow(clippy::too_many_arguments)]
+fn encrypt_noise_request_ex(
+  transport: &mut snow::StatelessTransportState,
+  send_nonce: &mut u64,
+  stream_id: u64,
+  service: u64,
+  verb: &str,
+  path: &str,
+  extra_headers: &[(String, String)],
+  content_type: Option<&str>,
+  body: &[u8],
+) -> Result<Vec<Vec<u8>>, String> {
   let mut app = PbWriter::new()
     .string(1, verb)
     .string(2, path)
@@ -1081,12 +1205,19 @@ fn encrypt_noise_request(
         .string(2, "identity")
         .finish(),
     );
+  for (name, value) in extra_headers {
+    app = app.bytes(
+      3,
+      &PbWriter::new().string(1, name).string(2, value).finish(),
+    );
+  }
   if verb != "GET" || !body.is_empty() {
+    let ct = content_type.unwrap_or("application/json");
     app = app.bytes(
       3,
       &PbWriter::new()
         .string(1, "content-type")
-        .string(2, "application/json")
+        .string(2, ct)
         .finish(),
     );
   }
@@ -1171,13 +1302,25 @@ async fn get_cached_or_fetch_creds(
     }
   }
 
-  match fetch_gateway_creds(client, proxy_url, cookie_header).await {
+  match fetch_gateway_creds(client, proxy_url, cookie_header, force_refresh).await {
     ProtocolOutcome::Ok(creds) => {
-      if let Ok(mut guard) = cache.lock() {
-        if guard.len() > 64 {
-          guard.clear();
+      // 缓存 TTL 不超过 notary token 的过期时间（预留 30s 余量），过期前主动重新取凭据。
+      let mut ttl = CREDS_CACHE_TTL;
+      if let Some(exp) = creds.notary_expires_at {
+        let now_secs = SystemTime::now()
+          .duration_since(UNIX_EPOCH)
+          .map(|d| d.as_secs())
+          .unwrap_or(0);
+        let remaining = exp.saturating_sub(now_secs).saturating_sub(30);
+        ttl = ttl.min(Duration::from_secs(remaining));
+      }
+      if !ttl.is_zero() {
+        if let Ok(mut guard) = cache.lock() {
+          if guard.len() > 64 {
+            guard.clear();
+          }
+          guard.insert(key, (creds.clone(), Instant::now() + ttl));
         }
-        guard.insert(key, (creds.clone(), Instant::now() + CREDS_CACHE_TTL));
       }
       ProtocolOutcome::Ok(creds)
     }
@@ -1185,12 +1328,24 @@ async fn get_cached_or_fetch_creds(
   }
 }
 
-enum MuseReadErr {
+/// 供 PC Node 的 `/fs/*` 文件传输使用：取当前账号的网关 `auth_token`（作为 `Authorization: Bearer` 头）。
+pub(crate) async fn muse_gateway_auth_token(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+) -> Option<String> {
+  let client = build_protocol_http_client(proxy_url, 20).ok()?;
+  match get_cached_or_fetch_creds(&client, cookie_header, proxy_url, false).await {
+    ProtocolOutcome::Ok(c) if !c.auth_token.trim().is_empty() => Some(c.auth_token),
+    _ => None,
+  }
+}
+
+pub(crate) enum MuseReadErr {
   Timeout,
   Fatal(String),
 }
 
-enum MuseStreamEvent {
+pub(crate) enum MuseStreamEvent {
   Response {
     stream_id: u64,
     status: u64,
@@ -1209,9 +1364,10 @@ enum MuseStreamEvent {
   },
 }
 
-struct MuseNoiseConn {
+pub(crate) struct MuseNoiseConn {
   ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
   transport: snow::StatelessTransportState,
+  creds_key: String,
   send_nonce: u64,
   recv_nonce: u64,
   assemblies: HashMap<u64, HashMap<usize, Vec<u8>>>,
@@ -1353,7 +1509,7 @@ impl MuseNoiseConn {
     Ok(())
   }
 
-  async fn send_request_with_id(
+  pub(crate) async fn send_request_with_id(
     &mut self,
     stream_id: u64,
     service: u64,
@@ -1367,7 +1523,11 @@ impl MuseNoiseConn {
       .map_err(|(_, e)| e)
   }
 
-  async fn read_next_event(&mut self, timeout: Duration) -> Result<MuseStreamEvent, MuseReadErr> {
+  pub(crate) fn pop_sub_line(&mut self) -> Option<String> {
+    self.queued_sub_lines.pop_front()
+  }
+
+  pub(crate) async fn read_next_event(&mut self, timeout: Duration) -> Result<MuseStreamEvent, MuseReadErr> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
       let now = tokio::time::Instant::now();
@@ -1476,7 +1636,7 @@ impl MuseNoiseConn {
     }
   }
 
-  fn push_stream_bytes(&mut self, stream_id: u64, bytes: &[u8], end_body: bool) {
+  pub(crate) fn push_stream_bytes(&mut self, stream_id: u64, bytes: &[u8], end_body: bool) {
     if !bytes.is_empty() {
       let buf = self.stream_line_bufs.entry(stream_id).or_default();
       buf.extend_from_slice(bytes);
@@ -1513,7 +1673,7 @@ impl MuseNoiseConn {
     }
   }
 
-  async fn await_subscribe_ack(&mut self, timeout: Duration) -> Result<(), String> {
+  pub(crate) async fn await_subscribe_ack(&mut self, timeout: Duration) -> Result<(), String> {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
       let now = tokio::time::Instant::now();
@@ -1537,6 +1697,30 @@ impl MuseNoiseConn {
             } else {
               format!("Muse /chat/subscribe 返回 HTTP {status}: {detail}")
             });
+          }
+          // 7.19 `/chat/subscribe` 响应为 `{subscribed, agent_id, conn_id, session_id}`；
+          // `subscribed == false` 表示订阅未建立，直接报错让调用方走重连。
+          if let Ok(ack) = serde_json::from_slice::<Value>(&body) {
+            if ack.get("subscribed").and_then(|v| v.as_bool()) == Some(false) {
+              return Err(format!(
+                "Muse /chat/subscribe 未建立订阅: {}",
+                ack.to_string().chars().take(200).collect::<String>()
+              ));
+            }
+            if let Some(sid) = ack
+              .get("session_id")
+              .and_then(|v| v.as_str())
+              .map(str::trim)
+              .filter(|s| !s.is_empty())
+            {
+              let map = MUSE_ACTIVE_SESSIONS.get_or_init(|| Mutex::new(HashMap::new()));
+              if let Ok(mut guard) = map.lock() {
+                if guard.len() > 128 {
+                  guard.clear();
+                }
+                guard.insert(self.creds_key.clone(), sid.to_string());
+              }
+            }
           }
           self.push_stream_bytes(1, &body, end_body);
           return Ok(());
@@ -1620,10 +1804,53 @@ impl MuseNoiseConn {
     idle_timeout: Duration,
     total_timeout: Duration,
   ) -> Result<(u64, Vec<u8>), String> {
-    let target_sid = self.alloc_stream_id();
     self
-      .send_request_with_id(target_sid, service, verb, path, body)
-      .await?;
+      .unary_raw_with_headers(
+        service,
+        verb,
+        path,
+        &[],
+        None,
+        body,
+        idle_timeout,
+        total_timeout,
+      )
+      .await
+  }
+
+  /// 通用 unary RPC：允许附带自定义请求头与 content-type（7.19 `/fs/*` 需要 `authorization: Bearer <token>`
+  /// 与 `multipart/form-data`）。返回 (HTTP 状态码, 响应体字节)。
+  #[allow(clippy::too_many_arguments)]
+  pub(crate) async fn unary_raw_with_headers(
+    &mut self,
+    service: u64,
+    verb: &str,
+    path: &str,
+    headers: &[(String, String)],
+    content_type: Option<&str>,
+    body: &[u8],
+    idle_timeout: Duration,
+    total_timeout: Duration,
+  ) -> Result<(u64, Vec<u8>), String> {
+    let target_sid = self.alloc_stream_id();
+    let frames = encrypt_noise_request_ex(
+      &mut self.transport,
+      &mut self.send_nonce,
+      target_sid,
+      service,
+      verb,
+      path,
+      headers,
+      content_type,
+      body,
+    )?;
+    for f in frames {
+      self
+        .ws
+        .send(Message::Binary(f.into()))
+        .await
+        .map_err(|e| format!("Muse Noise 发送帧失败: {e}"))?;
+    }
 
     let mut resp_status = 200u64;
     let mut resp_bytes = Vec::new();
@@ -1712,7 +1939,7 @@ impl MuseNoiseConn {
     Ok((resp_status, resp_bytes))
   }
 
-  async fn unary_json(
+  pub(crate) async fn unary_json(
     &mut self,
     service: u64,
     verb: &str,
@@ -1918,6 +2145,28 @@ impl MuseNoiseConn {
       }
       Err(_) => None,
     }
+  }
+
+  /// `POST /chat/cancel`（7.19 路由：`{method: chat.cancel, httpMethod: POST, path: /chat/cancel, noiseOnly: true}`）。
+  /// 请求体 `{session_id}`，响应 `{cancelled: bool}`。用于打断该会话正在进行的生成。
+  pub(crate) async fn cancel_chat(&mut self, session_id: &str, timeout: Duration) -> Result<bool, String> {
+    let clean_sid = session_id.trim();
+    if clean_sid.is_empty() {
+      return Err("缺少 session_id".to_string());
+    }
+    let body = serde_json::json!({ "session_id": clean_sid }).to_string();
+    let (st, val) = self
+      .unary_json(SERVICE_DAEMON, "POST", "/chat/cancel", body.as_bytes(), timeout)
+      .await?;
+    if !(200..300).contains(&st) {
+      let detail = format_muse_fs_error_detail(&val);
+      return Err(if detail.is_empty() {
+        format!("Muse /chat/cancel 返回 HTTP {st}")
+      } else {
+        format!("Muse /chat/cancel 返回 HTTP {st}: {detail}")
+      });
+    }
+    Ok(val.get("cancelled").and_then(|v| v.as_bool()).unwrap_or(false))
   }
 
   async fn fetch_all_pending_approvals_with_sessions(&mut self) -> Vec<MuseParsedApproval> {
@@ -3125,6 +3374,16 @@ async fn connect_muse_noise_with_refresh(
   cookie_header: &str,
   force_refresh_first: bool,
 ) -> ProtocolOutcome<MuseNoiseConn> {
+  connect_muse_noise_with_app_id(client, proxy_url, cookie_header, "hatch-web", force_refresh_first).await
+}
+
+pub(crate) async fn connect_muse_noise_with_app_id(
+  client: &reqwest::Client,
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  app_id: &str,
+  force_refresh_first: bool,
+) -> ProtocolOutcome<MuseNoiseConn> {
   let mut last_ws_err = None;
   for attempt in 0..3 {
     if attempt > 0 {
@@ -3162,7 +3421,8 @@ async fn connect_muse_noise_with_refresh(
       if let Some(ref nt) = creds.notary_token {
         q.append_pair("notary_token", nt);
       }
-      q.append_pair("app_id", "hatch-web");
+      q.append_pair("app_id", app_id);
+      q.append_pair("app_version", MUSE_APP_VERSION);
       q.append_pair("request_id", &request_id);
     }
 
@@ -3288,6 +3548,7 @@ async fn connect_muse_noise_with_refresh(
     return ProtocolOutcome::Ok(MuseNoiseConn {
       ws,
       transport,
+      creds_key: muse_creds_cache_key(cookie_header, proxy_url),
       send_nonce: 0,
       recv_nonce: 0,
       assemblies: HashMap::new(),
@@ -4559,6 +4820,40 @@ async fn fetch_muse_http_media_data_url(
   .await
 }
 
+fn is_muse_builtin_ui_or_onboarding_media(name: Option<&str>, path_or_url: &str) -> bool {
+  let clean_path = path_or_url.split(['?', '#']).next().unwrap_or(path_or_url);
+  let file_from_path = clean_path.rsplit('/').next().unwrap_or(clean_path);
+  let name_low = name
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .unwrap_or(file_from_path)
+    .to_ascii_lowercase();
+  let path_low = path_or_url.to_ascii_lowercase();
+
+  // Muse onboarding / feature-tour static showcase screenshots that should never be treated as
+  // model-generated media outputs.
+  if matches!(
+    name_low.as_str(),
+    "crons.png" | "avatars.png" | "goals.png" | "artifact.png"
+  ) {
+    return true;
+  }
+  if matches!(
+    file_from_path.to_ascii_lowercase().as_str(),
+    "crons.png" | "avatars.png" | "goals.png" | "artifact.png"
+  ) {
+    return true;
+  }
+  // Muse connector card small icons (e.g. Gmail / Google Calendar 200x200 fbcdn icons)
+  if path_low.contains("scontent.")
+    && path_low.contains("t39.82052-6/")
+    && path_low.contains("s200x200")
+  {
+    return true;
+  }
+  false
+}
+
 async fn resolve_muse_media_candidates(
   conn: &mut MuseNoiseConn,
   proxy_url: Option<&url::Url>,
@@ -4567,6 +4862,13 @@ async fn resolve_muse_media_candidates(
   state: &mut MuseStreamState,
 ) {
   for cand in candidates {
+    let source_ref = match &cand.source {
+      MuseMediaSource::DataUrl(u) | MuseMediaSource::HttpUrl(u) => u.as_str(),
+      MuseMediaSource::DaemonPath(p) => p.as_str(),
+    };
+    if is_muse_builtin_ui_or_onboarding_media(cand.name.as_deref(), source_ref) {
+      continue;
+    }
     if !state.seen_media_keys.insert(cand.dedup_key.clone()) {
       continue;
     }
@@ -5338,11 +5640,7 @@ async fn reconnect_and_resubscribe_muse(
     else {
       return false;
     };
-    let sub_body = if let Some(sid) = session_id.map(str::trim).filter(|s| !s.is_empty()) {
-      serde_json::json!({ "delta_stream": true, "session_id": sid }).to_string()
-    } else {
-      serde_json::json!({ "delta_stream": true }).to_string()
-    };
+    let sub_body = muse_chat_subscribe_body(session_id);
     if fresh_conn
       .send_request_with_id(1, SERVICE_DAEMON, "POST", "/chat/subscribe", sub_body.as_bytes())
       .await
@@ -7230,7 +7528,14 @@ async fn process_muse_event_line(
         state.settle_deadline = None;
       }
       let is_user_ev = ev_low.starts_with("message.user") || history_entry_role(&ev) == "user";
+      let is_bulk_sync_ev = ev_low.contains("history")
+        || ev_low.contains("snapshot")
+        || ev_low.contains("sync")
+        || ev_low.contains("onboarding")
+        || ev_low.contains("connector")
+        || ev_low.contains("bootstrap");
       if !is_user_ev
+        && !is_bulk_sync_ev
         && (ev_low.contains("image")
         || ev_low.contains("video")
         || ev_low.contains("media")
@@ -8835,13 +9140,8 @@ pub async fn send_side_chat_prompt_with_title(
     let mut stream_sid;
     'side_retry: loop {
       node_id = Uuid::new_v4().hyphenated().to_string();
-      let chat_body = serde_json::json!({
-        "items": [{ "type": "text", "text": prompt }],
-        "node_id": node_id,
-        "capabilities": {},
-        "session_id": sid,
-      })
-      .to_string();
+      let side_items = [serde_json::json!({ "type": "text", "text": prompt })];
+      let chat_body = muse_chat_stream_body(&side_items, &node_id, Some(&sid));
       stream_sid = conn.alloc_stream_id();
       if let Err(e) = conn
         .send_request_with_id(stream_sid, SERVICE_DAEMON, "POST", "/chat/stream", chat_body.as_bytes())
@@ -9343,11 +9643,7 @@ async fn send_on_connected_muse(
   checkpoint: Option<SubmissionCheckpoint<'_, bool>>,
 ) -> ProtocolOutcome<ProtocolReply> {
   let clean_sid = session_id.map(str::trim).filter(|s| !s.is_empty());
-  let sub_body = if let Some(sid) = clean_sid {
-    serde_json::json!({ "delta_stream": true, "session_id": sid }).to_string()
-  } else {
-    serde_json::json!({ "delta_stream": true }).to_string()
-  };
+  let sub_body = muse_chat_subscribe_body(clean_sid);
 
   const STARTUP_BACKOFF_MS: &[u64] = &[2000, 3000, 4000, 5000, 6000];
   let mut transport_retried = false;
@@ -9461,15 +9757,7 @@ async fn send_on_connected_muse(
     );
 
     let node_id = Uuid::new_v4().hyphenated().to_string();
-    let mut chat_json = serde_json::json!({
-      "items": items,
-      "node_id": node_id,
-      "capabilities": ["delta_stream"]
-    });
-    if let Some(sid) = clean_sid {
-      chat_json["session_id"] = serde_json::Value::String(sid.to_string());
-    }
-    let chat_body = chat_json.to_string();
+    let chat_body = muse_chat_stream_body(&items, &node_id, clean_sid);
     let stream_sid = conn.alloc_stream_id();
     if let Some(cp) = checkpoint {
       if let Err(error) = cp(true).await {
@@ -9767,11 +10055,7 @@ pub async fn resolve_approval_and_resume_in_session_with_auto_approve(
     _ => (None, None),
   };
 
-  let sub_body = if let Some(sid) = clean_sid {
-    serde_json::json!({ "delta_stream": true, "session_id": sid }).to_string()
-  } else {
-    serde_json::json!({ "delta_stream": true }).to_string()
-  };
+  let sub_body = muse_chat_subscribe_body(clean_sid);
   if let Err(e) = conn
     .send_request_with_id(1, SERVICE_DAEMON, "POST", "/chat/subscribe", sub_body.as_bytes())
     .await
@@ -10027,6 +10311,10 @@ pub(crate) async fn run_muse_session_followup_watcher(
 
   while tokio::time::Instant::now() < deadline {
     if *cancel_rx.borrow() {
+      // 取消跟进时顺带通知服务端打断该会话仍在进行的生成（7.19 `chat.cancel`）。
+      if let (Some(c), Some(sid)) = (conn.as_mut(), clean_sid) {
+        let _ = c.cancel_chat(sid, Duration::from_secs(5)).await;
+      }
       break;
     }
     if !first_tick {
@@ -10034,6 +10322,9 @@ pub(crate) async fn run_muse_session_followup_watcher(
         _ = tokio::time::sleep(Duration::from_secs(8)) => {}
         _ = cancel_rx.changed() => {
           if *cancel_rx.borrow() {
+            if let (Some(c), Some(sid)) = (conn.as_mut(), clean_sid) {
+              let _ = c.cancel_chat(sid, Duration::from_secs(5)).await;
+            }
             break;
           }
         }
@@ -10041,6 +10332,9 @@ pub(crate) async fn run_muse_session_followup_watcher(
     }
     first_tick = false;
     if *cancel_rx.borrow() {
+      if let (Some(c), Some(sid)) = (conn.as_mut(), clean_sid) {
+        let _ = c.cancel_chat(sid, Duration::from_secs(5)).await;
+      }
       break;
     }
 
@@ -10196,6 +10490,73 @@ pub(crate) async fn run_muse_session_followup_watcher(
       }
     }
   }
+}
+
+/// 通过 Noise 网关调用 `POST /chat/cancel` 打断指定会话正在进行的生成（7.19 新增的 `chat.cancel` 能力）。
+/// 返回服务端确认的 `cancelled` 布尔值。
+pub async fn cancel_muse_chat(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  session_id: &str,
+) -> Result<bool, String> {
+  let clean_sid = session_id.trim();
+  if clean_sid.is_empty() {
+    return Err("缺少 session_id".to_string());
+  }
+  if cookie_header.trim().is_empty() {
+    return Err("缺少 Muse 登录 Cookie".to_string());
+  }
+  let client = build_protocol_http_client(proxy_url, 25)?;
+  let mut conn = match connect_muse_noise(&client, proxy_url, cookie_header).await {
+    ProtocolOutcome::Ok(c) => c,
+    ProtocolOutcome::NeedsAuth(m) => return Err(format!("Muse 登录已过期: {m}")),
+    ProtocolOutcome::FallbackWebView(m) => return Err(m),
+    ProtocolOutcome::NeedsApproval { .. } => return Err("Muse 取消生成返回了未预期的审批请求".to_string()),
+  };
+  let sub_body = muse_chat_subscribe_body(Some(clean_sid));
+  conn
+    .send_request_with_id(1, SERVICE_DAEMON, "POST", "/chat/subscribe", sub_body.as_bytes())
+    .await?;
+  conn.await_subscribe_ack(Duration::from_secs(2)).await?;
+  conn.cancel_chat(clean_sid, Duration::from_secs(15)).await
+}
+
+/// 按最近一次订阅确认的 `session_id`（或显式 hint）取消当前账号活跃的 Muse 生成会话。
+pub async fn cancel_active_muse_chat(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  session_id_hint: Option<&str>,
+) -> Result<bool, String> {
+  let resolved_sid = session_id_hint
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(|s| {
+      // 若传入的是完整 thread URL，提取其中的 session_id；否则按原值使用。
+      if let Ok(u) = url::Url::parse(s) {
+        for (k, v) in u.query_pairs() {
+          if k == "session_id" && !v.trim().is_empty() {
+            return v.trim().to_string();
+          }
+        }
+        if let Some(seg) = u.path_segments().and_then(|mut it| it.next_back()) {
+          if !seg.trim().is_empty() && seg != "chat" {
+            return seg.trim().to_string();
+          }
+        }
+      }
+      s.to_string()
+    })
+    .or_else(|| {
+      let key = muse_creds_cache_key(cookie_header, proxy_url);
+      MUSE_ACTIVE_SESSIONS
+        .get()
+        .and_then(|m| m.lock().ok())
+        .and_then(|g| g.get(&key).cloned())
+    });
+  let Some(sid) = resolved_sid else {
+    return Ok(false);
+  };
+  cancel_muse_chat(proxy_url, cookie_header, &sid).await
 }
 
 #[allow(dead_code)]
@@ -10802,7 +11163,7 @@ where
     },
   };
 
-  let sub_body = serde_json::json!({ "delta_stream": true, "session_id": sid }).to_string();
+  let sub_body = muse_chat_subscribe_body(Some(&sid));
   if let Err(e) = conn
     .send_request_with_id(1, SERVICE_DAEMON, "POST", "/chat/subscribe", sub_body.as_bytes())
     .await
@@ -10843,13 +11204,7 @@ where
     items.push(serde_json::json!({ "type": "text", "text": effective_prompt }));
   }
 
-  let chat_json = serde_json::json!({
-    "items": items,
-    "node_id": request_node_id,
-    "session_id": sid,
-    "capabilities": ["delta_stream"]
-  });
-  let chat_body = chat_json.to_string();
+  let chat_body = muse_chat_stream_body(&items, &request_node_id, Some(&sid));
   if let Err(err) = on_before_send(sid.clone(), request_node_id.clone()).await {
     return MuseStudioOutcome::FailedBeforeSubmit(err);
   }
@@ -10992,7 +11347,7 @@ pub(crate) async fn resolve_studio_muse_approval_and_resume(
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
 
-  let sub_body = serde_json::json!({ "delta_stream": true, "session_id": clean_sid }).to_string();
+  let sub_body = muse_chat_subscribe_body(Some(clean_sid));
   if let Err(e) = conn
     .send_request_with_id(1, SERVICE_DAEMON, "POST", "/chat/subscribe", sub_body.as_bytes())
     .await
@@ -11873,6 +12228,902 @@ pub(crate) async fn read_muse_space_html(
     }
   }
   Err("未找到该空间的静态 HTML 入口（交互型 TS 空间请点击「在账号中打开」）".to_string())
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusePeerContact {
+  pub muse_id: String,
+  pub display_name: String,
+  pub agent_name: String,
+  pub status: String,
+  pub trust_preset: String,
+  pub sas_confirmed_local: bool,
+  pub attested: bool,
+  pub chat_session_id: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MusePeerInviteCreated {
+  pub invite_id: String,
+  pub short_link: Option<String>,
+  pub fragment: String,
+}
+
+fn extract_invite_fragment(raw: &str) -> String {
+  let trimmed = raw.trim();
+  if let Some((_, frag)) = trimmed.split_once('#') {
+    let f = frag.trim();
+    if !f.is_empty() {
+      return f.to_string();
+    }
+  }
+  trimmed.to_string()
+}
+
+async fn daemon_json_with_retry(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  verb: &str,
+  path: &str,
+  body: Option<&Value>,
+  timeout: Duration,
+) -> Result<(u64, Value), String> {
+  let client = build_protocol_http_client(proxy_url, 25)?;
+  let body_bytes = match body {
+    Some(v) => serde_json::to_vec(v).map_err(|e| format!("序列化请求体失败: {e}"))?,
+    None => Vec::new(),
+  };
+  let mut last_err = String::new();
+  for attempt in 0..3u32 {
+    if attempt > 0 {
+      tokio::time::sleep(Duration::from_secs(2u64.saturating_mul(attempt as u64))).await;
+    }
+    let mut conn = match connect_muse_noise(&client, proxy_url, cookie_header).await {
+      ProtocolOutcome::Ok(c) => c,
+      ProtocolOutcome::NeedsAuth(msg) | ProtocolOutcome::FallbackWebView(msg) => {
+        last_err = msg;
+        continue;
+      }
+      ProtocolOutcome::NeedsApproval { .. } => {
+        last_err = "Muse 需要安全审批".to_string();
+        continue;
+      }
+    };
+    match conn
+      .unary_json(SERVICE_DAEMON, verb, path, &body_bytes, timeout)
+      .await
+    {
+      Ok((st, val)) if st == 429 || st == 503 => {
+        last_err = format!("Muse daemon HTTP {st}: {val}");
+        continue;
+      }
+      Ok((st, val)) => return Ok((st, val)),
+      Err(e) => {
+        last_err = e;
+        continue;
+      }
+    }
+  }
+  Err(if last_err.is_empty() {
+    "Muse daemon 请求失败".to_string()
+  } else {
+    last_err
+  })
+}
+
+pub(crate) async fn fetch_muse_peers_list(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+) -> Result<Vec<MusePeerContact>, String> {
+  let (st, val) = daemon_json_with_retry(
+    proxy_url,
+    cookie_header,
+    "GET",
+    "/peers",
+    None,
+    Duration::from_secs(15),
+  )
+  .await?;
+  if !(200..300).contains(&st) {
+    return Err(format!("获取 Muse Network 联系人失败 (HTTP {st}): {val}"));
+  }
+  let root = unwrap_muse_api_result(&val)?;
+  let items = root
+    .get("items")
+    .and_then(|v| v.as_array())
+    .or_else(|| root.as_array())
+    .cloned()
+    .unwrap_or_default();
+  let mut peers = Vec::with_capacity(items.len());
+  for item in items {
+    let muse_id = item
+      .get("muse_id")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_string();
+    if muse_id.is_empty() {
+      continue;
+    }
+    let display_name = item
+      .get("display_name")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_string();
+    let agent_name = item
+      .get("agent_name")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_string();
+    let status = item
+      .get("status")
+      .and_then(|v| v.as_str())
+      .unwrap_or("unknown")
+      .trim()
+      .to_string();
+    let trust_preset = item
+      .get("trust_preset")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_string();
+    let sas_confirmed_local = item
+      .get("sas_confirmed_local")
+      .and_then(|v| v.as_bool())
+      .unwrap_or(false);
+    let attested = item
+      .get("attested")
+      .and_then(|v| v.as_bool())
+      .unwrap_or(false);
+    let chat_session_id = item
+      .get("chat_session_id")
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(ToString::to_string);
+    peers.push(MusePeerContact {
+      muse_id,
+      display_name,
+      agent_name,
+      status,
+      trust_preset,
+      sas_confirmed_local,
+      attested,
+      chat_session_id,
+    });
+  }
+  Ok(peers)
+}
+
+pub(crate) async fn create_muse_peer_invite(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+) -> Result<MusePeerInviteCreated, String> {
+  let req_body = serde_json::json!({
+    "create_request_id": Uuid::new_v4().to_string(),
+    "offered_preset": "restricted",
+    "short_link": true
+  });
+  let (st, val) = daemon_json_with_retry(
+    proxy_url,
+    cookie_header,
+    "POST",
+    "/peers/invites",
+    Some(&req_body),
+    Duration::from_secs(20),
+  )
+  .await?;
+  if !(200..300).contains(&st) {
+    return Err(format!("创建 Muse 互连邀请失败 (HTTP {st}): {val}"));
+  }
+  let root = unwrap_muse_api_result(&val)?;
+  let invite_id = root
+    .get("invite_id_b64")
+    .or_else(|| root.get("invite_id"))
+    .and_then(|v| v.as_str())
+    .unwrap_or("")
+    .trim()
+    .to_string();
+  let mut short_link = root
+    .get("short_link")
+    .or_else(|| root.get("url"))
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToString::to_string);
+  let mut fragment = root
+    .get("fragment")
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToString::to_string)
+    .unwrap_or_default();
+
+  if short_link.is_none() && !invite_id.is_empty() {
+    let encoded_id = percent_encode_path_segment(&invite_id);
+    let link_path = format!("/peers/invites/{encoded_id}/link?short_link=true");
+    if let Ok((lst, lval)) = daemon_json_with_retry(
+      proxy_url,
+      cookie_header,
+      "GET",
+      &link_path,
+      None,
+      Duration::from_secs(12),
+    )
+    .await
+    {
+      if (200..300).contains(&lst) {
+        if let Ok(lroot) = unwrap_muse_api_result(&lval) {
+          if let Some(link) = lroot
+            .get("short_link")
+            .or_else(|| lroot.get("url"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+          {
+            short_link = Some(link.to_string());
+          }
+          if fragment.is_empty() {
+            if let Some(frag) = lroot
+              .get("fragment")
+              .and_then(|v| v.as_str())
+              .map(str::trim)
+              .filter(|s| !s.is_empty())
+            {
+              fragment = frag.to_string();
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if fragment.is_empty() {
+    if let Some(ref link) = short_link {
+      fragment = extract_invite_fragment(link);
+    }
+  }
+  if fragment.is_empty() && short_link.is_none() {
+    return Err("已创建邀请但未返回有效链接或 fragment".to_string());
+  }
+
+  Ok(MusePeerInviteCreated {
+    invite_id,
+    short_link,
+    fragment,
+  })
+}
+
+pub(crate) async fn accept_muse_peer_invite(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  invite_url_or_fragment: &str,
+) -> Result<Value, String> {
+  let fragment = extract_invite_fragment(invite_url_or_fragment);
+  if fragment.is_empty() {
+    return Err("邀请链接或 fragment 不能为空".to_string());
+  }
+  let body = serde_json::json!({ "fragment": fragment });
+  let (st, val) = daemon_json_with_retry(
+    proxy_url,
+    cookie_header,
+    "POST",
+    "/peers/invites/accept",
+    Some(&body),
+    Duration::from_secs(25),
+  )
+  .await?;
+  if !(200..300).contains(&st) {
+    return Err(format!("接受 Muse 互连邀请失败 (HTTP {st}): {val}"));
+  }
+  Ok(val)
+}
+
+pub(crate) async fn confirm_muse_pending_requests(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+) -> Result<usize, String> {
+  let (st, val) = daemon_json_with_retry(
+    proxy_url,
+    cookie_header,
+    "GET",
+    "/peers/requests",
+    None,
+    Duration::from_secs(12),
+  )
+  .await?;
+  if !(200..300).contains(&st) {
+    return Ok(0);
+  }
+  let root = unwrap_muse_api_result(&val)?;
+  let items = root
+    .get("items")
+    .and_then(|v| v.as_array())
+    .or_else(|| root.as_array())
+    .cloned()
+    .unwrap_or_default();
+  let mut confirmed = 0usize;
+  for item in items {
+    let Some(gen_id) = item
+      .get("relationship_generation_id")
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    else {
+      continue;
+    };
+    let path = format!("/peers/requests/{}/confirm", percent_encode_path_segment(gen_id));
+    let empty_body = serde_json::json!({});
+    if let Ok((cst, _)) = daemon_json_with_retry(
+      proxy_url,
+      cookie_header,
+      "POST",
+      &path,
+      Some(&empty_body),
+      Duration::from_secs(15),
+    )
+    .await
+    {
+      if (200..300).contains(&cst) {
+        confirmed += 1;
+      }
+    }
+  }
+  Ok(confirmed)
+}
+
+fn parse_muse_peers_from_val(val: &Value) -> Vec<MusePeerContact> {
+  let Ok(root) = unwrap_muse_api_result(val) else {
+    return Vec::new();
+  };
+  let items = root
+    .get("items")
+    .and_then(|v| v.as_array())
+    .or_else(|| root.as_array())
+    .cloned()
+    .unwrap_or_default();
+  let mut peers = Vec::with_capacity(items.len());
+  for item in items {
+    let muse_id = item
+      .get("muse_id")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim()
+      .to_string();
+    if muse_id.is_empty() {
+      continue;
+    }
+    peers.push(MusePeerContact {
+      muse_id,
+      display_name: item
+        .get("display_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string(),
+      agent_name: item
+        .get("agent_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string(),
+      status: item
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .trim()
+        .to_string(),
+      trust_preset: item
+        .get("trust_preset")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string(),
+      sas_confirmed_local: item
+        .get("sas_confirmed_local")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false),
+      attested: item
+        .get("attested")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false),
+      chat_session_id: item
+        .get("chat_session_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string),
+    });
+  }
+  peers
+}
+
+async fn open_muse_noise_once(
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+) -> Result<MuseNoiseConn, String> {
+  let client = build_protocol_http_client(proxy_url, 30)?;
+  match tokio::time::timeout(
+    Duration::from_secs(38),
+    connect_muse_noise(&client, proxy_url, cookie_header),
+  )
+  .await
+  {
+    Ok(ProtocolOutcome::Ok(c)) => Ok(c),
+    Ok(ProtocolOutcome::NeedsAuth(m)) => Err(format!("需要重新登录: {m}")),
+    Ok(ProtocolOutcome::FallbackWebView(m)) => Err(m),
+    Ok(ProtocolOutcome::NeedsApproval { .. }) => Err("Muse 需要安全审批".to_string()),
+    Err(_) => Err("连接 Muse VM 超时 (38s)".to_string()),
+  }
+}
+
+async fn confirm_single_generation_on_conn(
+  conn: &mut MuseNoiseConn,
+  gen_id: &str,
+) -> Result<bool, String> {
+  let encoded = percent_encode_path_segment(gen_id);
+  // 1. Official `peers.requests.confirm`: POST /peers/requests/{gen_id}/confirm with EMPTY body
+  let confirm_path = format!("/peers/requests/{encoded}/confirm");
+  let (cst, cval) = conn
+    .unary_json(SERVICE_DAEMON, "POST", &confirm_path, &[], Duration::from_secs(10))
+    .await?;
+  if (200..300).contains(&cst) {
+    return Ok(true);
+  }
+
+  // 2. Fallback to official SAS ceremony: GET /peers/requests/{gen_id}/sas -> POST .../sas/confirm
+  let sas_path = format!("/peers/requests/{encoded}/sas");
+  if let Ok((sst, sval)) = conn
+    .unary_json(SERVICE_DAEMON, "GET", &sas_path, &[], Duration::from_secs(10))
+    .await
+  {
+    if (200..300).contains(&sst) {
+      let sroot = unwrap_muse_api_result(&sval).unwrap_or(&sval);
+      if let Some(ceremony_id) = sroot
+        .get("ceremony_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+      {
+        let sas_confirm_path = format!("/peers/requests/{encoded}/sas/confirm");
+        let body = serde_json::to_vec(&serde_json::json!({
+          "relationship_generation_id": gen_id,
+          "ceremony_id": ceremony_id,
+          "confirm_request_id": Uuid::new_v4().to_string(),
+        }))
+        .unwrap_or_default();
+        let (scst, scval) = conn
+          .unary_json(SERVICE_DAEMON, "POST", &sas_confirm_path, &body, Duration::from_secs(15))
+          .await?;
+        if (200..300).contains(&scst) {
+          return Ok(true);
+        }
+        let snip: String = scval.to_string().chars().take(80).collect();
+        return Err(format!("sas_confirm_http={scst}:{snip}"));
+      }
+    }
+  }
+
+  let snip: String = cval.to_string().chars().take(80).collect();
+  Err(format!("confirm_http={cst}:{snip}"))
+}
+
+fn extract_pending_gen_ids_from_peers_val(val: &Value) -> Vec<String> {
+  let Ok(root) = unwrap_muse_api_result(val) else {
+    return Vec::new();
+  };
+  let items = root
+    .get("items")
+    .and_then(|v| v.as_array())
+    .or_else(|| root.as_array())
+    .cloned()
+    .unwrap_or_default();
+  let mut out = Vec::new();
+  for item in items {
+    let status = item
+      .get("status")
+      .and_then(|v| v.as_str())
+      .unwrap_or("")
+      .trim();
+    if status == "verified" {
+      continue;
+    }
+    let gen_id = item
+      .get("relationship_generation_id")
+      .or_else(|| {
+        item
+          .get("pending_request")
+          .and_then(|p| p.get("relationship_generation_id"))
+      })
+      .or_else(|| {
+        item
+          .get("disconnect_binding")
+          .and_then(|p| p.get("relationship_generation_id"))
+      })
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| !s.is_empty());
+    if let Some(gid) = gen_id {
+      if !out.iter().any(|x| x == gid) {
+        out.push(gid.to_string());
+      }
+    }
+  }
+  out
+}
+
+async fn confirm_pending_on_conn(conn: &mut MuseNoiseConn) -> Result<(usize, String), String> {
+  // Meta's current daemon returns 503 peer_operation_unavailable on GET /peers/requests;
+  // official Muse v7.17 reads pending relationship_generation_id from GET /peers instead.
+  let (st, val) = conn
+    .unary_json(SERVICE_DAEMON, "GET", "/peers", &[], Duration::from_secs(10))
+    .await?;
+  if !(200..300).contains(&st) {
+    let snip: String = val.to_string().chars().take(100).collect();
+    return Ok((0, format!("peers_http={st}:{snip}")));
+  }
+  let gen_ids = extract_pending_gen_ids_from_peers_val(&val);
+  if gen_ids.is_empty() {
+    // Capture first non-verified raw item snippet if any exist without relationship_generation_id
+    let sample = unwrap_muse_api_result(&val)
+      .ok()
+      .and_then(|r| r.get("items").and_then(|v| v.as_array()).or_else(|| r.as_array()))
+      .and_then(|arr| {
+        arr
+          .iter()
+          .find(|it| it.get("status").and_then(|v| v.as_str()) != Some("verified"))
+      })
+      .map(|it| it.to_string().chars().take(140).collect::<String>())
+      .unwrap_or_default();
+    return Ok((0, format!("no_gen_id:{sample}")));
+  }
+  let mut confirmed = 0usize;
+  let mut last_fail = String::new();
+  for gid in &gen_ids {
+    match confirm_single_generation_on_conn(conn, gid).await {
+      Ok(true) => confirmed += 1,
+      Ok(false) => {}
+      Err(e) => last_fail = e,
+    }
+  }
+  let diag = if last_fail.is_empty() {
+    format!("pend_n={},ok={confirmed}", gen_ids.len())
+  } else {
+    format!("pend_n={},ok={confirmed},{last_fail}", gen_ids.len())
+  };
+  Ok((confirmed, diag))
+}
+
+fn is_muse_peer_active(c: &MusePeerContact) -> bool {
+  c.status == "verified" || c.status == "confirmed_local" || c.sas_confirmed_local
+}
+
+fn extract_accept_peer_hint(aval: &Value) -> (Option<String>, Option<String>, bool) {
+  let root = unwrap_muse_api_result(aval).unwrap_or(aval);
+  let peer_id = root
+    .get("peer_muse_id")
+    .or_else(|| root.get("muse_id"))
+    .or_else(|| root.get("inviter_muse_id"))
+    .or_else(|| root.get("peer").and_then(|p| p.get("muse_id")))
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToString::to_string);
+  let gen_id = root
+    .get("relationship_generation_id")
+    .or_else(|| {
+      root
+        .get("pending_request")
+        .and_then(|p| p.get("relationship_generation_id"))
+    })
+    .or_else(|| root.get("request_id"))
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToString::to_string);
+  let status_str = root
+    .get("status")
+    .or_else(|| root.get("peer").and_then(|p| p.get("status")))
+    .and_then(|v| v.as_str())
+    .unwrap_or("")
+    .trim()
+    .to_ascii_lowercase();
+  let already_active = matches!(
+    status_str.as_str(),
+    "verified" | "confirmed_local" | "already_connected" | "connected"
+  );
+  (peer_id, gen_id, already_active)
+}
+
+pub(crate) struct MusePairNoiseResult {
+  pub already_connected: bool,
+  pub invite_url: Option<String>,
+  pub invite_id: String,
+  pub host_confirmed: usize,
+  pub peer_confirmed: usize,
+  pub accept_result: Value,
+  pub peers: Vec<MusePeerContact>,
+  pub matched_peer: Option<MusePeerContact>,
+}
+
+/// Pair two Muse accounts by reusing a single Noise WS connection per side (2 handshakes total
+/// instead of 15-21), dramatically reducing latency and 429 rate-limit pressure.
+pub(crate) async fn pair_muse_accounts_over_noise(
+  host_proxy: Option<&url::Url>,
+  host_cookie: &str,
+  peer_proxy: Option<&url::Url>,
+  peer_cookie: &str,
+  peer_uid: Option<&str>,
+  peer_alias: &str,
+) -> Result<MusePairNoiseResult, String> {
+  let matches_peer = |c: &MusePeerContact| -> bool {
+    if !is_muse_peer_active(c) {
+      return false;
+    }
+    if let Some(uid) = peer_uid {
+      if !uid.trim().is_empty() && c.muse_id == uid.trim() {
+        return true;
+      }
+    }
+    !peer_alias.trim().is_empty() && c.agent_name.trim().eq_ignore_ascii_case(peer_alias.trim())
+  };
+
+  // Open both VMs in parallel (cuts cold-start wake-up time in half)
+  let (host_res, peer_res) = tokio::join!(
+    open_muse_noise_once(host_proxy, host_cookie),
+    open_muse_noise_once(peer_proxy, peer_cookie),
+  );
+  let mut host_conn = host_res.map_err(|e| format!("发起号连接失败: {e}"))?;
+  let mut peer_conn = peer_res.map_err(|e| format!("接收号连接失败: {e}"))?;
+
+  // Flush any leftover pending approval requests on both sides from previous runs first
+  let _ = confirm_pending_on_conn(&mut host_conn).await;
+  let _ = confirm_pending_on_conn(&mut peer_conn).await;
+
+  let mut before_host_active_ids: std::collections::HashSet<String> =
+    std::collections::HashSet::new();
+  if let Ok((st, val)) = host_conn
+    .unary_json(SERVICE_DAEMON, "GET", "/peers", &[], Duration::from_secs(10))
+    .await
+  {
+    if (200..300).contains(&st) {
+      let existing = parse_muse_peers_from_val(&val);
+      if let Some(matched) = existing.iter().find(|c| matches_peer(c)).cloned() {
+        return Ok(MusePairNoiseResult {
+          already_connected: true,
+          invite_url: None,
+          invite_id: String::new(),
+          host_confirmed: 0,
+          peer_confirmed: 0,
+          accept_result: Value::Null,
+          peers: existing,
+          matched_peer: Some(matched),
+        });
+      }
+      for c in &existing {
+        if is_muse_peer_active(c) {
+          before_host_active_ids.insert(c.muse_id.clone());
+        }
+      }
+    }
+  }
+
+  let mut before_peer_active_ids: std::collections::HashSet<String> =
+    std::collections::HashSet::new();
+  if let Ok((st, val)) = peer_conn
+    .unary_json(SERVICE_DAEMON, "GET", "/peers", &[], Duration::from_secs(10))
+    .await
+  {
+    if (200..300).contains(&st) {
+      for c in parse_muse_peers_from_val(&val) {
+        if is_muse_peer_active(&c) {
+          before_peer_active_ids.insert(c.muse_id);
+        }
+      }
+    }
+  }
+
+  // 1. Host creates invite on its open Noise connection
+  let invite_req = serde_json::to_vec(&serde_json::json!({
+    "create_request_id": Uuid::new_v4().to_string(),
+    "offered_preset": "restricted",
+    "short_link": true
+  }))
+  .unwrap_or_default();
+  let (ist, ival) = host_conn
+    .unary_json(SERVICE_DAEMON, "POST", "/peers/invites", &invite_req, Duration::from_secs(12))
+    .await
+    .map_err(|e| format!("创建邀请失败: {e}"))?;
+  if !(200..300).contains(&ist) {
+    return Err(format!("创建邀请失败 (HTTP {ist}): {ival}"));
+  }
+  let iroot = unwrap_muse_api_result(&ival)?;
+  let invite_id = iroot
+    .get("invite_id_b64")
+    .or_else(|| iroot.get("invite_id"))
+    .and_then(|v| v.as_str())
+    .unwrap_or("")
+    .trim()
+    .to_string();
+  let mut short_link = iroot
+    .get("short_link")
+    .or_else(|| iroot.get("url"))
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToString::to_string);
+  let mut fragment = iroot
+    .get("fragment")
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToString::to_string)
+    .unwrap_or_default();
+
+  if short_link.is_none() && !invite_id.is_empty() {
+    let encoded_id = percent_encode_path_segment(&invite_id);
+    let link_path = format!("/peers/invites/{encoded_id}/link?short_link=true");
+    if let Ok((lst, lval)) = host_conn
+      .unary_json(SERVICE_DAEMON, "GET", &link_path, &[], Duration::from_secs(8))
+      .await
+    {
+      if (200..300).contains(&lst) {
+        if let Ok(lroot) = unwrap_muse_api_result(&lval) {
+          if let Some(link) = lroot
+            .get("short_link")
+            .or_else(|| lroot.get("url"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+          {
+            short_link = Some(link.to_string());
+          }
+          if fragment.is_empty() {
+            if let Some(frag) = lroot
+              .get("fragment")
+              .and_then(|v| v.as_str())
+              .map(str::trim)
+              .filter(|s| !s.is_empty())
+            {
+              fragment = frag.to_string();
+            }
+          }
+        }
+      }
+    }
+  }
+  if fragment.is_empty() {
+    if let Some(ref link) = short_link {
+      fragment = extract_invite_fragment(link);
+    }
+  }
+  let accept_target = if !fragment.trim().is_empty() {
+    extract_invite_fragment(&fragment)
+  } else {
+    extract_invite_fragment(short_link.as_deref().unwrap_or_default())
+  };
+  if accept_target.is_empty() {
+    return Err("已创建邀请但未返回有效 fragment".to_string());
+  }
+
+  // 2. Peer accepts invite on its open Noise connection
+  let accept_body = serde_json::to_vec(&serde_json::json!({ "fragment": accept_target }))
+    .unwrap_or_default();
+  let (ast, aval) = peer_conn
+    .unary_json(SERVICE_DAEMON, "POST", "/peers/invites/accept", &accept_body, Duration::from_secs(12))
+    .await
+    .map_err(|e| format!("接受邀请失败: {e}"))?;
+  if !(200..300).contains(&ast) {
+    return Err(format!("接受邀请失败 (HTTP {ast}): {aval}"));
+  }
+
+  let (accept_peer_id, accept_gen_id, accept_already_active) = extract_accept_peer_hint(&aval);
+
+  // 3. Poll confirm + verify reusing the SAME two open Noise connections (0 extra handshakes)
+  let mut host_confirmed = 0usize;
+  let mut peer_confirmed = 0usize;
+  let mut host_diag = String::new();
+  let mut peer_diag = String::new();
+  let mut updated_peers = Vec::new();
+  let mut matched_peer = None;
+
+  if let Some(ref gid) = accept_gen_id {
+    if let Ok(true) = confirm_single_generation_on_conn(&mut host_conn, gid).await {
+      host_confirmed += 1;
+    }
+    if let Ok(true) = confirm_single_generation_on_conn(&mut peer_conn, gid).await {
+      peer_confirmed += 1;
+    }
+  }
+
+  for attempt in 0..8 {
+    tokio::time::sleep(Duration::from_millis(if attempt == 0 { 800 } else { 1800 })).await;
+    if let Ok((n, d)) = confirm_pending_on_conn(&mut host_conn).await {
+      host_confirmed += n;
+      host_diag = d;
+    }
+    if let Ok((n, d)) = confirm_pending_on_conn(&mut peer_conn).await {
+      peer_confirmed += n;
+      peer_diag = d;
+    }
+    if let Ok((pst, pval)) = host_conn
+      .unary_json(SERVICE_DAEMON, "GET", "/peers", &[], Duration::from_secs(8))
+      .await
+    {
+      if (200..300).contains(&pst) {
+        updated_peers = parse_muse_peers_from_val(&pval);
+        // Match by: (1) explicit uid/alias, (2) newly appeared active muse_id on host, or (3) accept response hint
+        if let Some(m) = updated_peers
+          .iter()
+          .find(|c| {
+            matches_peer(c)
+              || (is_muse_peer_active(c) && !before_host_active_ids.contains(&c.muse_id))
+              || (is_muse_peer_active(c)
+                && accept_peer_id
+                  .as_deref()
+                  .is_some_and(|pid| c.muse_id == pid))
+          })
+          .cloned()
+        {
+          matched_peer = Some(m);
+          break;
+        }
+      }
+    }
+    // Also check peer side for a newly appeared active peer (covers cases where host already had many peers)
+    if let Ok((pst, pval)) = peer_conn
+      .unary_json(SERVICE_DAEMON, "GET", "/peers", &[], Duration::from_secs(8))
+      .await
+    {
+      if (200..300).contains(&pst) {
+        let peer_side = parse_muse_peers_from_val(&pval);
+        if let Some(m) = peer_side
+          .iter()
+          .find(|c| is_muse_peer_active(c) && !before_peer_active_ids.contains(&c.muse_id))
+          .cloned()
+        {
+          matched_peer = Some(m);
+          break;
+        }
+      }
+    }
+    if accept_already_active && attempt >= 1 {
+      break;
+    }
+  }
+
+  if matched_peer.is_none() && !accept_already_active {
+    let mut status_counts: std::collections::BTreeMap<String, usize> =
+      std::collections::BTreeMap::new();
+    for p in &updated_peers {
+      *status_counts.entry(p.status.clone()).or_insert(0) += 1;
+    }
+    let status_summary: String = status_counts
+      .iter()
+      .map(|(k, v)| format!("{k}:{v}"))
+      .collect::<Vec<_>>()
+      .join(",");
+    return Err(format!(
+      "服务端待确认（peers={} [{}] | host:{host_diag} | peer:{peer_diag}）",
+      updated_peers.len(),
+      status_summary,
+    ));
+  }
+
+  Ok(MusePairNoiseResult {
+    already_connected: false,
+    invite_url: short_link,
+    invite_id,
+    host_confirmed,
+    peer_confirmed,
+    accept_result: aval,
+    peers: updated_peers,
+    matched_peer,
+  })
 }
 
 #[cfg(test)]
@@ -13014,6 +14265,34 @@ mod tests {
   }
 
   #[test]
+  fn chat_capability_bodies_match_v719_and_parse_notary_expiry() {
+    let sub: Value = serde_json::from_str(&muse_chat_subscribe_body(Some("s-1"))).unwrap();
+    assert_eq!(sub["after_stream_seq"], 0);
+    assert_eq!(sub["after_chat_event_seq"], 0);
+    assert_eq!(sub["session_id"], "s-1");
+    let caps = sub["capabilities"].as_array().unwrap();
+    assert!(caps.iter().any(|c| c == "chat_cancel"));
+    assert!(caps.iter().any(|c| c == "delta_stream"));
+    assert!(caps.iter().any(|c| c == "voice_reply_captions"));
+    let sub_no_sid: Value = serde_json::from_str(&muse_chat_subscribe_body(None)).unwrap();
+    assert!(sub_no_sid.get("session_id").is_none());
+
+    let items = vec![serde_json::json!({ "type": "text", "text": "hi" })];
+    let stream: Value = serde_json::from_str(&muse_chat_stream_body(&items, "node-1", None)).unwrap();
+    assert_eq!(stream["node_id"], "node-1");
+    assert!(stream.get("session_id").is_none());
+    let stream_caps = stream["capabilities"].as_array().unwrap();
+    assert!(stream_caps.iter().any(|c| c == "chat_cancel"));
+    assert!(!stream_caps.iter().any(|c| c == "voice_reply_captions"));
+
+    assert_eq!(parse_muse_epoch_secs(Some(&serde_json::json!(1_750_000_000_000u64))), Some(1_750_000_000));
+    assert_eq!(parse_muse_epoch_secs(Some(&serde_json::json!(1_750_000_000u64))), Some(1_750_000_000));
+    assert_eq!(parse_muse_epoch_secs(Some(&serde_json::json!(0))), None);
+    assert_eq!(parse_muse_epoch_secs(Some(&serde_json::json!("1750000000000"))), Some(1_750_000_000));
+    assert_eq!(parse_muse_epoch_secs(None), None);
+  }
+
+  #[test]
   fn build_muse_approval_request_extracts_host_explanation_and_observed_command() {
     let item = serde_json::json!({
       "title": "需要外发确认",
@@ -13038,6 +14317,20 @@ mod tests {
     ));
     assert!(!muse_text_promises_async_media(
       "不要生成视频了，我只是先问问方案。"
+    ));
+  }
+
+  #[test]
+  fn builtin_onboarding_and_connector_icons_are_filtered_from_media() {
+    assert!(is_muse_builtin_ui_or_onboarding_media(Some("crons.png"), "/assets/crons.png"));
+    assert!(is_muse_builtin_ui_or_onboarding_media(None, "files/avatars.png?v=1"));
+    assert!(is_muse_builtin_ui_or_onboarding_media(
+      Some("Gmail"),
+      "https://scontent.xx.fbcdn.net/v/t39.82052-6/727276654_n.png?stp=dst-png_s200x200"
+    ));
+    assert!(!is_muse_builtin_ui_or_onboarding_media(
+      Some("muse1mtwmhjz-e97d4290.webp"),
+      "/files/muse1mtwmhjz-e97d4290.webp"
     ));
   }
 }

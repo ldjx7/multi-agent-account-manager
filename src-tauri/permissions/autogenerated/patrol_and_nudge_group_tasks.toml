@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-patrol-and-nudge-group-tasks"
+description = "Enables the patrol_and_nudge_group_tasks command without any pre-configured scope."
+commands.allow = ["patrol_and_nudge_group_tasks"]
+
+[[permission]]
+identifier = "deny-patrol-and-nudge-group-tasks"
+description = "Denies the patrol_and_nudge_group_tasks command without any pre-configured scope."
+commands.deny = ["patrol_and_nudge_group_tasks"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-batch-dispatch-group-tasks"
+description = "Enables the batch_dispatch_group_tasks command without any pre-configured scope."
+commands.allow = ["batch_dispatch_group_tasks"]
+
+[[permission]]
+identifier = "deny-batch-dispatch-group-tasks"
+description = "Denies the batch_dispatch_group_tasks command without any pre-configured scope."
+commands.deny = ["batch_dispatch_group_tasks"]

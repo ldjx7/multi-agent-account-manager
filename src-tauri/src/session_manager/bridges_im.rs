@@ -141,7 +141,7 @@ impl SessionManager {
         } else {
           None
         };
-        let dot_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
+        let dot_dir = crate::platform::resolve_profiles_dir(&locked.app_data_dir).join(&key.uuid);
         (proxy_url, timezone, None, cue_prof, dot_dir)
       }
     };

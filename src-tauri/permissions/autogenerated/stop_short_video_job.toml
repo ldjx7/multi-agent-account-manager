@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-stop-short-video-job"
+description = "Enables the stop_short_video_job command without any pre-configured scope."
+commands.allow = ["stop_short_video_job"]
+
+[[permission]]
+identifier = "deny-stop-short-video-job"
+description = "Denies the stop_short_video_job command without any pre-configured scope."
+commands.deny = ["stop_short_video_job"]

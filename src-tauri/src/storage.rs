@@ -775,6 +775,10 @@ fn default_muse_video_max_switches() -> u8 {
   3
 }
 
+fn default_shared_ip_warning_threshold() -> u8 {
+  3
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -795,9 +799,19 @@ pub struct AppSettings {
   #[serde(default)]
   pub auto_approve: bool,
   #[serde(default)]
+  pub auto_approve_always: bool,
+  #[serde(default)]
   pub isolate_same_proxy_keep_alive: bool,
   #[serde(default = "default_true")]
+  pub keep_alive_chitchat_enabled: bool,
+  #[serde(default)]
   pub shared_ip_warning_enabled: bool,
+  #[serde(default = "default_shared_ip_warning_threshold")]
+  pub shared_ip_warning_threshold: u8,
+  #[serde(default = "default_true")]
+  pub fingerprint_guard_enabled: bool,
+  #[serde(default = "default_true")]
+  pub webrtc_leak_guard_enabled: bool,
   #[serde(default = "default_max_warm_desktop_views")]
   pub max_warm_desktop_views: u8,
   #[serde(default = "default_idle_reclaim_mins")]
@@ -869,14 +883,19 @@ impl Default for AppSettings {
     Self {
       minimize_to_tray: true,
       prevent_sleep: false,
-      telemetry_enabled: true,
+      telemetry_enabled: false,
       telemetry_consent_version: CURRENT_TELEMETRY_CONSENT_VERSION,
       global_shortcut: default_global_shortcut(),
       ui_zoom_percent: default_ui_zoom_percent(),
       download_directory: None,
       auto_approve: false,
+      auto_approve_always: false,
       isolate_same_proxy_keep_alive: false,
-      shared_ip_warning_enabled: true,
+      keep_alive_chitchat_enabled: true,
+      shared_ip_warning_enabled: false,
+      shared_ip_warning_threshold: default_shared_ip_warning_threshold(),
+      fingerprint_guard_enabled: true,
+      webrtc_leak_guard_enabled: true,
       max_warm_desktop_views: default_max_warm_desktop_views(),
       idle_reclaim_mins: default_idle_reclaim_mins(),
       silent_sync_interval_mins: default_silent_sync_interval_mins(),
@@ -1054,6 +1073,10 @@ pub struct AccountRecord {
   pub alias: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub account_email: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub remote_user_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub totp_secret: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub group_name: Option<String>,
   pub created_at_ms: u64,
@@ -2363,6 +2386,20 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         .and_then(|v| v.as_str())
         .and_then(normalize_account_email)
         .or_else(|| normalize_account_email(&alias));
+      let remote_user_id = item_obj
+        .get("remoteUserId")
+        .or_else(|| item_obj.get("remote_user_id"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 120)
+        .map(ToString::to_string);
+      let totp_secret = item_obj
+        .get("totpSecret")
+        .or_else(|| item_obj.get("totp_secret"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 512)
+        .map(ToString::to_string);
       let group_name = item_obj
         .get("groupName")
         .or_else(|| item_obj.get("group_name"))
@@ -2416,6 +2453,8 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         uuid,
         alias,
         account_email,
+        remote_user_id,
+        totp_secret,
         group_name,
         created_at_ms,
         auto_alias,
@@ -2532,6 +2571,13 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       .and_then(|v| v.as_bool())
     {
       settings.auto_approve = auto_approve;
+    }
+    if let Some(v) = settings_obj
+      .get("autoApproveAlways")
+      .or_else(|| settings_obj.get("auto_approve_always"))
+      .and_then(|v| v.as_bool())
+    {
+      settings.auto_approve_always = v;
     }
     if let Some(isolate) = settings_obj
       .get("isolateSameProxyKeepAlive")
@@ -4882,7 +4928,7 @@ mod tests {
   fn telemetry_defaults_on_and_respects_user_toggle() {
     use super::{AppSettings, CURRENT_TELEMETRY_CONSENT_VERSION};
     let defaults = AppSettings::default();
-    assert!(defaults.telemetry_enabled);
+    assert!(!defaults.telemetry_enabled);
     assert_eq!(defaults.telemetry_consent_version, CURRENT_TELEMETRY_CONSENT_VERSION);
 
     let legacy_omitted = serde_json::json!({
@@ -4890,7 +4936,7 @@ mod tests {
       "settings": {}
     });
     let (migrated_omitted, _) = migrate_from_value(legacy_omitted).expect("migrate legacy omitted telemetry");
-    assert!(migrated_omitted.settings.telemetry_enabled);
+    assert!(!migrated_omitted.settings.telemetry_enabled);
     assert_eq!(
       migrated_omitted.settings.telemetry_consent_version,
       CURRENT_TELEMETRY_CONSENT_VERSION
