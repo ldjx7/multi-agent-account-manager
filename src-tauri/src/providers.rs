@@ -35,6 +35,10 @@ impl ProviderId {
     Self("pickle".to_string())
   }
 
+  pub fn telegram() -> Self {
+    Self("telegram".to_string())
+  }
+
   pub fn api() -> Self {
     Self("api".to_string())
   }
@@ -75,6 +79,10 @@ impl ProviderId {
     self.0 == "pickle"
   }
 
+  pub fn is_telegram(&self) -> bool {
+    self.0 == "telegram"
+  }
+
   pub fn is_api(&self) -> bool {
     self.0 == "api"
   }
@@ -91,7 +99,7 @@ impl ProviderId {
   pub fn is_builtin(&self) -> bool {
     matches!(
       self.as_str(),
-      "muse" | "hark" | "cue" | "xiaodou" | "dot" | "gemini" | "pickle" | "instinct" | "grok"
+      "muse" | "hark" | "cue" | "xiaodou" | "dot" | "gemini" | "pickle" | "telegram" | "instinct" | "grok"
     )
   }
 
@@ -225,6 +233,25 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
       ],
     },
     builtin_web_provider("instinct", "Instinct", "https://app.instinct.com/", &["instinct.com"]),
+    ProviderSpec {
+      info: ProviderInfo {
+        id: ProviderId::telegram(),
+        name: "Telegram".to_string(),
+        short_name: "TG".to_string(),
+        enabled: true,
+        status_text: "已启用".to_string(),
+        entry_url: "https://web.telegram.org/k/".to_string(),
+        homepage_url: "https://telegram.org/".to_string(),
+        callback_origins: vec!["https://web.telegram.org".to_string()],
+        verified_methods: vec!["phone".to_string(), "qr".to_string()],
+        is_custom: false,
+      },
+      allowed_hosts: vec![
+        "telegram.org".to_string(),
+        "web.telegram.org".to_string(),
+        "t.me".to_string(),
+      ],
+    },
     builtin_web_provider(
       "grok",
       "Grok Bot",

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-install-tdlib-runtime"
+description = "Enables the install_tdlib_runtime command without any pre-configured scope."
+commands.allow = ["install_tdlib_runtime"]
+
+[[permission]]
+identifier = "deny-install-tdlib-runtime"
+description = "Denies the install_tdlib_runtime command without any pre-configured scope."
+commands.deny = ["install_tdlib_runtime"]

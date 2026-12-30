@@ -1141,7 +1141,11 @@ impl SessionManager {
         if let Some(slot) = &locked.active_slot {
           if slot.committed && slot.account_key == key && !is_cold_start {
             #[cfg(desktop)]
-            return Ok(Self::snapshot_from_locked(&locked));
+            {
+              if locked.selected_provider_id == key.provider_id {
+                return Ok(Self::snapshot_from_locked(&locked));
+              }
+            }
           }
         }
       }
@@ -1253,6 +1257,7 @@ impl SessionManager {
           } else {
             return Err("未找到对应的 API / CLI 成员配置".to_string());
           };
+          locked.selected_provider_id = key.provider_id.clone();
           locked.active_group_id = None;
           locked.cue_browser_waiting_uuid = None;
           locked.hark_browser_waiting_uuid = None;
@@ -1268,6 +1273,40 @@ impl SessionManager {
           self.active_view_id.store(vid, Ordering::SeqCst);
           if let Some(main_win) = app.get_window("main") {
             let _ = main_win.set_title(&display_title);
+          }
+          Self::apply_desktop_layout_locked(app, &locked);
+          return Ok(Self::snapshot_from_locked(&locked));
+        }
+        if key.provider_id.is_telegram() {
+          let Some(acc) = locked
+            .store
+            .accounts
+            .iter()
+            .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+            .cloned()
+          else {
+            self.hide_foreground_slot(app, next_seq, &mut locked).await;
+            locked.notice = Some("账号归属核对失败，已回到管理页".to_string());
+            return Ok(Self::snapshot_from_locked(&locked));
+          };
+          locked.selected_provider_id = key.provider_id.clone();
+          locked.active_group_id = None;
+          locked.cue_browser_waiting_uuid = None;
+          locked.hark_browser_waiting_uuid = None;
+          locked.notice = None;
+          self.hide_foreground_slot(app, next_seq, &mut locked).await;
+          let vid = self.view_counter.fetch_add(1, Ordering::SeqCst);
+          locked.active_slot = Some(ActiveSessionSlot {
+            account_key: key.clone(),
+            view_instance_id: vid,
+            switch_seq: next_seq,
+            committed: true,
+          });
+          self.active_view_id.store(vid, Ordering::SeqCst);
+          locked.last_active_per_provider.insert(key.provider_id.clone(), key.clone());
+          let _ = locked.persist_metadata();
+          if let Some(main_win) = app.get_window("main") {
+            let _ = main_win.set_title(&format!("Telegram · {}", acc.alias));
           }
           Self::apply_desktop_layout_locked(app, &locked);
           return Ok(Self::snapshot_from_locked(&locked));
@@ -1294,6 +1333,7 @@ impl SessionManager {
             return Ok(Self::snapshot_from_locked(&locked));
           };
 
+          locked.selected_provider_id = key.provider_id.clone();
           locked.active_group_id = None;
           locked.selected_provider_id = key.provider_id.clone();
           locked.cue_browser_waiting_uuid = None;
@@ -1647,6 +1687,7 @@ impl SessionManager {
           if !has_ext && !is_virtual_brain {
             return Err("未找到对应的 API / CLI 成员配置".to_string());
           }
+          locked.selected_provider_id = key.provider_id.clone();
           locked.active_group_id = None;
           locked.notice = None;
           self.hide_foreground_slot(app, next_seq, &mut locked).await;
@@ -3122,6 +3163,8 @@ impl SessionManager {
     #[cfg(not(windows))]
     let webview = main_win.add_child(build(), init_pos, init_size)
       .map_err(|error| format!("创建独立账号视图失败: {error}"))?;
+    #[cfg(windows)]
+    platform::attach_windows_account_process_recovery(&webview);
 
     let (effective_zoom, keep_behind, keep_offscreen_win, is_extra_visible) = {
       let locked = self.inner.lock().await;

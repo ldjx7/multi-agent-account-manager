@@ -1069,6 +1069,69 @@ pub fn normalize_account_group_name(raw: &str) -> Option<String> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TelegramFingerprint {
+  pub device_model: String,
+  pub system_version: String,
+  pub application_version: String,
+  pub system_language_code: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub api_id: Option<i32>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub api_hash: Option<String>,
+  pub locked_at_ms: u64,
+}
+
+pub fn generate_telegram_fingerprint(timezone_hint: Option<&str>) -> TelegramFingerprint {
+  use rand::seq::SliceRandom;
+  let mut rng = rand::thread_rng();
+  let profiles: &[(&str, &str)] = &[
+    ("Surface Laptop 5", "Windows 11"),
+    ("ThinkPad X1 Carbon Gen 11", "Windows 11"),
+    ("ROG Zephyrus G14", "Windows 11"),
+    ("OptiPlex 7090", "Windows 10"),
+    ("XPS 15 9530", "Windows 11"),
+    ("HP EliteBook 840 G10", "Windows 11"),
+    ("MacBookPro18,1", "macOS 14.5"),
+    ("MacBookAir10,1", "macOS 14.6"),
+    ("iMac21,1", "macOS 15.0"),
+    ("Desktop", "Windows 11"),
+  ];
+  let app_versions: &[&str] = &[
+    "5.1.7 x64",
+    "5.2.3 x64",
+    "5.4.1 x64",
+    "5.5.5 x64",
+    "4.16.8 x64",
+  ];
+  let (device_model, system_version) = profiles.choose(&mut rng).copied().unwrap_or(("Desktop", "Windows 11"));
+  let application_version = app_versions.choose(&mut rng).copied().unwrap_or("5.4.1 x64");
+  let system_language_code = match timezone_hint.unwrap_or("").trim() {
+    tz if tz.starts_with("Asia/Shanghai") || tz.starts_with("Asia/Chongqing") => "zh-CN",
+    tz if tz.starts_with("Asia/Taipei") || tz.starts_with("Asia/Hong_Kong") => "zh-TW",
+    tz if tz.starts_with("Asia/Tokyo") => "ja-JP",
+    tz if tz.starts_with("Asia/Seoul") => "ko-KR",
+    tz if tz.starts_with("Europe/Berlin") => "de-DE",
+    tz if tz.starts_with("Europe/Paris") => "fr-FR",
+    tz if tz.starts_with("Europe/London") => "en-GB",
+    _ => "en-US",
+  };
+  TelegramFingerprint {
+    device_model: device_model.to_string(),
+    system_version: system_version.to_string(),
+    application_version: application_version.to_string(),
+    system_language_code: system_language_code.to_string(),
+    api_id: None,
+    api_hash: None,
+    locked_at_ms: now_ms(),
+  }
+}
+
+pub fn telegram_profile_dirs(profile_dir: &Path) -> (PathBuf, PathBuf) {
+  (profile_dir.join("tg_db"), profile_dir.join("tg_files"))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AccountRecord {
   pub provider_id: ProviderId,
   pub uuid: String,
@@ -1134,6 +1197,8 @@ pub struct AccountRecord {
   pub video_completed_timestamps_ms: Vec<u64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub video_observed_daily_cap: Option<u16>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub telegram_fingerprint: Option<TelegramFingerprint>,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -2450,6 +2515,10 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         .and_then(|v| v.as_u64())
         .filter(|&v| v > 0 && v <= u16::MAX as u64)
         .map(|v| v as u16);
+      let telegram_fingerprint = item_obj
+        .get("telegramFingerprint")
+        .or_else(|| item_obj.get("telegram_fingerprint"))
+        .and_then(|v| serde_json::from_value::<TelegramFingerprint>(v.clone()).ok());
 
       accounts.push(AccountRecord {
         provider_id,
@@ -2486,6 +2555,7 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         video_quota_streak,
         video_completed_timestamps_ms,
         video_observed_daily_cap,
+        telegram_fingerprint,
       });
     }
   }

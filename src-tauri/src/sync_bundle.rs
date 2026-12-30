@@ -2782,6 +2782,7 @@ mod tests {
         video_quota_streak: 0,
         video_completed_timestamps_ms: Vec::new(),
         video_observed_daily_cap: None,
+        telegram_fingerprint: None,
       }],
       account_cookies: cookies,
       dot_oauth_credentials: BTreeMap::new(),

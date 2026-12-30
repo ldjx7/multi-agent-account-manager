@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-regenerate-telegram-fingerprint"
+description = "Enables the regenerate_telegram_fingerprint command without any pre-configured scope."
+commands.allow = ["regenerate_telegram_fingerprint"]
+
+[[permission]]
+identifier = "deny-regenerate-telegram-fingerprint"
+description = "Denies the regenerate_telegram_fingerprint command without any pre-configured scope."
+commands.deny = ["regenerate_telegram_fingerprint"]

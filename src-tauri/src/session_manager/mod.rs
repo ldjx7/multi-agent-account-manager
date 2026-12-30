@@ -1871,7 +1871,7 @@ impl SessionManager {
             if let Some(ref slot) = locked.active_slot {
               push_vis(&slot.account_key);
             }
-            if !locked.desktop_extra_blocked {
+            if !locked.desktop_extra_blocked && !locked.modal_active {
               for (ek, ..) in &locked.desktop_extra_webviews {
                 push_vis(ek);
               }
@@ -4447,10 +4447,32 @@ impl SessionManager {
                 && locked.in_flight_group_members.get(&key).copied().unwrap_or(0) == 0
             })
           };
-          if switched_back {
-            platform::resume_windows_webview(&wv);
-          } else {
-            suspended_flag.store(true, Ordering::SeqCst);
+      if switched_back {
+        platform::resume_windows_webview(&wv);
+        let _ = wv.show();
+        let locked = self.inner.lock().await;
+        Self::apply_desktop_layout_locked(app, &locked);
+      } else {
+        suspended_flag.store(true, Ordering::SeqCst);
+      }
+    }
+  }
+}
+
+    // Active foreground health check: ensure the committed active account WebView is never stuck hidden/suspended.
+    {
+      let locked = self.inner.lock().await;
+      if !locked.modal_active {
+        if let Some(slot) = locked.active_slot.as_ref().filter(|s| s.committed) {
+          let hiding_native = slot.account_key.provider_id.is_external()
+            || locked
+              .store
+              .accounts
+              .iter()
+              .find(|a| a.provider_id == slot.account_key.provider_id && a.uuid == slot.account_key.uuid)
+              .is_some_and(Self::uses_native_direct_stage);
+          if !hiding_native {
+            Self::apply_desktop_layout_locked(app, &locked);
           }
         }
       }
@@ -4555,7 +4577,7 @@ impl SessionManager {
   fn sync_visible_extra_view_ids(&self, locked: &InnerState) {
     let mut set = self.visible_extra_view_ids.lock().unwrap();
     set.clear();
-    if !locked.desktop_extra_blocked {
+    if !locked.desktop_extra_blocked && !locked.modal_active {
       for (key, ..) in &locked.desktop_extra_webviews {
         if let Some(entry) = locked.warm_pool.get(key) {
           set.insert(entry.view_instance_id);
@@ -4685,7 +4707,7 @@ impl SessionManager {
 
     let base_zoom = (normalize_ui_zoom_percent(locked.store.settings.ui_zoom_percent) as f64) / 100.0;
     let mut extra_rects: HashMap<AccountKey, (i32, i32, u32, u32, Option<f64>)> = HashMap::new();
-    if !locked.desktop_extra_blocked {
+    if !locked.desktop_extra_blocked && !locked.modal_active {
       for (key, lx, ly, lw, lh, extra_zoom) in &locked.desktop_extra_webviews {
         if !lw.is_finite() || !lh.is_finite() || !lx.is_finite() || !ly.is_finite() {
           continue;
@@ -4711,6 +4733,29 @@ impl SessionManager {
           position: tauri::PhysicalPosition::new(0, 0).into(),
           size: tauri::PhysicalSize::new(phys_size.width, phys_size.height).into(),
         });
+      }
+      #[cfg(windows)]
+      {
+        let has_single_webview = active_committed_label
+          .as_ref()
+          .is_some_and(|_| right_phys > 1 && wv_height_phys > 1)
+          && !locked
+            .active_slot
+            .as_ref()
+            .is_some_and(|s| extra_rects.contains_key(&s.account_key));
+        let has_extra_webviews = !extra_rects.is_empty() && !locked.desktop_extra_blocked;
+        let pin_bottom = !locked.modal_active && (has_single_webview || has_extra_webviews);
+        let mut hole_rects: Vec<(i32, i32, u32, u32)> = Vec::new();
+        if pin_bottom {
+          if has_extra_webviews {
+            for (px, py, pw, ph, _) in extra_rects.values() {
+              hole_rects.push((*px, *py, *pw, *ph));
+            }
+          } else if has_single_webview {
+            hole_rects.push((left_phys as i32, top_phys as i32, right_phys, wv_height_phys));
+          }
+        }
+        platform::set_windows_manager_bottom_guard(&mgr_wv, pin_bottom, hole_rects);
       }
     }
 
@@ -4818,8 +4863,9 @@ impl SessionManager {
               if let Some(mgr_wv) = app.get_webview("manager") {
                 platform::lower_windows_webview_to_bottom(&mgr_wv);
               }
-              platform::resume_windows_webview(&acc_wv);
+              platform::ensure_windows_webview_visible_and_active(&acc_wv);
             }
+            #[cfg(not(windows))]
             platform::raise_desktop_webview_to_front(&acc_wv);
             if !locked.desktop_resizing {
               Self::set_right_webview_input_frozen(&acc_wv, false);
@@ -4892,7 +4938,7 @@ impl SessionManager {
         }
       }
     }
-    if locked.desktop_extra_blocked {
+    if locked.desktop_extra_blocked || locked.modal_active {
       for (key, ..) in &locked.desktop_extra_webviews {
         if let Some(entry) = locked.warm_pool.get(key) {
           if locked.take_reset_extra_zoom(&entry.webview_label, base_zoom) {

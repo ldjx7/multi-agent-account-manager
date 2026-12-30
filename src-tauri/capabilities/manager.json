@@ -282,6 +282,21 @@
     "allow-probe-orca-bots-cmd",
     "allow-get-dispatch-tunnel-status",
     "allow-start-dispatch-tunnel",
-    "allow-stop-dispatch-tunnel"
+    "allow-stop-dispatch-tunnel",
+    "allow-get-tdlib-runtime-status",
+    "allow-install-tdlib-runtime",
+    "allow-start-telegram-account",
+    "allow-get-telegram-account-state",
+    "allow-request-telegram-qr-login",
+    "allow-send-telegram-phone-number",
+    "allow-submit-telegram-auth-code",
+    "allow-submit-telegram-auth-password",
+    "allow-logout-telegram-account",
+    "allow-stop-telegram-account",
+    "allow-load-telegram-chats",
+    "allow-get-telegram-chat-history",
+    "allow-send-telegram-message",
+    "allow-update-telegram-fingerprint",
+    "allow-regenerate-telegram-fingerprint"
   ]
 }

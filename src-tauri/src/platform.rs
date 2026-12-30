@@ -761,7 +761,7 @@ pub fn format_account_proxy(proxy: &url::Url) -> String {
 
 #[cfg(windows)]
 pub const WINDOWS_DEFAULT_ACCOUNT_BROWSER_ARGS: &str =
-  "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+  "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
    --disable-background-timer-throttling \
    --disable-renderer-backgrounding \
    --disable-backgrounding-occluded-windows \
@@ -2015,136 +2015,304 @@ pub fn position_macos_traffic_lights(window: &tauri::Window, x: f64, center_y: f
 #[cfg(windows)]
 pub fn raise_windows_webview_to_front(webview: &tauri::Webview) {
   let _ = webview.with_webview(|platform_wv| unsafe {
-    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-      GetClientRect, GetWindow, GetWindowRect, SetWindowPos, GW_CHILD, GW_HWNDNEXT, HWND_TOP,
-      SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+      GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, HWND_TOP, SWP_FRAMECHANGED,
+      SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, WS_CHILD, WS_CLIPSIBLINGS,
     };
 
-    let mut parent = HWND::default();
-    if platform_wv.controller().ParentWindow(&mut parent).is_err() || parent.is_invalid() {
+    let mut container_hwnd = HWND::default();
+    if platform_wv.controller().ParentWindow(&mut container_hwnd).is_err()
+      || container_hwnd.is_invalid()
+    {
       return;
     }
-    let mut target_bounds = RECT::default();
-    if platform_wv.controller().Bounds(&mut target_bounds).is_err() {
+    let style = GetWindowLongPtrW(container_hwnd, GWL_STYLE) as u32;
+    if (style & WS_CHILD.0) == 0 {
       return;
     }
-    let target_w = target_bounds.right - target_bounds.left;
-    let target_h = target_bounds.bottom - target_bounds.top;
-    if target_w <= 1 || target_h <= 1 {
-      return;
-    }
-
-    let mut p_win = RECT::default();
-    let mut p_cli = RECT::default();
-    let _ = GetWindowRect(parent, &mut p_win);
-    let _ = GetClientRect(parent, &mut p_cli);
-    let frame_w = (p_win.right - p_win.left) - (p_cli.right - p_cli.left);
-    let border_x = frame_w / 2;
-    let client_origin_x = p_win.left + border_x;
-    let client_origin_y = p_win.bottom - border_x - (p_cli.bottom - p_cli.top);
-
-    let mut best_child: Option<HWND> = None;
-    let mut best_score = i32::MAX;
-    let mut child = GetWindow(parent, GW_CHILD).unwrap_or_default();
-    while !child.is_invalid() {
-      let mut cr = RECT::default();
-      if GetWindowRect(child, &mut cr).is_ok() {
-        let cw = cr.right - cr.left;
-        let ch = cr.bottom - cr.top;
-        let rel_x = cr.left - client_origin_x;
-        let rel_y = cr.top - client_origin_y;
-        let diff = (cw - target_w).abs()
-          + (ch - target_h).abs()
-          + (rel_x - target_bounds.left).abs()
-          + (rel_y - target_bounds.top).abs();
-        if diff <= 16 && diff < best_score {
-          best_score = diff;
-          best_child = Some(child);
-        }
-      }
-      child = GetWindow(child, GW_HWNDNEXT).unwrap_or_default();
-    }
-
-    if let Some(target_hwnd) = best_child {
-      let _ = SetWindowPos(
-        target_hwnd,
-        Some(HWND_TOP),
-        0,
-        0,
-        0,
-        0,
-        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOOWNERZORDER | SWP_NOSIZE,
+    if (style & WS_CLIPSIBLINGS.0) == 0 {
+      let _ = SetWindowLongPtrW(
+        container_hwnd,
+        GWL_STYLE,
+        (style | WS_CLIPSIBLINGS.0) as isize,
       );
     }
+    let _ = SetWindowPos(
+      container_hwnd,
+      Some(HWND_TOP),
+      0,
+      0,
+      0,
+      0,
+      SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOOWNERZORDER | SWP_NOSIZE | SWP_FRAMECHANGED,
+    );
+  });
+}
+
+#[cfg(windows)]
+pub fn ensure_windows_webview_visible_and_active(webview: &tauri::Webview) {
+  let _ = webview.with_webview(|platform_wv| unsafe {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use windows::core::{Interface, BOOL};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+      GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_STYLE, HWND_TOP,
+      SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOW,
+      WS_CHILD, WS_CLIPSIBLINGS,
+    };
+
+    let controller = platform_wv.controller();
+    let _ = controller.SetIsVisible(true);
+    if let Ok(core) = controller.CoreWebView2() {
+      if let Ok(core3) = core.cast::<ICoreWebView2_3>() {
+        let mut suspended = BOOL::default();
+        if core3.IsSuspended(&mut suspended).is_ok() && suspended.as_bool() {
+          let _ = core3.Resume();
+        }
+      }
+    }
+    let mut container_hwnd = HWND::default();
+    if controller.ParentWindow(&mut container_hwnd).is_ok() && !container_hwnd.is_invalid() {
+      let style = GetWindowLongPtrW(container_hwnd, GWL_STYLE) as u32;
+      if (style & WS_CHILD.0) != 0 {
+        if (style & WS_CLIPSIBLINGS.0) == 0 {
+          let _ = SetWindowLongPtrW(
+            container_hwnd,
+            GWL_STYLE,
+            (style | WS_CLIPSIBLINGS.0) as isize,
+          );
+        }
+        let _ = ShowWindow(container_hwnd, SW_SHOW);
+        let _ = SetWindowPos(
+          container_hwnd,
+          Some(HWND_TOP),
+          0,
+          0,
+          0,
+          0,
+          SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOOWNERZORDER | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+      }
+    }
+  });
+}
+
+#[cfg(windows)]
+static WINDOWS_MANAGER_PINNED_TO_BOTTOM: std::sync::atomic::AtomicBool =
+  std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(windows)]
+static WINDOWS_MANAGER_SUBCLASSED_HWND: std::sync::atomic::AtomicIsize =
+  std::sync::atomic::AtomicIsize::new(0);
+
+#[cfg(windows)]
+static WINDOWS_MANAGER_PREV_WNDPROC: std::sync::atomic::AtomicIsize =
+  std::sync::atomic::AtomicIsize::new(0);
+
+#[cfg(windows)]
+pub fn reset_windows_manager_zorder_guard() {
+  WINDOWS_MANAGER_SUBCLASSED_HWND.store(0, std::sync::atomic::Ordering::SeqCst);
+  WINDOWS_MANAGER_PREV_WNDPROC.store(0, std::sync::atomic::Ordering::SeqCst);
+  if let Ok(mut guard) = WINDOWS_MANAGER_LAST_HOLE_SIG.lock() {
+    *guard = None;
+  }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn manager_zorder_wndproc(
+  hwnd: windows::Win32::Foundation::HWND,
+  msg: u32,
+  wparam: windows::Win32::Foundation::WPARAM,
+  lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+  use windows::Win32::UI::WindowsAndMessaging::{
+    CallWindowProcW, DefWindowProcW, SetWindowLongPtrW, GWLP_WNDPROC, HWND_BOTTOM, SWP_NOZORDER,
+    WINDOWPOS, WM_NCDESTROY, WM_WINDOWPOSCHANGING, WNDPROC,
+  };
+
+  let prev_raw = WINDOWS_MANAGER_PREV_WNDPROC.load(std::sync::atomic::Ordering::Acquire);
+  if msg == WM_NCDESTROY {
+    let raw = hwnd.0 as isize;
+    if WINDOWS_MANAGER_SUBCLASSED_HWND
+      .compare_exchange(
+        raw,
+        0,
+        std::sync::atomic::Ordering::SeqCst,
+        std::sync::atomic::Ordering::SeqCst,
+      )
+      .is_ok()
+    {
+      if prev_raw != 0 {
+        let _ = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, prev_raw);
+      }
+      WINDOWS_MANAGER_PREV_WNDPROC.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+  } else if msg == WM_WINDOWPOSCHANGING
+    && WINDOWS_MANAGER_PINNED_TO_BOTTOM.load(std::sync::atomic::Ordering::Acquire)
+  {
+    let wp = lparam.0 as *mut WINDOWPOS;
+    if !wp.is_null() {
+      (*wp).hwndInsertAfter = HWND_BOTTOM;
+      (*wp).flags &= !SWP_NOZORDER;
+    }
+  }
+
+  if prev_raw != 0 {
+    let prev_proc: WNDPROC = Some(std::mem::transmute(prev_raw));
+    CallWindowProcW(prev_proc, hwnd, msg, wparam, lparam)
+  } else {
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+  }
+}
+
+#[cfg(windows)]
+static WINDOWS_MANAGER_LAST_HOLE_SIG: std::sync::Mutex<Option<(isize, u32, u32, Vec<(i32, i32, u32, u32)>)>> =
+  std::sync::Mutex::new(None);
+
+#[cfg(windows)]
+pub fn set_windows_manager_bottom_guard(
+  webview: &tauri::Webview,
+  pin_bottom: bool,
+  hole_rects: Vec<(i32, i32, u32, u32)>,
+) {
+  WINDOWS_MANAGER_PINNED_TO_BOTTOM.store(pin_bottom, std::sync::atomic::Ordering::SeqCst);
+  let _ = webview.with_webview(move |platform_wv| unsafe {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{
+      CombineRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+      GetClientRect, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWLP_WNDPROC, GWL_STYLE,
+      HWND_BOTTOM, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, WS_CHILD,
+      WS_CLIPSIBLINGS,
+    };
+
+    let mut container_hwnd = HWND::default();
+    if platform_wv.controller().ParentWindow(&mut container_hwnd).is_err()
+      || container_hwnd.is_invalid()
+    {
+      return;
+    }
+    let style = GetWindowLongPtrW(container_hwnd, GWL_STYLE) as u32;
+    if (style & WS_CHILD.0) == 0 {
+      return;
+    }
+    if (style & WS_CLIPSIBLINGS.0) == 0 {
+      let _ = SetWindowLongPtrW(
+        container_hwnd,
+        GWL_STYLE,
+        (style | WS_CLIPSIBLINGS.0) as isize,
+      );
+    }
+    let raw_hwnd = container_hwnd.0 as isize;
+    if WINDOWS_MANAGER_SUBCLASSED_HWND.swap(raw_hwnd, std::sync::atomic::Ordering::SeqCst)
+      != raw_hwnd
+    {
+      let prev = SetWindowLongPtrW(
+        container_hwnd,
+        GWLP_WNDPROC,
+        manager_zorder_wndproc as *const () as isize,
+      );
+      if prev != 0 && prev != (manager_zorder_wndproc as *const () as isize) {
+        WINDOWS_MANAGER_PREV_WNDPROC.store(prev, std::sync::atomic::Ordering::SeqCst);
+      }
+    }
+
+    let mut cli = RECT::default();
+    if GetClientRect(container_hwnd, &mut cli).is_ok() {
+      let cw = (cli.right - cli.left).max(0) as u32;
+      let ch = (cli.bottom - cli.top).max(0) as u32;
+      let active_holes = if pin_bottom { hole_rects } else { Vec::new() };
+      let next_sig = (raw_hwnd, cw, ch, active_holes.clone());
+      let changed = {
+        let mut guard = WINDOWS_MANAGER_LAST_HOLE_SIG
+          .lock()
+          .unwrap_or_else(|e| e.into_inner());
+        if guard.as_ref() == Some(&next_sig) {
+          false
+        } else {
+          *guard = Some(next_sig);
+          true
+        }
+      };
+      if changed && cw > 0 && ch > 0 {
+        if active_holes.is_empty() {
+          let _ = SetWindowRgn(container_hwnd, None, true);
+        } else {
+          let full_rgn = CreateRectRgn(0, 0, cw as i32, ch as i32);
+          if !full_rgn.is_invalid() {
+            for (hx, hy, hw, hh) in active_holes {
+              if hw > 1 && hh > 1 {
+                let hole_rgn = CreateRectRgn(
+                  hx,
+                  hy,
+                  hx.saturating_add(hw as i32),
+                  hy.saturating_add(hh as i32),
+                );
+                if !hole_rgn.is_invalid() {
+                  let _ = CombineRgn(Some(full_rgn), Some(full_rgn), Some(hole_rgn), RGN_DIFF);
+                  let _ = DeleteObject(hole_rgn.into());
+                }
+              }
+            }
+            // SetWindowRgn takes ownership of full_rgn on success.
+            if SetWindowRgn(container_hwnd, Some(full_rgn), true) == 0 {
+              let _ = DeleteObject(full_rgn.into());
+            }
+          }
+        }
+      }
+    }
+
+    let insert_after = if pin_bottom { HWND_BOTTOM } else { HWND_TOP };
+    let _ = SetWindowPos(
+      container_hwnd,
+      Some(insert_after),
+      0,
+      0,
+      0,
+      0,
+      SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOOWNERZORDER | SWP_NOSIZE,
+    );
   });
 }
 
 #[cfg(windows)]
 pub fn lower_windows_webview_to_bottom(webview: &tauri::Webview) {
   let _ = webview.with_webview(|platform_wv| unsafe {
-    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-      GetClientRect, GetWindow, GetWindowRect, SetWindowPos, GW_CHILD, GW_HWNDNEXT, HWND_BOTTOM,
-      SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+      GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, HWND_BOTTOM, SWP_NOACTIVATE,
+      SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, WS_CHILD, WS_CLIPSIBLINGS,
     };
 
-    let mut parent = HWND::default();
-    if platform_wv.controller().ParentWindow(&mut parent).is_err() || parent.is_invalid() {
+    let mut container_hwnd = HWND::default();
+    if platform_wv.controller().ParentWindow(&mut container_hwnd).is_err()
+      || container_hwnd.is_invalid()
+    {
       return;
     }
-    let mut target_bounds = RECT::default();
-    if platform_wv.controller().Bounds(&mut target_bounds).is_err() {
+    let style = GetWindowLongPtrW(container_hwnd, GWL_STYLE) as u32;
+    if (style & WS_CHILD.0) == 0 {
       return;
     }
-    let target_w = target_bounds.right - target_bounds.left;
-    let target_h = target_bounds.bottom - target_bounds.top;
-    if target_w <= 1 || target_h <= 1 {
-      return;
-    }
-
-    let mut p_win = RECT::default();
-    let mut p_cli = RECT::default();
-    let _ = GetWindowRect(parent, &mut p_win);
-    let _ = GetClientRect(parent, &mut p_cli);
-    let frame_w = (p_win.right - p_win.left) - (p_cli.right - p_cli.left);
-    let border_x = frame_w / 2;
-    let client_origin_x = p_win.left + border_x;
-    let client_origin_y = p_win.bottom - border_x - (p_cli.bottom - p_cli.top);
-
-    let mut best_child: Option<HWND> = None;
-    let mut best_score = i32::MAX;
-    let mut child = GetWindow(parent, GW_CHILD).unwrap_or_default();
-    while !child.is_invalid() {
-      let mut cr = RECT::default();
-      if GetWindowRect(child, &mut cr).is_ok() {
-        let cw = cr.right - cr.left;
-        let ch = cr.bottom - cr.top;
-        let rel_x = cr.left - client_origin_x;
-        let rel_y = cr.top - client_origin_y;
-        let diff = (cw - target_w).abs()
-          + (ch - target_h).abs()
-          + (rel_x - target_bounds.left).abs()
-          + (rel_y - target_bounds.top).abs();
-        if diff <= 16 && diff < best_score {
-          best_score = diff;
-          best_child = Some(child);
-        }
-      }
-      child = GetWindow(child, GW_HWNDNEXT).unwrap_or_default();
-    }
-
-    if let Some(target_hwnd) = best_child {
-      let _ = SetWindowPos(
-        target_hwnd,
-        Some(HWND_BOTTOM),
-        0,
-        0,
-        0,
-        0,
-        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOOWNERZORDER | SWP_NOSIZE,
+    if (style & WS_CLIPSIBLINGS.0) == 0 {
+      let _ = SetWindowLongPtrW(
+        container_hwnd,
+        GWL_STYLE,
+        (style | WS_CLIPSIBLINGS.0) as isize,
       );
     }
+    let _ = SetWindowPos(
+      container_hwnd,
+      Some(HWND_BOTTOM),
+      0,
+      0,
+      0,
+      0,
+      SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOOWNERZORDER | SWP_NOSIZE,
+    );
   });
 }
 
@@ -6166,6 +6334,44 @@ pub fn attach_windows_manager_recovery(
             if let Some(v) = view {
               let _ = v.Reload();
             }
+          }
+        }
+        Ok(())
+      }));
+      let mut token = 0i64;
+      let _ = core.add_ProcessFailed(&handler, &mut token);
+    }
+  });
+}
+
+#[cfg(windows)]
+pub fn attach_windows_account_process_recovery(webview: &tauri::Webview) {
+  let _ = webview.with_webview(move |pwv| unsafe {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::Arc;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+      COREWEBVIEW2_PROCESS_FAILED_KIND,
+      COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+      COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+      COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+    };
+    use webview2_com::ProcessFailedEventHandler;
+
+    let controller = pwv.controller();
+    if let Ok(core) = controller.CoreWebView2() {
+      let reload_count = Arc::new(AtomicU8::new(0));
+      let reload_count_cb = Arc::clone(&reload_count);
+      let handler = ProcessFailedEventHandler::create(Box::new(move |view, args| {
+        let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND(-1);
+        if let Some(a) = args {
+          let _ = a.ProcessFailedKind(&mut kind);
+        }
+        let is_fatal = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+          || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+          || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED;
+        if is_fatal && reload_count_cb.fetch_add(1, Ordering::SeqCst) < 3 {
+          if let Some(v) = view {
+            let _ = v.Reload();
           }
         }
         Ok(())

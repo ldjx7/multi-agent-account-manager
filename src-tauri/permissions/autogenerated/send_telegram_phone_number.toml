@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-send-telegram-phone-number"
+description = "Enables the send_telegram_phone_number command without any pre-configured scope."
+commands.allow = ["send_telegram_phone_number"]
+
+[[permission]]
+identifier = "deny-send-telegram-phone-number"
+description = "Denies the send_telegram_phone_number command without any pre-configured scope."
+commands.deny = ["send_telegram_phone_number"]

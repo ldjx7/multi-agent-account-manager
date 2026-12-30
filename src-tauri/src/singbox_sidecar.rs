@@ -6331,6 +6331,7 @@ default            192.168.1.1        UGScIg                en0
       video_quota_streak: 0,
       video_completed_timestamps_ms: Vec::new(),
       video_observed_daily_cap: None,
+      telegram_fingerprint: None,
     };
     let picked = super::collect_active_pool_nodes_for_accounts(&pool, &[acc]);
     assert_eq!(picked.len(), 50);

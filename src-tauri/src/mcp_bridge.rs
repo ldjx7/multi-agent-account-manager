@@ -3453,6 +3453,7 @@ mod tests {
       video_quota_streak: 0,
       video_completed_timestamps_ms: Vec::new(),
       video_observed_daily_cap: None,
+      telegram_fingerprint: None,
     };
     let clean = sanitize_account_for_mcp(&acc, "Muse");
     let raw = clean.to_string().to_lowercase();

@@ -37,6 +37,7 @@
       video_quota_streak: 0,
       video_completed_timestamps_ms: Vec::new(),
       video_observed_daily_cap: None,
+      telegram_fingerprint: None,
     }
   }
 

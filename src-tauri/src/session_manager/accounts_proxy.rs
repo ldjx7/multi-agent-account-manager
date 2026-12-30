@@ -306,6 +306,11 @@ impl SessionManager {
         }
       }
 
+      let initial_tg_fp = if provider_id.is_telegram() {
+        Some(crate::storage::generate_telegram_fingerprint(timezone.as_deref()))
+      } else {
+        None
+      };
       let new_record = AccountRecord {
         provider_id: provider_id.clone(),
         uuid: uuid.clone(),
@@ -336,16 +341,17 @@ impl SessionManager {
         },
         cookie_expires_at_ms: None,
         cookie_session_only: false,
-        lightweight_chat: provider_id.is_xiaodou() || provider_id.is_dot() || provider_id.is_pickle(),
-        cue_agents: Vec::new(),
-        active_cue_agent_uid: None,
-        video_quota_cooldown_until_ms: None,
-        video_quota_cooldown_kind: None,
-        video_quota_cooldown_reason: None,
-        video_quota_streak: 0,
-        video_completed_timestamps_ms: Vec::new(),
-        video_observed_daily_cap: None,
-      };
+      lightweight_chat: provider_id.is_xiaodou() || provider_id.is_dot() || provider_id.is_pickle() || provider_id.is_telegram(),
+      cue_agents: Vec::new(),
+      active_cue_agent_uid: None,
+      video_quota_cooldown_until_ms: None,
+      video_quota_cooldown_kind: None,
+      video_quota_cooldown_reason: None,
+      video_quota_streak: 0,
+      video_completed_timestamps_ms: Vec::new(),
+      video_observed_daily_cap: None,
+      telegram_fingerprint: initial_tg_fp,
+    };
       if new_record.proxy_pool_id.is_some() {
         if let Ok(Some(eff)) = Self::resolve_account_effective_proxy(&locked.store, &new_record) {
           proxy_raw = eff.to_string();
@@ -3801,6 +3807,9 @@ impl SessionManager {
         self.cancel_pending_dot_oauth_for_uuid(&key.uuid);
         self.cancel_dot_watchers_for_account(&key.uuid);
       }
+      if key.provider_id.is_telegram() {
+        crate::protocol_telegram::destroy_telegram_session(&key.uuid);
+      }
       self.invalidate_windows_protocol_cookie_cache(key);
       Self::clear_translate_thread_cache_for_account(&key.provider_id, &key.uuid);
     }
@@ -3978,6 +3987,9 @@ impl SessionManager {
     if provider_id.is_dot() {
       self.cancel_pending_dot_oauth_for_uuid(&uuid);
       self.cancel_dot_watchers_for_account(&uuid);
+    }
+    if provider_id.is_telegram() {
+      crate::protocol_telegram::destroy_telegram_session(&uuid);
     }
     self.invalidate_windows_protocol_cookie_cache(&key);
     Self::clear_translate_thread_cache_for_account(&provider_id, &uuid);

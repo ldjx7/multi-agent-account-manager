@@ -25,6 +25,7 @@ mod protocol_cue;
 mod protocol_dot;
 mod protocol_gemini;
 mod protocol_pickle;
+mod protocol_telegram;
 mod protocol_hark;
 mod muse_auto_relogin;
 mod muse_bus;
@@ -1061,6 +1062,199 @@ async fn logout_pickle_account(
     return Err("仅账号管理页可以退出 Pickle 账号".to_string());
   }
   mgr.logout_pickle_account(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn get_tdlib_runtime_status(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+) -> Result<protocol_telegram::TdlibRuntimeStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以查询 TDLib 运行时状态".to_string());
+  }
+  mgr.get_tdlib_runtime_status_cmd().await
+}
+
+#[tauri::command]
+async fn install_tdlib_runtime(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: Option<String>,
+) -> Result<protocol_telegram::TdlibRuntimeStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以安装 TDLib 运行时".to_string());
+  }
+  mgr.install_tdlib_runtime_cmd(uuid).await
+}
+
+#[tauri::command]
+async fn start_telegram_account(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<protocol_telegram::TelegramAccountSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以启动 Telegram 账号".to_string());
+  }
+  mgr.start_telegram_account(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn get_telegram_account_state(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<protocol_telegram::TelegramAccountSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以读取 Telegram 会话状态".to_string());
+  }
+  mgr.get_telegram_account_state(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn request_telegram_qr_login(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以发起 Telegram 扫码登录".to_string());
+  }
+  mgr.request_telegram_qr_login(&uuid).await
+}
+
+#[tauri::command]
+async fn send_telegram_phone_number(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  phone_number: String,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以提交 Telegram 手机号".to_string());
+  }
+  mgr.send_telegram_phone_number(&uuid, &phone_number).await
+}
+
+#[tauri::command]
+async fn submit_telegram_auth_code(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  code: String,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以提交 Telegram 验证码".to_string());
+  }
+  mgr.submit_telegram_auth_code(&uuid, &code).await
+}
+
+#[tauri::command]
+async fn submit_telegram_auth_password(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  password: String,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以提交 Telegram 两步验证密码".to_string());
+  }
+  mgr.submit_telegram_auth_password(&uuid, &password).await
+}
+
+#[tauri::command]
+async fn logout_telegram_account(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以退出 Telegram 账号".to_string());
+  }
+  mgr.logout_telegram_account(&app, &uuid).await
+}
+
+#[tauri::command]
+async fn stop_telegram_account(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以停止 Telegram 账号".to_string());
+  }
+  mgr.stop_telegram_account(&uuid).await
+}
+
+#[tauri::command]
+async fn load_telegram_chats(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  limit: Option<i32>,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以加载 Telegram 会话列表".to_string());
+  }
+  mgr.load_telegram_chats(&uuid, limit).await
+}
+
+#[tauri::command]
+async fn get_telegram_chat_history(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  chat_id: i64,
+  limit: Option<i32>,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以读取 Telegram 聊天记录".to_string());
+  }
+  mgr.get_telegram_chat_history(&uuid, chat_id, limit).await
+}
+
+#[tauri::command]
+async fn send_telegram_message(
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  chat_id: i64,
+  text: String,
+) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以发送 Telegram 消息".to_string());
+  }
+  mgr.send_telegram_message(&uuid, chat_id, &text).await
+}
+
+#[tauri::command]
+async fn update_telegram_fingerprint(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+  fingerprint: storage::TelegramFingerprint,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以修改 Telegram 指纹".to_string());
+  }
+  mgr.update_telegram_fingerprint(&app, &uuid, fingerprint).await
+}
+
+#[tauri::command]
+async fn regenerate_telegram_fingerprint(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  uuid: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以重新生成 Telegram 指纹".to_string());
+  }
+  mgr.regenerate_telegram_fingerprint(&app, &uuid).await
 }
 
 #[tauri::command]
@@ -5434,6 +5628,7 @@ pub fn run() {
                 }
                 let _ = std::fs::write(&sw_flag_inner, b"1");
                 if let Some(old_wv) = app_inner.get_webview("manager") {
+                  platform::reset_windows_manager_zorder_guard();
                   let _ = old_wv.close();
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
@@ -5752,6 +5947,21 @@ pub fn run() {
       import_pickle_session_tokens,
       refresh_pickle_account_status,
       logout_pickle_account,
+      get_tdlib_runtime_status,
+      install_tdlib_runtime,
+      start_telegram_account,
+      get_telegram_account_state,
+      request_telegram_qr_login,
+      send_telegram_phone_number,
+      submit_telegram_auth_code,
+      submit_telegram_auth_password,
+      logout_telegram_account,
+      stop_telegram_account,
+      load_telegram_chats,
+      get_telegram_chat_history,
+      send_telegram_message,
+      update_telegram_fingerprint,
+      regenerate_telegram_fingerprint,
       send_xiaodou_sms_code,
       login_xiaodou_sms_code,
       open_xiaodou_sso_login,
@@ -5972,6 +6182,7 @@ pub fn run() {
           mgr.shutdown_local_services();
         }
         extensions::on_app_exit();
+        protocol_telegram::shutdown_all_telegram_sessions();
         singbox_sidecar::shutdown_all();
         dispatch_tunnel::stop_tunnel_sync();
       }

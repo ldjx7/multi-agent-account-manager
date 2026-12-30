@@ -4515,4 +4515,347 @@ impl SessionManager {
     self.emit_snapshot(app, &snap);
     Ok(snap)
   }
+
+  pub async fn get_tdlib_runtime_status_cmd(
+    self: &Arc<Self>,
+  ) -> Result<crate::protocol_telegram::TdlibRuntimeStatus, String> {
+    let app_data_dir = {
+      let locked = self.inner.lock().await;
+      locked.app_data_dir.clone()
+    };
+    Ok(crate::protocol_telegram::get_tdlib_runtime_status(&app_data_dir))
+  }
+
+  pub async fn install_tdlib_runtime_cmd(
+    self: &Arc<Self>,
+    uuid: Option<String>,
+  ) -> Result<crate::protocol_telegram::TdlibRuntimeStatus, String> {
+    let (app_data_dir, proxy_url) = {
+      let locked = self.inner.lock().await;
+      let px = if let Some(ref u) = uuid {
+        let clean = normalize_uuid(u).ok_or_else(|| "无效的账号 UUID".to_string())?;
+        let acc = locked
+          .store
+          .accounts
+          .iter()
+          .find(|a| a.provider_id.is_telegram() && a.uuid == clean)
+          .ok_or_else(|| "未找到对应的 Telegram 账号".to_string())?;
+        Self::resolve_account_effective_proxy(&locked.store, acc)?
+      } else {
+        None
+      };
+      (locked.app_data_dir.clone(), px)
+    };
+    crate::protocol_telegram::ensure_tdlib_runtime(&app_data_dir, proxy_url.as_ref()).await
+  }
+
+  pub async fn start_telegram_account(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    uuid: &str,
+  ) -> Result<crate::protocol_telegram::TelegramAccountSnapshot, String> {
+    let clean_uuid = normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let needs_singbox = {
+      let locked = self.inner.lock().await;
+      locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id.is_telegram() && a.uuid == clean_uuid)
+        .map(|a| a.proxy_via_relay || a.proxy_pool_id.is_some())
+        .unwrap_or(false)
+    };
+    if needs_singbox {
+      let _ = self.sync_singbox_runtime(app).await;
+    }
+
+    let (app_data_dir, profiles_dir, acc, fp, effective_proxy) = {
+      let mut locked = self.inner.lock().await;
+      let Some(idx) = locked
+        .store
+        .accounts
+        .iter()
+        .position(|a| a.provider_id.is_telegram() && a.uuid == clean_uuid)
+      else {
+        return Err("未找到对应的 Telegram 账号".to_string());
+      };
+      if locked.store.accounts[idx].telegram_fingerprint.is_none() {
+        let tz = locked.store.accounts[idx].timezone.clone();
+        locked.store.accounts[idx].telegram_fingerprint =
+          Some(crate::storage::generate_telegram_fingerprint(tz.as_deref()));
+        let _ = locked.persist_metadata();
+        self.mark_store_dirty();
+      }
+      let acc = locked.store.accounts[idx].clone();
+      let fp = acc
+        .telegram_fingerprint
+        .clone()
+        .ok_or_else(|| "Telegram 设备指纹初始化失败".to_string())?;
+      let effective_proxy = Self::resolve_account_effective_proxy(&locked.store, &acc)?;
+      let app_data_dir = locked.app_data_dir.clone();
+      let profiles_dir = crate::platform::resolve_profiles_dir(&app_data_dir);
+      (app_data_dir, profiles_dir, acc, fp, effective_proxy)
+    };
+
+    let snap = crate::protocol_telegram::start_telegram_session(
+      app,
+      &app_data_dir,
+      &profiles_dir,
+      &acc,
+      &fp,
+      effective_proxy.as_ref(),
+    )?;
+    let _ = self.sync_telegram_auth_state_to_store(app, &clean_uuid, &snap).await;
+    Ok(snap)
+  }
+
+  async fn sync_telegram_auth_state_to_store(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    uuid: &str,
+    snap: &crate::protocol_telegram::TelegramAccountSnapshot,
+  ) -> Result<(), String> {
+    let is_ready = matches!(snap.auth_state, crate::protocol_telegram::TelegramAuthState::Ready);
+    let mut changed = false;
+    let updated_snapshot = {
+      let mut locked = self.inner.lock().await;
+      if let Some(acc) = locked
+        .store
+        .accounts
+        .iter_mut()
+        .find(|a| a.provider_id.is_telegram() && a.uuid == uuid)
+      {
+        let next_state = if is_ready {
+          AuthState::Authenticated
+        } else if matches!(
+          snap.auth_state,
+          crate::protocol_telegram::TelegramAuthState::LoggingOut
+            | crate::protocol_telegram::TelegramAuthState::Closed
+            | crate::protocol_telegram::TelegramAuthState::WaitPhoneNumber
+            | crate::protocol_telegram::TelegramAuthState::WaitCode { .. }
+            | crate::protocol_telegram::TelegramAuthState::WaitPassword { .. }
+            | crate::protocol_telegram::TelegramAuthState::WaitOtherDeviceConfirmation { .. }
+        ) {
+          if acc.auth_state == AuthState::Authenticated {
+            AuthState::LoggedOut
+          } else {
+            acc.auth_state
+          }
+        } else {
+          acc.auth_state
+        };
+        if acc.auth_state != next_state {
+          acc.auth_state = next_state;
+          acc.auth_updated_at_ms = now_ms();
+          changed = true;
+        }
+        if let Some(ref me) = snap.me {
+          let uid_str = me.id.to_string();
+          if acc.remote_user_id.as_deref() != Some(uid_str.as_str()) {
+            acc.remote_user_id = Some(uid_str);
+            changed = true;
+          }
+          if acc.auto_alias {
+            let display = format!("{} {}", me.first_name, me.last_name).trim().to_string();
+            if !display.is_empty() && acc.alias != display {
+              acc.alias = display;
+              acc.auto_alias = false;
+              changed = true;
+            }
+          }
+        }
+        if changed {
+          let _ = locked.persist_metadata();
+          self.mark_store_dirty();
+          Some(Self::snapshot_from_locked(&locked))
+        } else {
+          None
+        }
+      } else {
+        None
+      }
+    };
+    if let Some(s) = updated_snapshot {
+      self.emit_snapshot(app, &s);
+    }
+    Ok(())
+  }
+
+  pub async fn get_telegram_account_state(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    uuid: &str,
+  ) -> Result<crate::protocol_telegram::TelegramAccountSnapshot, String> {
+    let clean_uuid = normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let (app_data_dir, fp, proxy_status) = {
+      let locked = self.inner.lock().await;
+      let acc = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id.is_telegram() && a.uuid == clean_uuid)
+        .ok_or_else(|| "未找到对应的 Telegram 账号".to_string())?;
+      let px = Self::resolve_account_effective_proxy(&locked.store, acc);
+      let proxy_label = match px {
+        Ok(Some(u)) => format!("{} {}:{}", u.scheme().to_uppercase(), u.host_str().unwrap_or("127.0.0.1"), u.port_or_known_default().unwrap_or(0)),
+        Ok(None) => "直连 (未配置代理)".to_string(),
+        Err(e) => format!("代理未就绪: {e}"),
+      };
+      (locked.app_data_dir.clone(), acc.telegram_fingerprint.clone(), proxy_label)
+    };
+    let snap = crate::protocol_telegram::get_telegram_account_snapshot(
+      &app_data_dir,
+      &clean_uuid,
+      fp,
+      proxy_status,
+    )?;
+    let _ = self.sync_telegram_auth_state_to_store(app, &clean_uuid, &snap).await;
+    Ok(snap)
+  }
+
+  pub async fn request_telegram_qr_login(
+    self: &Arc<Self>,
+    uuid: &str,
+  ) -> Result<(), String> {
+    crate::protocol_telegram::request_qr_login(&normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?)
+  }
+
+  pub async fn send_telegram_phone_number(
+    self: &Arc<Self>,
+    uuid: &str,
+    phone_number: &str,
+  ) -> Result<(), String> {
+    crate::protocol_telegram::send_phone_number(&normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?, phone_number)
+  }
+
+  pub async fn submit_telegram_auth_code(
+    self: &Arc<Self>,
+    uuid: &str,
+    code: &str,
+  ) -> Result<(), String> {
+    crate::protocol_telegram::submit_auth_code(&normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?, code)
+  }
+
+  pub async fn submit_telegram_auth_password(
+    self: &Arc<Self>,
+    uuid: &str,
+    password: &str,
+  ) -> Result<(), String> {
+    crate::protocol_telegram::submit_auth_password(&normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?, password)
+  }
+
+  pub async fn logout_telegram_account(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    uuid: &str,
+  ) -> Result<ManagerSnapshot, String> {
+    let clean_uuid = normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let _ = crate::protocol_telegram::logout_telegram(&clean_uuid);
+    let snap = {
+      let mut locked = self.inner.lock().await;
+      if let Some(acc) = locked
+        .store
+        .accounts
+        .iter_mut()
+        .find(|a| a.provider_id.is_telegram() && a.uuid == clean_uuid)
+      {
+        acc.auth_state = AuthState::LoggedOut;
+        acc.auth_updated_at_ms = now_ms();
+      }
+      let _ = locked.persist_metadata();
+      self.mark_store_dirty();
+      Self::snapshot_from_locked(&locked)
+    };
+    self.emit_snapshot(app, &snap);
+    Ok(snap)
+  }
+
+  pub async fn stop_telegram_account(
+    self: &Arc<Self>,
+    uuid: &str,
+  ) -> Result<(), String> {
+    crate::protocol_telegram::stop_telegram_session(&normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?)
+  }
+
+  pub async fn load_telegram_chats(
+    self: &Arc<Self>,
+    uuid: &str,
+    limit: Option<i32>,
+  ) -> Result<(), String> {
+    crate::protocol_telegram::load_chats(&normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?, limit.unwrap_or(50))
+  }
+
+  pub async fn get_telegram_chat_history(
+    self: &Arc<Self>,
+    uuid: &str,
+    chat_id: i64,
+    limit: Option<i32>,
+  ) -> Result<(), String> {
+    crate::protocol_telegram::get_chat_history(&normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?, chat_id, limit.unwrap_or(50))
+  }
+
+  pub async fn send_telegram_message(
+    self: &Arc<Self>,
+    uuid: &str,
+    chat_id: i64,
+    text: &str,
+  ) -> Result<(), String> {
+    crate::protocol_telegram::send_text_message(&normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?, chat_id, text)
+  }
+
+  pub async fn update_telegram_fingerprint(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    uuid: &str,
+    fingerprint: crate::storage::TelegramFingerprint,
+  ) -> Result<ManagerSnapshot, String> {
+    let clean_uuid = normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let snap = {
+      let mut locked = self.inner.lock().await;
+      let Some(acc) = locked
+        .store
+        .accounts
+        .iter_mut()
+        .find(|a| a.provider_id.is_telegram() && a.uuid == clean_uuid)
+      else {
+        return Err("未找到对应的 Telegram 账号".to_string());
+      };
+      acc.telegram_fingerprint = Some(fingerprint);
+      let _ = locked.persist_metadata();
+      self.mark_store_dirty();
+      Self::snapshot_from_locked(&locked)
+    };
+    self.emit_snapshot(app, &snap);
+    Ok(snap)
+  }
+
+  pub async fn regenerate_telegram_fingerprint(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    uuid: &str,
+  ) -> Result<ManagerSnapshot, String> {
+    let clean_uuid = normalize_uuid(uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    let snap = {
+      let mut locked = self.inner.lock().await;
+      let Some(acc) = locked
+        .store
+        .accounts
+        .iter_mut()
+        .find(|a| a.provider_id.is_telegram() && a.uuid == clean_uuid)
+      else {
+        return Err("未找到对应的 Telegram 账号".to_string());
+      };
+      let old_api_id = acc.telegram_fingerprint.as_ref().and_then(|f| f.api_id);
+      let old_api_hash = acc.telegram_fingerprint.as_ref().and_then(|f| f.api_hash.clone());
+      let mut next_fp = crate::storage::generate_telegram_fingerprint(acc.timezone.as_deref());
+      next_fp.api_id = old_api_id;
+      next_fp.api_hash = old_api_hash;
+      acc.telegram_fingerprint = Some(next_fp);
+      let _ = locked.persist_metadata();
+      self.mark_store_dirty();
+      Self::snapshot_from_locked(&locked)
+    };
+    self.emit_snapshot(app, &snap);
+    Ok(snap)
+  }
 }

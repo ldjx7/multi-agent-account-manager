@@ -1,6 +1,6 @@
 # 项目上下文与长期事实 (PROJECT_CONTEXT.md)
 
-> 记录 `multi-agent-account-manager` 本地个性化分支的长期事实与约束。会话断点见 `SESSION_STATE.md`。最后核实：2026-12-28（基线版本 `v0.9.18`，分支标签 `v0.9.18-starnet.3`）。
+> 记录 `multi-agent-account-manager` 本地个性化分支的长期事实与约束。会话断点见 `SESSION_STATE.md`。最后核实：2026-12-30（基线版本 `v0.9.19`，分支标签 `v0.9.19-starnet.1`）。
 
 ---
 
@@ -60,7 +60,7 @@
 
 ## 六、本地分支与上游差异（同步时必须保留）
 
-基线：已合并上游 `v0.9.18`（`local-custom` 最新提交 `bfa9db0`，标签 `v0.9.18-starnet.3`）。以下为本地分支长期维护的核心扩展功能：
+基线：已合并上游 `v0.9.19`（标签 `v0.9.19-starnet.1`）。以下为本地分支长期维护的核心扩展功能：
 
 | 功能 | 说明 | 主要位置 |
 |---|---|---|
@@ -86,6 +86,11 @@
 | 总管派活 DAG 引擎与「派单台」 | 副号实时状态画像（额度/冷却/忙碌）、多级宽容协议解析 + 格式自修复、拓扑分层 DAG + 上游传递、可视化 SVG DAG 节点画布、防撞车台账、半自动拆单/换号重派、60s 巡检催报、本地 `SKILL.md` 批量下发、独立副屏 OS 弹窗 | `src-tauri/src/group_orchestrator.rs`、`session_manager/group_execution.rs`、`session_manager/group_dispatch_console.rs`、`src/group-dispatch-console.ts`、`src/main.ts` |
 | 运营与防风控增强（AIHUB 借鉴） | `.webp -> .png` 自动转存定位、代理池 20+ 地区多选分配与 IP 对齐时区、同 IP 告警阈值可配、按 UUID 确定性 Canvas/WebGL/Audio 指纹保护 + WebRTC 防泄漏、本地桌面 AI 剪贴板置顶唤起桥 | `src-tauri/src/session_manager/aihub_enhancements.rs`、`media_cache.rs`、`webview_lifecycle.rs`、`storage.rs`、`Cargo.toml`、`src/group-dispatch-console.ts`、`src/types.ts` |
 | 快速构建与移动端小改 | `[profile.release-fast]` + `npm run build:fast`；Cue 相关 WebView 调整 | `src-tauri/Cargo.toml`、`package.json`、`AccountWebActivity.kt`、`AccountWebViewController.swift` |
+| Pickle 原生协议与账号隔离 | 独立本地认证/会话隔离存储、设备画像与 2FA 流程对接 | `src-tauri/src/protocol_pickle.rs`、`session_manager/auth_providers.rs`、`src/main.ts` |
+| 工作台 UX 与异常诊断恢复 | 顶栏恢复胶囊、抽屉诊断卡、侧边栏「需关注」分组、双模式切换 | `src/workbench-ux.ts`、`src/main.ts`、`src/styles.css` |
+| 本地-云端 AI 协同与安全沙箱 | `WorkspaceGuard` 路径与凭证防护、`Hermes` SSE 网关、`Orca` CLI 桥接、`Tailscale/Cloudflare` 隧道与 MCP 房间控制 | `workspace_guard.rs`、`protocol_hermes.rs`、`protocol_orca.rs`、`dispatch_tunnel.rs`、`mcp_bridge.rs`、`desktop_tools.rs` |
+| Multi-TG 原生 TDLib 多账号管理 | 动态加载 `tdjson.dll`（支持 NuGet SHA-256 校验一键安装）、独立代理零泄露、每账号物理隔离与锁定环境特征、扫码/手机号/2FA 登录与双栏聊天 | `src-tauri/src/protocol_telegram.rs`、`src/telegram-view.ts`、`providers.rs`、`storage.rs`、`src/types.ts`、`public/logos/telegram.svg` |
+| Windows WebView2 持久防遮挡加固 | 直接操作 `WRY_WEBVIEW` 容器句柄、`GWLP_WNDPROC` 底层锁定、`SetWindowRgn` 物理挖空、禁用 `CalculateNativeWinOcclusion`、崩溃重载恢复与 30s 巡检 | `src-tauri/src/platform.rs`、`session_manager/mod.rs`、`session_manager/webview_lifecycle.rs` |
 | 其他 | `build.rs` 命令清单、`capabilities/manager.json`、`storage.rs`、`tauri.conf.json`、`package.json` | — |
 
 本地提交（不含 merge）：`33125a4`、`5b3e79a`、`fae5e3c`、`4562583`、`61e4e2d`、`4d787be`、`3dcc369`、`4cfbd30`。查看最新：`git log --oneline --no-merges origin/main..HEAD`。

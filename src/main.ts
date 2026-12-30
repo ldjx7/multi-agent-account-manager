@@ -2,6 +2,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { escapeHtml, getLanguage, setLanguage, t, tBackend, tHtml } from "./i18n";
+import {
+  bindTelegramStageHandlers,
+  renderTelegramStageView,
+  type TelegramUiContext,
+} from "./telegram-view";
 import { renderStreamingMarkdownBlocks } from "./features/groupChat/streamMarkdown";
 import {
   bindMultiGridEvents,
@@ -2628,6 +2633,7 @@ const PROVIDER_LOGOS: Record<string, ProviderLogoSpec> = {
   xiaodou: { src: "/logos/xiaodou.png", fullBleed: true },
   dot: { src: "/logos/dot.png", fullBleed: false },
   gemini: { src: "/logos/gemini.svg", fullBleed: true },
+  telegram: { src: "/logos/telegram.svg", fullBleed: true },
 };
 
 const UNSUPPORTED_BUILTIN_PROVIDER_IDS = new Set(["grok", "instinct", "gemini"]);
@@ -20671,7 +20677,15 @@ function renderDesktopControlFloatingBar(): string {
 
 function usesNativeDirectStage(acc: AccountRecord | undefined): boolean {
   if (!acc) return false;
-  if (acc.providerId === "cue" || acc.providerId === "dot" || acc.providerId === "gemini" || acc.providerId === "pickle") return true;
+  if (
+    acc.providerId === "cue" ||
+    acc.providerId === "dot" ||
+    acc.providerId === "gemini" ||
+    acc.providerId === "pickle" ||
+    acc.providerId === "telegram"
+  ) {
+    return true;
+  }
   if (acc.providerId === "xiaodou") {
     return Boolean(acc.lightweightChat) || isMobilePlatform(snapshot?.platform);
   }
@@ -22656,6 +22670,23 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
           ${renderNativeDirectStageCard(state, provider, activeGemini, false)}
         </main>
       `;
+    }
+  }
+
+  if (state.activeAccount?.providerId === "telegram") {
+    const tgProvider = state.providers.find((p) => p.id === "telegram") ?? provider;
+    const activeTg = state.accounts.find(
+      (a) => a.providerId === "telegram" && a.uuid === state.activeAccount?.uuid
+    );
+    if (activeTg) {
+      const tgCtx: TelegramUiContext = {
+        rerender: () => rerenderPreservingScroll(),
+        onSnapshotUpdated: (nextSnap) => {
+          snapshot = nextSnap;
+          rerenderPreservingScroll();
+        },
+      };
+      return renderTelegramStageView(state, tgProvider, activeTg, tgCtx);
     }
   }
 
@@ -34400,6 +34431,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   }
 
   ensureXiaodouQrLifecycle(activeDirectTarget);
+
+  if (state.activeAccount?.providerId === "telegram") {
+    bindTelegramStageHandlers({
+      rerender: () => rerenderPreservingScroll(),
+      onSnapshotUpdated: (nextSnap) => {
+        snapshot = nextSnap;
+        rerenderPreservingScroll();
+      },
+    });
+  }
 
   const activeHarkUuid =
     provider.id === "hark" && state.activeAccount?.providerId === "hark"

@@ -520,6 +520,79 @@ export interface MuseNetworkCommResult {
   reply: string;
 }
 
+export interface TelegramFingerprint {
+  deviceModel: string;
+  systemVersion: string;
+  applicationVersion: string;
+  systemLanguageCode: string;
+  apiId?: number | null;
+  apiHash?: string | null;
+  lockedAtMs: number;
+}
+
+export interface TdlibRuntimeStatus {
+  available: boolean;
+  loaded: boolean;
+  path: string | null;
+  version: string | null;
+  platformRid: string;
+  packageName: string;
+  downloadUrl: string;
+  message: string;
+}
+
+export interface TelegramUserProfile {
+  id: number;
+  firstName: string;
+  lastName: string;
+  username?: string | null;
+  phoneNumber?: string | null;
+}
+
+export interface TelegramChatItem {
+  id: number;
+  title: string;
+  chatType: string;
+  unreadCount: number;
+  order: number;
+  lastMessagePreview?: string | null;
+  lastMessageDate: number;
+}
+
+export interface TelegramMessageItem {
+  id: number;
+  chatId: number;
+  senderName: string;
+  isOutgoing: boolean;
+  date: number;
+  text: string;
+}
+
+export type TelegramAuthState =
+  | { kind: "stopped" }
+  | { kind: "waitTdlibParameters" }
+  | { kind: "waitPhoneNumber" }
+  | { kind: "waitCode"; codeType?: string | null; timeout?: number | null }
+  | { kind: "waitOtherDeviceConfirmation"; link: string; qrSvg: string }
+  | { kind: "waitPassword"; passwordHint: string; hasRecoveryEmailAddress: boolean }
+  | { kind: "ready" }
+  | { kind: "loggingOut" }
+  | { kind: "closed" };
+
+export interface TelegramAccountSnapshot {
+  uuid: string;
+  running: boolean;
+  clientId?: number | null;
+  authState: TelegramAuthState;
+  proxyStatus: string;
+  me?: TelegramUserProfile | null;
+  chats: TelegramChatItem[];
+  activeChatMessages: Record<string, TelegramMessageItem[]>;
+  lastError?: string | null;
+  fingerprint?: TelegramFingerprint | null;
+  runtimeAvailable: boolean;
+}
+
 export interface AccountRecord {
   providerId: ProviderId;
   uuid: string;
@@ -554,6 +627,7 @@ export interface AccountRecord {
   videoQuotaStreak?: number;
   videoCompletedTimestampsMs?: number[];
   videoObservedDailyCap?: number | null;
+  telegramFingerprint?: TelegramFingerprint | null;
 }
 
 export interface ConflictItem {
