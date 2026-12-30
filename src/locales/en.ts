@@ -1,4 +1,8 @@
 export const english = {
+  "选项": "Options",
+  "搜索选项": "Search options",
+  "搜索节点、地区或协议": "Search nodes, regions or protocols",
+  "没有匹配的选项": "No matching options",
   "界面语言": "Language",
   "跟随系统": "System default",
   "纽约": "New York",
