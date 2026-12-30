@@ -1884,9 +1884,9 @@ impl SessionManager {
             }
             Self::close_warm_entry(app, entry);
           }
-          if is_active {
-            Self::apply_desktop_layout_locked(app, &locked);
-          }
+          // 统一回收 + 重排：已切为原生直连舞台的活跃账号保留 active_slot；
+          // 若仍以网页舞台呈现（如未登录的 Muse），清空 active_slot，避免空白舞台。
+          self.remove_warm_entry_reconcile(app, &mut locked, &key).await;
         }
         locked.pending_open_urls.remove(&key);
         if changed {
@@ -1954,12 +1954,22 @@ impl SessionManager {
         }
       }
       if enabled {
+        #[cfg(desktop)]
+        let mut active_target_key: Option<AccountKey> = None;
         for (provider_id, uuid) in &target_keys {
           let key = AccountKey {
             provider_id: provider_id.clone(),
             uuid: uuid.clone(),
           };
           locked.pending_open_urls.remove(&key);
+          #[cfg(desktop)]
+          if locked
+            .active_slot
+            .as_ref()
+            .is_some_and(|s| s.account_key == key)
+          {
+            active_target_key = Some(key.clone());
+          }
           #[cfg(desktop)]
           if let Some(entry) = locked.warm_pool.remove(&key) {
             if let Some(wv) = app.get_webview(&entry.webview_label) {
@@ -1990,7 +2000,13 @@ impl SessionManager {
           }
         }
         #[cfg(desktop)]
-        Self::apply_desktop_layout_locked(app, &locked);
+        if let Some(active_key) = active_target_key {
+          self
+            .remove_warm_entry_reconcile(app, &mut locked, &active_key)
+            .await;
+        } else {
+          Self::apply_desktop_layout_locked(app, &locked);
+        }
       } else {
         for (provider_id, uuid) in &target_keys {
           let key = AccountKey {

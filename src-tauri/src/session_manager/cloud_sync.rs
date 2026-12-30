@@ -1760,10 +1760,9 @@ impl SessionManager {
         }
         #[cfg(desktop)]
         {
-          locked.prewarm_failed.remove(key);
-          if let Some(entry) = locked.warm_pool.remove(key) {
-            Self::close_warm_entry(app, entry);
-          }
+          // 统一走 warm 条目回收 + 布局重排：若代理变更命中当前活跃账号，
+          // 会清空 active_slot 并重排布局，避免 manager 盖满窗口导致舞台空白。
+          self.remove_warm_entry_reconcile(app, &mut locked, key).await;
         }
       }
 

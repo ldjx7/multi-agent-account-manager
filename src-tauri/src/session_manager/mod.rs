@@ -4460,20 +4460,25 @@ impl SessionManager {
 }
 
     // Active foreground health check: ensure the committed active account WebView is never stuck hidden/suspended.
+    // 即使 modal_active 为真也照常重排：`apply_desktop_layout_locked` 的模态分支只会在确实发生
+    // 隐藏切换时抢焦点（见 hid_now 守卫），因此 30s 一次的重复调用不会打断模态输入，但能兜底修复
+    // 被意外 show/恢复/隐藏状态不一致的活跃 WebView。
     {
       let locked = self.inner.lock().await;
-      if !locked.modal_active {
-        if let Some(slot) = locked.active_slot.as_ref().filter(|s| s.committed) {
-          let hiding_native = slot.account_key.provider_id.is_external()
-            || locked
-              .store
-              .accounts
-              .iter()
-              .find(|a| a.provider_id == slot.account_key.provider_id && a.uuid == slot.account_key.uuid)
-              .is_some_and(Self::uses_native_direct_stage);
-          if !hiding_native {
-            Self::apply_desktop_layout_locked(app, &locked);
-          }
+      if let Some(slot) = locked.active_slot.as_ref().filter(|s| s.committed) {
+        let hiding_native = slot.account_key.provider_id.is_external()
+          || locked
+            .store
+            .accounts
+            .iter()
+            .find(|a| a.provider_id == slot.account_key.provider_id && a.uuid == slot.account_key.uuid)
+            .is_some_and(Self::uses_native_direct_stage);
+        // modal_active 且活跃 WebView 已不存在时无需重排（重排只会把焦点交给 manager，
+        // 可能打断模态输入）；其余情况兜底重排一次。
+        let skip_for_modal =
+          locked.modal_active && !locked.warm_pool.contains_key(&slot.account_key);
+        if !hiding_native && !skip_for_modal {
+          Self::apply_desktop_layout_locked(app, &locked);
         }
       }
     }
@@ -4516,6 +4521,46 @@ impl SessionManager {
       }
       Self::apply_desktop_layout_locked(app, locked);
     }
+  }
+
+  /// 统一移除某个账号的 warm WebView 条目并同步桌面布局。
+  ///
+  /// 若被移除的正是当前前台活跃账号、且该账号仍以网页舞台呈现（非原生直连舞台），
+  /// 必须同步清空 `active_slot`：否则 `active_slot` 仍为 committed 而 `warm_pool`
+  /// 已无对应条目，`apply_desktop_layout_locked` 会判定没有活跃 WebView，进而取消
+  /// manager 的镂空与置底，manager 盖满整个窗口、舞台区域只剩 `.wx-stage` 背景色。
+  #[cfg(desktop)]
+  async fn remove_warm_entry_reconcile(
+    &self,
+    app: &AppHandle,
+    locked: &mut InnerState,
+    key: &AccountKey,
+  ) {
+    let was_active = locked
+      .active_slot
+      .as_ref()
+      .is_some_and(|slot| slot.account_key == *key);
+    let stays_webview_stage = locked
+      .store
+      .accounts
+      .iter()
+      .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+      .is_none_or(|a| !Self::uses_native_direct_stage(a));
+    locked.prewarm_failed.remove(key);
+    if let Some(entry) = locked.warm_pool.remove(key) {
+      locked.invalidate_webview_layout_cache(&entry.webview_label);
+      Self::close_warm_entry(app, entry);
+    }
+    if was_active && stays_webview_stage {
+      let next_seq = self.current_seq.fetch_add(1, Ordering::SeqCst) + 1;
+      self.hide_foreground_slot(app, next_seq, locked).await;
+      // 立即广播最新快照，让前端退出“网页舞台”分支（activeAccount 为空），
+      // 不再按旧快照绘制镂空区域，避免残留空白舞台。
+      let snap = Self::snapshot_from_locked(locked);
+      self.emit_snapshot(app, &snap);
+      return;
+    }
+    Self::apply_desktop_layout_locked(app, locked);
   }
 
   #[cfg(desktop)]
@@ -4827,11 +4872,14 @@ impl SessionManager {
       if !active_in_extra {
         if let Some(acc_wv) = app.get_webview(&active_label) {
           if locked.modal_active || right_phys <= 1 || wv_height_phys <= 1 {
-            if locked.should_hide_webview(&active_label) {
+            let hid_now = locked.should_hide_webview(&active_label);
+            if hid_now {
               let _ = acc_wv.hide();
             }
             Self::set_right_webview_input_frozen(&acc_wv, locked.modal_active);
-            if locked.modal_active && extra_rects.is_empty() {
+            if locked.modal_active && extra_rects.is_empty() && hid_now {
+              // 仅在本次调用确实发生“隐藏切换”时把焦点交给 manager，
+              // 避免 30s 健康检查等重复调用反复抢走模态输入焦点。
               if let Some(mgr_wv) = app.get_webview("manager") {
                 platform::raise_desktop_webview_to_front(&mgr_wv);
                 platform::focus_desktop_webview(&mgr_wv);

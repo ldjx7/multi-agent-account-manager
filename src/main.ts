@@ -5148,6 +5148,7 @@ function buildMultiGridCallbacks(): MultiGridCallbacks {
       appLocked ||
       modal.kind !== "none" ||
       hasActiveExtensionModal() ||
+      hasActiveTransientOverlay() ||
       Boolean(findDesktopExtensionTab(desktopTab)?.hidesNativeWebview) ||
       !isDesktopSplitLeftVisible(),
     onStateChanged: () => {
@@ -5169,11 +5170,31 @@ function buildMultiGridCallbacks(): MultiGridCallbacks {
   };
 }
 
+// 独立 overlay（3D 星网 / 群调度台）不归 `modal` 状态管，用引用计数把它们纳入
+// computeDesktopOverlayShouldHide / syncDesktopOverlayActive 的统一状态机，
+// 避免直接 invoke("set_modal_active") 绕过 lastSyncedDesktopOverlayActive 造成失步。
+let transientOverlayCount = 0;
+function hasActiveTransientOverlay(): boolean {
+  return transientOverlayCount > 0;
+}
+function beginTransientOverlay(): () => void {
+  transientOverlayCount += 1;
+  let ended = false;
+  syncDesktopOverlayActive();
+  return () => {
+    if (ended) return;
+    ended = true;
+    transientOverlayCount = Math.max(0, transientOverlayCount - 1);
+    syncDesktopOverlayActive();
+  };
+}
+
 function computeDesktopOverlayShouldHide(): boolean {
   return (
     appLocked ||
     modal.kind !== "none" ||
     hasActiveExtensionModal() ||
+    hasActiveTransientOverlay() ||
     desktopTab === "short_video" ||
     Boolean(findDesktopExtensionTab(desktopTab)?.hidesNativeWebview) ||
     !isDesktopSplitLeftVisible() ||
@@ -5332,6 +5353,22 @@ function syncDesktopOverlayActive(): void {
     });
   }
 }
+
+// 周期性对账：即使本地状态机认为已同步，也重发一次当前遮罩状态。
+// 后端 set_modal_active 对相同值直接返回，开销极小；但可在 IPC 竞态、异常退出路径
+// 或状态残留时，把后端可能卡在 true 的 modal_active 拉回正确值（否则账号 WebView
+// 会一直被隐藏、manager 盖满窗口，表现为舞台区域空白）。
+function reconcileDesktopOverlayActive(): void {
+  if (!snapshot || isMobilePlatform(snapshot.platform)) return;
+  const shouldHide = computeDesktopOverlayShouldHide();
+  if (shouldHide !== lastSyncedDesktopOverlayActive) {
+    lastSyncedDesktopOverlayActive = !shouldHide;
+    syncDesktopOverlayActive();
+    return;
+  }
+  void invoke<void>("set_modal_active", { active: shouldHide }).catch(() => {});
+}
+window.setInterval(reconcileDesktopOverlayActive, 5000);
 
 function canShowDesktopDrawer(): boolean {
   if (!isDesktopSplitLeftVisible()) return false;
@@ -25692,7 +25729,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.getElementById("group-dispatch-console-btn")?.addEventListener("click", () => {
     const activeGroup = resolveEffectiveActiveGroup(state);
     if (!activeGroup) return;
-    void invoke("set_modal_active", { active: true }).catch(() => {});
+    const endOverlay = beginTransientOverlay();
     void openGroupDispatchConsoleModal({
       group: activeGroup,
       state,
@@ -25701,8 +25738,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         render();
       },
       onClose: () => {
-        void invoke("set_modal_active", { active: false }).catch(() => {});
+        endOverlay();
       },
+    }).catch(() => {
+      if (!document.getElementById("gdc-console-backdrop")) endOverlay();
     });
   });
 
@@ -28263,7 +28302,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       ? state.groupChats.find((g) => g.id === state.activeGroupId)
       : undefined;
     if (!activeGroup) return;
-    void invoke("set_modal_active", { active: true }).catch(() => {});
+    const endOverlay = beginTransientOverlay();
     void openGroupSubnet3DModal({
       group: activeGroup,
       accounts: state.accounts,
@@ -28273,8 +28312,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         await callCommand("switch_account", { providerId, uuid });
       },
       onClose: () => {
-        void invoke("set_modal_active", { active: false }).catch(() => {});
+        endOverlay();
       },
+    }).catch(() => {
+      if (!document.getElementById("muse-star-3d-overlay")) endOverlay();
     });
   });
 
@@ -39426,7 +39467,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal = { kind: "none" };
       render();
     }
-    void invoke("set_modal_active", { active: true }).catch(() => {});
+    const endOverlay = beginTransientOverlay();
     void openMuseStar3DModal({
       accounts: state.accounts,
       groupChats: state.groupChats,
@@ -39455,8 +39496,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         }
       },
       onClose: () => {
-        void invoke("set_modal_active", { active: false }).catch(() => {});
+        endOverlay();
       },
+    }).catch(() => {
+      if (!document.getElementById("muse-star-3d-overlay")) endOverlay();
     });
   };
   document.querySelector("#open-muse-star-3d-btn")?.addEventListener("click", () => launchMuseStar3D());
@@ -42623,6 +42666,7 @@ async function bootstrap(): Promise<void> {
     if (snapshot && !isMobilePlatform(snapshot.platform)) {
       lastSyncedDesktopLayoutKey = "";
       syncDesktopLeftPaneWidthToBackend(false);
+      reconcileDesktopOverlayActive();
     }
     void maybeAutoCheckForUpdates();
     if (Date.now() - lastWelfareFocusRefreshAt > 60 * 1000) {

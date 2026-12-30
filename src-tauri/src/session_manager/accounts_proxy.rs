@@ -1889,10 +1889,7 @@ impl SessionManager {
 
       #[cfg(desktop)]
       for key in affected_keys {
-        locked.prewarm_failed.remove(&key);
-        if let Some(entry) = locked.warm_pool.remove(&key) {
-          Self::close_warm_entry(app, entry);
-        }
+        self.remove_warm_entry_reconcile(app, &mut locked, &key).await;
       }
       #[cfg(not(desktop))]
       let _ = app;
@@ -2063,10 +2060,7 @@ impl SessionManager {
       self.mark_store_dirty();
       #[cfg(desktop)]
       for key in affected_keys {
-        locked.prewarm_failed.remove(&key);
-        if let Some(entry) = locked.warm_pool.remove(&key) {
-          Self::close_warm_entry(app, entry);
-        }
+        self.remove_warm_entry_reconcile(app, &mut locked, &key).await;
       }
       #[cfg(not(desktop))]
       let _ = app;
@@ -2152,10 +2146,7 @@ impl SessionManager {
           })
           .collect();
         for key in affected_keys {
-          locked.prewarm_failed.remove(&key);
-          if let Some(entry) = locked.warm_pool.remove(&key) {
-            Self::close_warm_entry(app, entry);
-          }
+          self.remove_warm_entry_reconcile(app, &mut locked, &key).await;
         }
       }
       locked.notice = Some(if enabled {

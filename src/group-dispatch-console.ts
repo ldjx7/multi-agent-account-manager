@@ -136,10 +136,17 @@ function computeDagLayers(rows: EditableDispatchRow[]): EditableDispatchRow[][] 
 }
 
 let activePatrolTimer: number | null = null;
+// 当前已打开（非 detached）调度台的关闭回调：重复打开时先释放旧遮罩的 onClose，
+// 避免调用方的 overlay 引用计数泄漏导致账号 WebView 一直被隐藏。
+let activeConsoleCleanup: (() => void) | null = null;
 
 export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOptions): Promise<void> {
   const existing = document.getElementById("gdc-console-backdrop");
-  if (existing) existing.remove();
+  if (existing) {
+    existing.remove();
+    activeConsoleCleanup?.();
+    activeConsoleCleanup = null;
+  }
   if (activePatrolTimer !== null) {
     window.clearInterval(activePatrolTimer);
     activePatrolTimer = null;
@@ -187,9 +194,11 @@ export async function openGroupDispatchConsoleModal(opts: GroupDispatchConsoleOp
     }
     if (!opts.detached) {
       backdrop.remove();
+      if (activeConsoleCleanup === closeModal) activeConsoleCleanup = null;
       opts.onClose?.();
     }
   };
+  if (!opts.detached) activeConsoleCleanup = closeModal;
 
   const applySnapshot = (snap: ManagerSnapshot): void => {
     currentState = snap;

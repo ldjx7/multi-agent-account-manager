@@ -3928,8 +3928,19 @@ impl SessionManager {
     let (snap_opt, start_watcher, probe_notify_opt) = {
       let mut locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() || locked.store.pending_cleanup.contains(&key) {
-        if let Some(entry) = locked.warm_pool.remove(&key) {
-          Self::close_warm_entry(app, entry);
+        // 统一走 discard：移除 warm 条目；若它正是当前等待提交的活跃视图，
+        // 一并清空 active_slot 并重排布局，避免残留“无 WebView 的活跃槽位”。
+        let notice = if !locked.conflicts.is_empty() {
+          "存在 UUID 归属冲突，已关闭该账号页面".to_string()
+        } else {
+          "该账号正在清理登录态，已关闭其页面".to_string()
+        };
+        let discarded =
+          self.discard_desktop_view_locked(app, &mut locked, &key, view_instance_id, notice);
+        let snap = discarded.then(|| Self::snapshot_from_locked(&locked));
+        drop(locked);
+        if let Some(snap) = snap {
+          self.emit_snapshot(app, &snap);
         }
         return;
       }
@@ -3940,8 +3951,17 @@ impl SessionManager {
         .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
         .cloned()
       else {
-        if let Some(entry) = locked.warm_pool.remove(&key) {
-          Self::close_warm_entry(app, entry);
+        let discarded = self.discard_desktop_view_locked(
+          app,
+          &mut locked,
+          &key,
+          view_instance_id,
+          "账号已不存在，已关闭其页面".to_string(),
+        );
+        let snap = discarded.then(|| Self::snapshot_from_locked(&locked));
+        drop(locked);
+        if let Some(snap) = snap {
+          self.emit_snapshot(app, &snap);
         }
         return;
       };

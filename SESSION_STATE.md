@@ -37,3 +37,25 @@
 
 - 待用户执行 `npm run build:fast` 重新构建桌面产物后进行完整真机走查（TG 登录/聊天与长时间静默挂机稳定性）。
 - 工作区内未跟踪的本地私有文件（`docs/muse-network-topology-123.md`）严禁提交到远端仓库。
+
+---
+
+## 四、2026-12-30 修复：空闲自动锁定导致「舞台区域空白」
+
+**根因**：本机设了锁定密码且 `maam_lock_idle_min=5`；`lockApp()` → `syncLockWebviews()` → `set_modal_active(true)` 隐藏账号 WebView、manager 取消镂空并置顶；但锁屏 overlay 的 `.maam-lock-*` CSS 在合并提交 `693679c` 解 `src/styles.css` 冲突时丢失，overlay 追加在 `#app` 之后被 `overflow:hidden` 裁掉 → 锁屏不可见、无法解锁，舞台区域只剩 `.wx-stage` 背景色。
+
+**修复内容**：
+1. `src/styles.css`：在 `html, body, #app` 之后恢复 `.maam-lock-overlay/.maam-lock-form/.maam-lock-icon/.maam-lock-title/.maam-lock-err` 五条规则（来自 `3da3eb2`）。
+2. `src/main.ts`：新增 `transientOverlayCount` / `beginTransientOverlay()` / `hasActiveTransientOverlay()`，把 3D 星网、群调度台三处 raw `set_modal_active` 纳入 `computeDesktopOverlayShouldHide` / `syncDesktopOverlayActive` 状态机；新增每 5s 的 `reconcileDesktopOverlayActive()` 与窗口 focus 对账，强制重发当前遮罩状态；`src/group-dispatch-console.ts` 重复打开时先调用旧 `onClose` 防计数泄漏。
+3. `src-tauri/src/session_manager/mod.rs`：30s 活跃健康检查去掉 `!modal_active` 门控（模态分支仅在 `hid_now` 真正隐藏切换时才置顶/抢焦点，`modal_active` 且 warm 条目已不存在时跳过）；新增 `remove_warm_entry_reconcile()` 统一移除 warm 条目并在活跃账号仍为网页舞台时清空 `active_slot` + 立即广播快照；`cloud_sync.rs`（代理变更）、`accounts_proxy.rs`（代理池保存/删除/中转代理设置）、`direct_chat.rs`（单账号/批量切轻量模式）、`webview_lifecycle.rs`（`wait_paint_and_finalize_desktop` 冲突/待清理/账号缺失分支改用 `discard_desktop_view_locked`）统一接入。
+
+4. **对照 `5552d5e` 补回坏合并 `693679c` 丢失的全部本地 CSS**（`src/styles.css`）：
+   - 顶部补回 `keepalive-window-*`/`keepalive-add-row`/`keepalive-time-input`/`keepalive-add-sep`、`muse-nodes-list`/`muse-node-*`（含 `.is-running`、`.muse-node-col-card.is-active-win`）、`.wx-rail-badge`、`muse-nodes-col-*`（共 211 行）。
+   - 末尾补回 `.cue-direct-stage { position: relative; }` 与整套 `cue-agent-*`（面板/云电脑/邀请码/设置/骨架屏/动画与暗色、移动适配）及 `cue-cloud-*`（云电脑查看器全套样式、动画与 720px 响应式）规则（共 1162 行）。
+   - 跳过 21 条已被后续上游/本地新版取代的同名规则（如 `.btn:hover` → `.btn:hover:not(:disabled)`、`.glass-icon-pill.muse-pc-toggle-pill*` → `.muse-pc-toggle-pill*`，以及更新后的 `.ghost-icon-btn`/`.mini-btn`/`.sponsor-banner-close` 等）；`.wx-rail-util-btn` 的 `position:relative` 已在新版合并规则中存在，无需补回。
+
+**验证证据（2026-12-30）**：
+- `npx tsc --noEmit`：通过。
+- `npm run build`：通过（`dist/assets/index-D3ZnbYk6.css` 已包含 `maam-lock-overlay` 及全部补回的 `keepalive-*`/`muse-node-*`/`wx-rail-badge`/`cue-agent-*`/`cue-cloud-*` 规则）。
+- `cargo test --manifest-path src-tauri/Cargo.toml --lib`：**336 passed; 0 failed; 1 ignored**。
+- 代码审查：`ocr delegate preview/rule` 生成审查清单与规则后按行号逐项自查，无 Critical/High 残留。
