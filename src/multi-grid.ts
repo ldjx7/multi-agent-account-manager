@@ -467,7 +467,7 @@ export async function clearExtraDesktopWebviews(): Promise<void> {
   }
 }
 
-export function syncMultiGridWebviews(cb: MultiGridCallbacks, immediate = false): void {
+export function syncMultiGridWebviews(cb: MultiGridCallbacks, immediate = false, force = false): void {
   if (!state.enabled) {
     void clearExtraDesktopWebviews();
     return;
@@ -501,7 +501,7 @@ export function syncMultiGridWebviews(cb: MultiGridCallbacks, immediate = false)
     });
 
     const sig = JSON.stringify({ hidden, specs });
-    if (sig === lastSentSignature) return;
+    if (!force && sig === lastSentSignature) return;
     lastSentSignature = sig;
     void invoke<void>("set_extra_desktop_webviews", { specs, hidden }).catch(() => {
       lastSentSignature = "";

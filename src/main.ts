@@ -5292,13 +5292,14 @@ function buildDesktopExtensionContext(state: ManagerSnapshot): DesktopExtensionC
 
 function syncDesktopOverlayActive(): void {
   if (!snapshot || isMobilePlatform(snapshot.platform)) return;
+  const shouldHide = computeDesktopOverlayShouldHide();
+  const hidChanged = lastSyncedDesktopOverlayActive !== shouldHide;
   if (isMultiGridActive()) {
-    syncMultiGridWebviews(buildMultiGridCallbacks(), true);
+    syncMultiGridWebviews(buildMultiGridCallbacks(), true, hidChanged);
   } else {
     void clearExtraDesktopWebviews();
   }
-  const shouldHide = computeDesktopOverlayShouldHide();
-  if (lastSyncedDesktopOverlayActive === shouldHide) return;
+  if (!hidChanged) return;
   lastSyncedDesktopOverlayActive = shouldHide;
   desktopOverlaySyncSeq += 1;
   const seq = desktopOverlaySyncSeq;

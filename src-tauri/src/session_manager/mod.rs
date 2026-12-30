@@ -4814,7 +4814,12 @@ impl SessionManager {
             }
             let _ = acc_wv.show();
             #[cfg(windows)]
-            platform::resume_windows_webview(&acc_wv);
+            {
+              if let Some(mgr_wv) = app.get_webview("manager") {
+                platform::lower_windows_webview_to_bottom(&mgr_wv);
+              }
+              platform::resume_windows_webview(&acc_wv);
+            }
             platform::raise_desktop_webview_to_front(&acc_wv);
             if !locked.desktop_resizing {
               Self::set_right_webview_input_frozen(&acc_wv, false);
@@ -4873,6 +4878,13 @@ impl SessionManager {
             platform::apply_macos_webview_bottom_corners(&wv, 14.0);
           }
           let _ = wv.show();
+          #[cfg(windows)]
+          {
+            if let Some(mgr_wv) = app.get_webview("manager") {
+              platform::lower_windows_webview_to_bottom(&mgr_wv);
+            }
+            platform::resume_windows_webview(&wv);
+          }
           platform::raise_desktop_webview_to_front(&wv);
           if !locked.desktop_resizing {
             Self::set_right_webview_input_frozen(&wv, false);
