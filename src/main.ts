@@ -548,7 +548,7 @@ function computeSameIpRiskMap(snapshot: ManagerSnapshot): Map<string, SameIpRisk
     if (level === "none") continue;
     for (const m of g.members) {
       const peers = g.members.filter((x) => x.key !== m.key).map((x) => x.alias);
-      const peerText = peers.slice(0, 6).join("、") + (peers.length > 6 ? ` 等` : "");
+      const peerText = peers.slice(0, 6).join(t("、")) + (peers.length > 6 ? t(" 等") : "");
       const kindText =
         g.kind === "system"
           ? t("共用系统网络/系统代理")
@@ -3189,11 +3189,11 @@ function sanitizeSyncStatusForUi(raw: string | undefined | null): string {
   if (/X-Amz-|r2\.cloudflarestorage\.com|error sending request for url/i.test(s)) {
     const cleaned = s
       .replace(/\s*error sending request for url\s*\([^)]*\)/gi, "请求对象存储失败（网络不可达或超时）")
-      .replace(/https?:\/\/\S+/gi, "[已隐藏地址]")
+      .replace(/https?:\/\/\S+/gi, t("[已隐藏地址]"))
       .trim();
     return cleaned || "同步连接失败，请检查网络后重试";
   }
-  return s.replace(/https?:\/\/\S*X-Amz-\S*/gi, "[已隐藏地址]");
+  return s.replace(/https?:\/\/\S*X-Amz-\S*/gi, t("[已隐藏地址]"));
 }
 
 function shouldShowOfficialSyncPanel(state: ManagerSnapshot): boolean {
@@ -9265,7 +9265,7 @@ function renderDesktopDetailDrawer(
           ? `<div class="wx-task-deliverables">${(card.deliverables ?? [])
               .map(
                 (d) =>
-                  `<button class="wx-deliv-pill" data-copy-deliverable="${escapeHtml(d.pathOrUrl)}" title="${escapeHtml(`${d.pathOrUrl}（点击复制路径/链接）`)}" type="button">${d.kind === "image" ? "🖼" : d.kind === "url" ? "🔗" : "📄"} ${escapeHtml(d.label || d.pathOrUrl)}</button>`
+                  `<button class="wx-deliv-pill" data-copy-deliverable="${escapeHtml(d.pathOrUrl)}" title="${escapeHtml(t("{0}（点击复制路径/链接）", d.pathOrUrl))}" type="button">${d.kind === "image" ? "🖼" : d.kind === "url" ? "🔗" : "📄"} ${escapeHtml(d.label || d.pathOrUrl)}</button>`
               )
               .join("")}</div>`
           : "";
@@ -14087,7 +14087,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const broadcastPreviewNames = broadcastTargets
       .slice(0, 6)
       .map((a) => a.alias || a.uuid)
-      .join("、");
+      .join(t("、"));
     const broadcastPreviewSuffix =
       broadcastTargets.length > 6 ? t(" 等 {0} 个", String(broadcastTargets.length)) : "";
     const defaultBroadcastPrompt = getDefaultBroadcastPrompt();
@@ -19076,7 +19076,7 @@ function extractDiehaoWorkflowSpecs(text: string): Array<{
       };
       if (Array.isArray(parsed.nodes) && parsed.nodes.length > 0) {
         results.push({
-          name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : "AI 生成工作流",
+          name: typeof parsed.name === "string" && parsed.name.trim() ? parsed.name.trim() : t("AI 生成工作流"),
           nodes: parsed.nodes as Array<{ kind: string; title?: string; prompt?: string }>,
           edges: Array.isArray(parsed.edges) ? (parsed.edges as Array<{ from: string; to: string }>) : undefined,
           rawJson: raw,
@@ -21178,11 +21178,11 @@ function formatComposerHintText(
       }
     }
     if (extraAuto.length > 0) {
-      return t("检测到正文 @{0}：将同时转发给 {1}{2}", inline.labels.join("、@"), extraAuto
+      return t("检测到正文 @{0}：将同时转发给 {1}{2}", inline.labels.join(`${t("、")}@`), extraAuto
         .map((c) => t("{0}(自动选号)", c.label))
-        .join("、"), modeSuffix);
+        .join(t("、")), modeSuffix);
     }
-    return t("检测到正文 @{0}：将仅转发给被提及成员{1}", inline.labels.join("、@"), modeSuffix);
+    return t("检测到正文 @{0}：将仅转发给被提及成员{1}", inline.labels.join(`${t("、")}@`), modeSuffix);
   }
   const hasExplicit = selectedTargets.length > 0;
   const hasAuto = selectedAutoChannels.length > 0;
@@ -21199,7 +21199,7 @@ function formatComposerHintText(
     if (workflowMode === "review" && parts.length >= 2) {
       return t("评审流顺序：{0}", formatReviewStageChain(parts));
     }
-    return t("仅向 {0} 发送{1}", parts.join("、"), modeSuffix);
+    return t("仅向 {0} 发送{1}", parts.join(t("、")), modeSuffix);
   }
   if (workflowMode === "commander") {
     return t("指挥官模式：默认由指挥官拆解任务并并行派发给其他成员执行，完成后自动汇总验收（最多 {0} 轮）；可用 @ 手动直达指定成员", maxRelayHops);

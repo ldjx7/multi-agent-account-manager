@@ -82,7 +82,7 @@
           var shell = document.getElementById("maam-boot-shell");
           if (!shell) return;
           var ua = (navigator && navigator.userAgent) ? navigator.userAgent : "";
-          var msg = [reason || "首屏初始化超时", bootErrors.join("\n"), ua ? ("UA: " + ua) : ""]
+          var msg = [reason || "首屏初始化超时 / Startup timed out", bootErrors.join("\n"), ua ? ("UA: " + ua) : ""]
             .filter(Boolean)
             .join("\n\n");
           shell.innerHTML = "";
@@ -112,7 +112,7 @@
           if (window.__maamAppMounted) return;
           var text = (ev && ev.message) ? ev.message : "Script error";
           bootErrors.push(text);
-          showFallback("脚本启动异常");
+          showFallback("脚本启动异常 / Startup script error");
         });
         window.addEventListener("unhandledrejection", function (ev) {
           if (window.__maamAppMounted) return;
@@ -120,7 +120,7 @@
           bootErrors.push(r && r.message ? r.message : String(r || "Promise rejected"));
         });
         window.setTimeout(function () {
-          showFallback("首屏初始化超过 12 秒，系统 WebView 可能被省电策略挂起或版本过旧。");
+          showFallback("首屏初始化超过 12 秒，系统 WebView 可能被省电策略挂起或版本过旧。 / Startup took longer than 12 seconds. The system WebView may be suspended by power saving or out of date.");
         }, 12000);
       })();
     </script>
