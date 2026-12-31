@@ -61,6 +61,7 @@ if (typeof window !== "undefined") {
   });
 }
 import "./styles.css";
+import { loadIosHigSkinEnabled, saveIosHigSkinEnabled, syncIosHigSkin } from "./ios_skin";
 import { getAgentPluginsBridge } from "./extensions/plugin_bridge";
 const pluginsBridge = getAgentPluginsBridge();
 import {
@@ -14231,6 +14232,17 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         </label>
         ` : ""}
       </div>
+      ${isMobile && state.platform === "ios" ? `
+      <div class="appearance-section">
+        <label class="setting-row" style="padding:0;" for="appearance-ios-hig-skin">
+          <div>
+            <div class="appearance-title">${tHtml("iOS HIG 视觉层（可选）")}</div>
+            <div class="appearance-sub">${tHtml("开启后使用 Apple HIG 分组列表、字体与配色；默认关闭，关闭即恢复原有界面，不影响功能与数据")}</div>
+          </div>
+          <input id="appearance-ios-hig-skin" class="setting-checkbox" type="checkbox" ${loadIosHigSkinEnabled() ? "checked" : ""} />
+        </label>
+      </div>
+      ` : ""}
       <div class="modal-hint">${tHtml("本页外观与毛玻璃选项即时生效并自动保存在本地；其余分页设置请点击右下角「保存」。")}</div>
     `;
 
@@ -22555,6 +22567,7 @@ function render(): void {
     pendingRenderAfterComposition = false;
   }
   document.documentElement.dataset.platform = snapshot.platform;
+  syncIosHigSkin(snapshot.platform);
   const sameModal = modal.kind !== "none" && modal.kind === lastRenderedModalKind;
   saveScrollPosition(sameModal);
 
@@ -36951,6 +36964,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector<HTMLInputElement>("#appearance-perf-mode")?.addEventListener("change", (ev) => {
     updateAppearanceConfig({ performanceMode: Boolean((ev.currentTarget as HTMLInputElement).checked) }, false);
   });
+  document.querySelector<HTMLInputElement>("#appearance-ios-hig-skin")?.addEventListener("change", (ev) => {
+    saveIosHigSkinEnabled(Boolean((ev.currentTarget as HTMLInputElement).checked));
+    syncIosHigSkin(snapshot?.platform);
+    rerenderPreservingScroll();
+  });
   document.querySelector<HTMLInputElement>("#appearance-sponsor-banner-enabled")?.addEventListener("change", (ev) => {
     setSponsorBannerPermanentlyHidden(!Boolean((ev.currentTarget as HTMLInputElement).checked));
   });
@@ -38640,6 +38658,7 @@ async function bootstrap(): Promise<void> {
     return;
   }
   document.documentElement.dataset.platform = snapshot.platform;
+  syncIosHigSkin(snapshot.platform);
   syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));
   applyTheme();
   applyAppearance();
