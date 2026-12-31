@@ -61,6 +61,8 @@ if (typeof window !== "undefined") {
   });
 }
 import "./styles.css";
+import desktopT3Css from "./desktop-theme.css?raw";
+import { bindPlatformSorting, movedOrder, sortPlatforms } from "./platform-drag";
 import { getAgentPluginsBridge } from "./extensions/plugin_bridge";
 const pluginsBridge = getAgentPluginsBridge();
 import {
@@ -619,6 +621,133 @@ async function refreshProxyHealth(providerId: ProviderId): Promise<void> {
 const ICON_PROXY_STATUS = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M2.3 8h11.4"/><path d="M8 2a8.6 8.6 0 0 1 2.4 6A8.6 8.6 0 0 1 8 14a8.6 8.6 0 0 1-2.4-6A8.6 8.6 0 0 1 8 2z"/></svg>`;
 
 type SettingsTab = "general" | "appearance" | "automation" | "broadcast" | "notifications" | "computer" | "mcp" | "gateway" | "integrations" | "network";
+
+const DESKTOP_T3_SKIN_STORAGE_KEY = "maam_desktop_t3_skin_v1";
+function loadDesktopT3Skin(): boolean {
+  try {
+    return localStorage.getItem(DESKTOP_T3_SKIN_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+let desktopT3Skin = loadDesktopT3Skin();
+
+function syncDesktopT3Theme(): void {
+  const rootEl = document.documentElement;
+  rootEl.dataset.desktopSkin = desktopT3Skin ? "t3" : "";
+  let style = document.getElementById("desktop-t3-theme-style") as HTMLStyleElement | null;
+  if (desktopT3Skin && !style) {
+    style = document.createElement("style");
+    style.id = "desktop-t3-theme-style";
+    style.textContent = desktopT3Css;
+    document.head.appendChild(style);
+  } else if (!desktopT3Skin && style) {
+    style.remove();
+  }
+}
+
+let settingsNavSearchQuery = "";
+
+const DESKTOP_SETTINGS_ICONS: Record<SettingsTab | "back" | "chevronRight" | "search" | "host", string> = {
+  back: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>`,
+  chevronRight: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>`,
+  search: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
+  host: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>`,
+  general: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/></svg>`,
+  appearance: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>`,
+  automation: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+  broadcast: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 9 15M22 2l-7 20-4-9-9-4Z"/></svg>`,
+  computer: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>`,
+  mcp: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>`,
+  gateway: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 12.5-8.97 4.08a2 2 0 0 1-1.66 0L2 12.5"/><path d="m22 17-8.97 4.08a2 2 0 0 1-1.66 0L2 17"/></svg>`,
+  integrations: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>`,
+  notifications: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>`,
+  network: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>`,
+};
+
+const DESKTOP_SETTINGS_META: Record<SettingsTab, { group: string; desc: string; keywords: string; pro?: boolean }> = {
+  general: { group: "", desc: "语言、列表排序、翻译引擎、托盘行为、防休眠、下载目录与全局快捷键。", keywords: "语言 排序 翻译 托盘 休眠 下载 快捷键 language sort tray sleep" },
+  appearance: { group: "", desc: "浅色 / 深色主题、界面缩放比例与减弱动态效果。", keywords: "主题 浅色 深色 缩放 动态 密度 theme zoom motion density" },
+  automation: { group: "智能与协作", desc: "权限自动审批、协议直连、Muse 视频冷却自动切号、保活槽位与静默同步间隔。", keywords: "审批 协议 视频 冷却 切号 保活 回收 同ip 笔记 ai approval keepalive" },
+  broadcast: { group: "智能与协作", desc: "向同一平台下的已登录账号并发发送测试提示词。", keywords: "群发 广播 并发 broadcast" },
+  computer: { group: "智能与协作", desc: "桌面操控权限、安全黑名单与全局急停队列。", keywords: "电脑控制 急停 权限 黑名单 远程 computer" },
+  mcp: { group: "连接与扩展", desc: "内置本地 HTTP MCP 服务与外部 Stdio / HTTP 工具服务器。", keywords: "mcp token 端口 stdio http tool" },
+  gateway: { group: "连接与扩展", desc: "本地 OpenAI 兼容 API 网关、密钥、局域网开关与模型路由池。", keywords: "api 网关 路由池 key 局域网 gateway openai pro", pro: true },
+  integrations: { group: "连接与扩展", desc: "浏览器伴侣扩展桥接与微信 iLink / QQ Bot 消息通道。", keywords: "扩展 浏览器 bridge 微信 ilink qq bot 通道" },
+  notifications: { group: "应用", desc: "桌面回复通知、后台提醒策略、内置音效或自定义提示音。", keywords: "通知 提示音 音量 音效 后台 notify sound" },
+  network: { group: "应用", desc: "协议抓包、站点适配覆写、脱敏诊断报告与版本更新。", keywords: "网络 诊断 抓包 适配器 更新 热更 network diagnostics update" },
+};
+
+function renderDesktopStatusBar(state: ManagerSnapshot): string {
+  const accounts = state.accounts ?? [];
+  const onlineAccounts = accounts.filter((a) => resolveAccountPresence(state, a).state !== "offline");
+  const riskMap = computeSameIpRiskMap(state);
+  const riskCount = riskMap.size;
+
+  const quotaSnips = onlineAccounts
+    .map((acc) => {
+      const presence = resolveAccountPresence(state, acc);
+      const qState = resolveQuotaState(acc);
+      const summary = buildSidebarQuotaSummary(acc, presence, qState);
+      if (!summary) return null;
+      const dotCls = summary.tone === "limited" ? "err" : summary.tone === "low" || summary.tone === "extra" ? "warn" : "ok";
+      return `<button class="dh-sb-btn dh-sb-hide-sm" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" title="${escapeHtml(summary.title)}" type="button"><span class="dh-sb-dot ${dotCls}" aria-hidden="true"></span><span>${escapeHtml(localizeAccountAlias(acc.alias))} · ${escapeHtml(summary.narrowText)}</span></button>`;
+    })
+    .filter((x): x is string => Boolean(x))
+    .slice(0, 3)
+    .join("");
+
+  const pools = state.proxyPools ?? [];
+  const totalNodes = pools.reduce((sum, p) => sum + (p.proxies?.length ?? 0), 0);
+  const proxyLabel =
+    pools.length > 0
+      ? t("{0} 个代理池 · {1} 节点", pools.length, totalNodes)
+      : t("代理池");
+
+  const localMcp = state.settings.localMcp;
+  const mcpActive = Boolean(localMcp?.enabled);
+  const mcpLabel = mcpActive ? `MCP :${localMcp?.port ?? 19732}` : t("MCP 已停");
+
+  const cuBusy = Boolean(desktopControlProgress?.active);
+  const cuEnabled = Boolean(state.settings.computerUse?.enabled);
+  const cuLabel = cuBusy
+    ? t("电脑控制：运行中")
+    : cuEnabled
+      ? t("电脑控制：待机")
+      : t("电脑控制：关闭");
+
+  const remoteCount = (state.remoteHosts ?? []).length;
+  const curVer = updateState.result?.currentVersion;
+
+  return `
+    <footer class="dh-statusbar" aria-label="${tHtml("应用状态栏")}">
+      <div class="dh-sb-group">
+        <button class="dh-sb-btn" data-desktop-tab="contacts" title="${tHtml("查看通讯录与账号状态")}" type="button">
+          <span class="dh-sb-dot ${onlineAccounts.length > 0 ? "ok" : "warn"}" aria-hidden="true"></span>
+          <span>${tHtml("在线 {0}/{1}", onlineAccounts.length, accounts.length)}</span>
+        </button>
+        ${quotaSnips}
+        ${riskCount > 0 ? `<button class="dh-sb-btn is-warn" data-desktop-tab="pools" title="${tHtml("前往代理池排查同平台共用出口")}" type="button"><span class="dh-sb-dot warn" aria-hidden="true"></span><span>${tHtml("{0} 号共用出口预警", riskCount)}</span></button>` : ""}
+      </div>
+      <div class="dh-sb-group">
+        <button class="dh-sb-btn" data-desktop-tab="pools" title="${tHtml("管理代理池与节点测速")}" type="button">
+          <span class="dh-sb-dot ${pools.length > 0 ? "ok" : ""}" aria-hidden="true"></span>
+          <span>${escapeHtml(proxyLabel)}</span>
+        </button>
+        <button class="dh-sb-btn dh-sb-hide-sm" data-open-settings-tab="mcp" title="${tHtml("打开 MCP 扩展设置")}" type="button">
+          <span class="dh-sb-dot ${mcpActive ? "ok" : ""}" aria-hidden="true"></span>
+          <span>${escapeHtml(mcpLabel)}</span>
+        </button>
+        <button class="dh-sb-btn dh-sb-hide-sm ${cuBusy ? "is-err" : ""}" data-open-settings-tab="computer" title="${tHtml("打开电脑控制设置")}" type="button">
+          <span class="dh-sb-dot ${cuBusy ? "err" : cuEnabled ? "ok" : ""}" aria-hidden="true"></span>
+          <span>${escapeHtml(cuLabel)}</span>
+        </button>
+        ${remoteCount > 0 ? `<button class="dh-sb-btn dh-sb-hide-sm" data-open-settings-tab="computer" type="button"><span>${tHtml("远程主机 {0}", remoteCount)}</span></button>` : ""}
+        ${curVer ? `<span class="dh-sb-hide-sm" style="color:var(--dh-text-muted);font-family:var(--dh-font-mono);">v${escapeHtml(curVer)}</span>` : ""}
+      </div>
+    </footer>
+  `;
+}
 
 const BROADCAST_PROMPT_STORAGE_KEY = "diehao_broadcast_prompt";
 const BROADCAST_CHANNEL_STORAGE_KEY = "diehao_broadcast_channel";
@@ -3080,6 +3209,7 @@ function applyAppearance(): void {
   rootEl.dataset.reduceMotion = appearanceConfig.reduceMotion ? "true" : "false";
   const forcePerf = Boolean((window as unknown as { __maamForcePerfMode?: boolean }).__maamForcePerfMode);
   rootEl.dataset.perfMode = appearanceConfig.performanceMode || forcePerf ? "true" : "false";
+  syncDesktopT3Theme();
 }
 
 function updateAppearanceConfig(patch: Partial<AppearanceConfig>, rerender = true): void {
@@ -3320,6 +3450,22 @@ const DESKTOP_LIST_MIN_W = 168;
 const DESKTOP_LIST_MAX_W = 560;
 const DESKTOP_LIST_COLLAPSE_THRESHOLD = 112;
 
+function desktopRailDefaultWidth(): number {
+  return desktopT3Skin ? 52 : DESKTOP_RAIL_DEFAULT_W;
+}
+function desktopListDefaultWidth(): number {
+  return desktopT3Skin ? 296 : DESKTOP_LIST_DEFAULT_W;
+}
+function desktopListMinWidth(): number {
+  return desktopT3Skin ? 180 : DESKTOP_LIST_MIN_W;
+}
+function desktopListMaxWidth(): number {
+  return desktopT3Skin ? 400 : DESKTOP_LIST_MAX_W;
+}
+function desktopListCollapseThreshold(): number {
+  return desktopT3Skin ? 130 : DESKTOP_LIST_COLLAPSE_THRESHOLD;
+}
+
 const REPLY_SOUND_PRESETS = [
   { id: "crystal", label: "清脆琉璃", src: "/sounds/crystal.mp3" },
   { id: "pop", label: "轻快气泡", src: "/sounds/pop.mp3" },
@@ -3489,11 +3635,15 @@ type DesktopSidebarLayout = {
 };
 
 function loadDesktopSidebarLayout(): DesktopSidebarLayout {
+  const railDefault = desktopRailDefaultWidth();
+  const listDefault = desktopListDefaultWidth();
+  const listMin = desktopListMinWidth();
+  const listMax = desktopListMaxWidth();
   const def: DesktopSidebarLayout = {
     railVisible: true,
     listVisible: true,
-    railWidth: DESKTOP_RAIL_DEFAULT_W,
-    listWidth: DESKTOP_LIST_DEFAULT_W,
+    railWidth: railDefault,
+    listWidth: listDefault,
   };
   try {
     const raw = localStorage.getItem(DESKTOP_SIDEBAR_LAYOUT_KEY);
@@ -3505,11 +3655,11 @@ function loadDesktopSidebarLayout(): DesktopSidebarLayout {
       railWidth:
         typeof p.railWidth === "number" && Number.isFinite(p.railWidth)
           ? Math.max(DESKTOP_RAIL_MIN_W, Math.min(DESKTOP_RAIL_MAX_W, Math.round(p.railWidth)))
-          : DESKTOP_RAIL_DEFAULT_W,
+          : railDefault,
       listWidth:
         typeof p.listWidth === "number" && Number.isFinite(p.listWidth)
-          ? Math.max(DESKTOP_LIST_MIN_W, Math.min(DESKTOP_LIST_MAX_W, Math.round(p.listWidth)))
-          : DESKTOP_LIST_DEFAULT_W,
+          ? Math.max(listMin, Math.min(listMax, Math.round(p.listWidth)))
+          : listDefault,
     };
   } catch {
     return def;
@@ -3554,7 +3704,7 @@ function saveDesktopSidebarLayout(): void {
 }
 
 function getEffectiveRailWidth(): number {
-  return desktopSidebarLayout.railVisible ? 62 : 0;
+  return desktopSidebarLayout.railVisible ? (desktopT3Skin ? 52 : 62) : 0;
 }
 
 function getEffectiveListWidth(): number {
@@ -3563,7 +3713,7 @@ function getEffectiveListWidth(): number {
   const vw = window.innerWidth;
   if (Number.isFinite(vw) && vw > 460) {
     const rw = getEffectiveRailWidth();
-    const maxList = Math.max(DESKTOP_LIST_MIN_W, Math.floor(vw - rw - 280));
+    const maxList = Math.max(desktopListMinWidth(), Math.floor(vw - rw - 280));
     return Math.min(raw, maxList);
   }
   if (Number.isFinite(vw) && vw > 320) {
@@ -3837,6 +3987,7 @@ type DesktopTab = "chats" | "contacts" | "pools" | "notes" | (string & {});
 let desktopTab: DesktopTab = "chats";
 let desktopSearchQuery = "";
 let desktopQuickMenuOpen = false;
+let choosingProvider = false;
 let desktopDrawerOpen = false;
 type DesktopSplitViewMode = "both" | "left" | "right";
 let desktopSplitViewMode: DesktopSplitViewMode = (() => {
@@ -7380,7 +7531,11 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
         : undefined;
     const unsupported = Boolean(prov && isUnsupportedProvider(prov));
     const baseTip = p.count > 0 ? `${p.label} (${p.count})` : p.label;
-    const tip = unsupported ? `${baseTip} · ${t("暂未支持")}` : baseTip;
+    const tip = unsupported
+      ? `${baseTip} · ${t("暂未支持")}`
+      : desktopT3Skin && p.id === "group"
+        ? t("群聊")
+        : baseTip;
     let iconInner = "";
     if (p.id === "all") {
       iconInner = `
@@ -7409,7 +7564,7 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
     return {
       hasAlert: Boolean(p.hasUnread || p.hasAlert || (p.id === "all" && unreadTotal > 0)),
       html: `
-        <button class="wx-rail-btn ${active ? "active" : ""} ${unsupported ? "is-unsupported" : ""}" data-chat-filter="${escapeHtml(p.id)}" title="${escapeHtml(tip)}" type="button" ${unsupported ? `disabled aria-disabled="true"` : ""}>
+        <button class="wx-rail-btn ${active ? "active" : ""} ${unsupported ? "is-unsupported" : ""}" data-chat-filter="${escapeHtml(p.id)}" ${desktopT3Skin && !unsupported && p.id !== "all" ? `data-sort-key="${escapeHtml(p.id)}"` : ""} title="${escapeHtml(tip)}" type="button" ${unsupported ? `disabled aria-disabled="true"` : ""}>
           <span class="wx-rail-icon">${iconInner}</span>
         </button>
       `,
@@ -7439,11 +7594,13 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
       : "";
 
   const availNavH = computeDockNavAvailableHeight(".wx-left-rail.lg-dock-rail");
-  const maxFitDirect = Math.max(2, Math.floor((availNavH + 6) / 48));
+  const railItemGap = desktopT3Skin ? 4 : 6;
+  const railItemHeight = desktopT3Skin ? 40 : 48;
+  const maxFitDirect = Math.max(2, Math.floor((availNavH + railItemGap) / railItemHeight));
   let visibleEntries = dockEntries;
   let pagerHtml = "";
-  if (dockEntries.length > maxFitDirect) {
-    const pageSize = Math.max(2, Math.floor((availNavH - 36 + 6) / 48));
+  if ((desktopT3Skin ? showingExtRail : true) && dockEntries.length > maxFitDirect) {
+    const pageSize = Math.max(2, Math.floor((availNavH - 36 + railItemGap) / railItemHeight));
     const totalPages = Math.max(1, Math.ceil(dockEntries.length / pageSize));
     const curPage = Math.max(0, Math.min(totalPages - 1, desktopRailAiPage));
     desktopRailAiPage = curPage;
@@ -7705,8 +7862,55 @@ function renderDesktopPaneToggleGroup(): string {
   return "";
 }
 
+function platformOrder<T extends { id: string }>(state: ManagerSnapshot, items: T[], order = chatFilterPrefs.order): T[] {
+  if (!desktopT3Skin || isMobilePlatform(state.platform)) return items;
+  return sortPlatforms(items, order, (id) => isUnsupportedProviderId(id, state));
+}
+
+function desktopSortIds(state: ManagerSnapshot) {
+  const ids = state.providers.filter((p) => p.enabled && !isUnsupportedProvider(p)).map((p) => p.id);
+  return platformOrder(state, [...ids, "external", "group"].map((id) => ({ id }))).map((x) => x.id);
+}
+
+function reorderDesktopPlatforms(state: ManagerSnapshot, ids: string[], from: number, to: number) {
+  const full = desktopSortIds(state);
+  const next = movedOrder(full, ids, from, to);
+  if (next === full) return;
+  const prevScroll = document.querySelector(".wx-left-rail .wx-rail-nav")?.scrollTop ?? 0;
+  saveChatFilterPrefs({ order: next, hidden: chatFilterPrefs.hidden });
+  rerenderPreservingScroll();
+  const rail = document.querySelector(".wx-left-rail .wx-rail-nav");
+  if (rail) rail.scrollTop = prevScroll;
+}
+
 function renderDesktopQuickMenu(state: ManagerSnapshot): string {
   if (!desktopQuickMenuOpen) return "";
+  if (desktopT3Skin) {
+    const provider = currentProvider(state);
+    const alertCount = collectDashboardAlertItems(state).length;
+    return `
+      <div id="desktop-quick-backdrop" class="wx-plus-backdrop"></div>
+      <div class="wx-plus-menu contacts-actions" role="menu">
+        ${
+          desktopTab === "contacts"
+            ? `
+        <button id="smart-switch-btn" class="wx-plus-item" title="${tHtml("智能切到 {0} 最高额度账号", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_BOLT}<span>${tHtml("智能切号")}</span></button>
+        <button id="sort-quota-btn" class="wx-plus-item" title="${tHtml("按剩余额度降序排列 {0}", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_SORT}<span>${tHtml("额度排序")}</span></button>
+        <button id="sync-all-btn" class="wx-plus-item" title="${tHtml("刷新全平台可用额度")}" type="button">${ICON_REFRESH}<span>${tHtml("刷新额度")}</span></button>
+        <button id="open-dashboard-btn" class="wx-plus-item ${alertCount > 0 ? "has-alert" : ""}" title="${tHtml("额度与登录态总览看板")}" type="button"><span>${tHtml("总览")}</span>${alertCount > 0 ? `<span class="wx-tool-alert-dot">${alertCount > 99 ? "99+" : alertCount}</span>` : ""}</button>
+        <button id="open-muse-network-btn" class="wx-plus-item" title="${tHtml("选择本机 Muse 账号完成官方 Muse Network / 共享空间互联确认")}" type="button"><span>${tHtml("Muse 互联")}</span></button>
+        <button class="wx-plus-item" data-open-account-groups="all" title="${tHtml("账号分组与批量管理")}" type="button"><span>${tHtml("批量管理")}</span></button>
+        ${pluginsBridge ? `<button class="wx-plus-item" data-desktop-quick-action="plugins" title="${tHtml("AI 平台插件")}" type="button">🧩 <span>${tHtml("插件")}</span></button>` : ""}
+        <button class="wx-plus-item" data-desktop-quick-action="custom-provider" title="${tHtml("添加自定义隔离网页站点")}" type="button">${ICON_PLUS}<span>${tHtml("自定义站点")}</span></button>
+        `
+            : `
+        <button class="wx-plus-item" data-desktop-quick-action="create-group" type="button">${ICON_GROUP} ${tHtml("发起群聊")}</button>
+        <button class="wx-plus-item" data-open-broadcast-settings type="button">${ICON_MEGAPHONE} ${tHtml("一键群发")}</button>
+        `
+        }
+      </div>
+    `;
+  }
   const enabledProviders = state.providers.filter((p) => p.enabled);
   return `
     <div id="desktop-quick-backdrop" class="wx-plus-backdrop"></div>
@@ -7752,7 +7956,7 @@ function buildDefaultChatPlatformFilterPills(state: ManagerSnapshot): ChatFilter
   const pills: ChatFilterPill[] = [
     { id: "all", label: t("全部"), count: 0, hasUnread: false, hasAlert: false },
   ];
-  if (state.groupChats.length > 0) {
+  if (state.groupChats.length > 0 || (desktopT3Skin && !isMobilePlatform(state.platform))) {
     pills.push({
       id: "group",
       label: t("群聊"),
@@ -7803,7 +8007,7 @@ function buildDefaultChatPlatformFilterPills(state: ManagerSnapshot): ChatFilter
 
 function buildAllChatPlatformFilterPills(state: ManagerSnapshot): ChatFilterPill[] {
   const defaults = buildDefaultChatPlatformFilterPills(state);
-  if (chatFilterPrefs.order.length === 0) return defaults;
+  if (chatFilterPrefs.order.length === 0) return platformOrder(state, defaults);
   const allPill = defaults[0];
   const rest = defaults.slice(1);
   const rankMap = new Map<string, number>();
@@ -7818,7 +8022,7 @@ function buildAllChatPlatformFilterPills(state: ManagerSnapshot): ChatFilterPill
     if (rb !== undefined) return 1;
     return 0;
   });
-  return [allPill, ...sorted];
+  return platformOrder(state, [allPill, ...sorted]);
 }
 
 function buildChatPlatformFilterPills(state: ManagerSnapshot): ChatFilterPill[] {
@@ -8765,7 +8969,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
         <div class="wx-empty-text">${q ? t("未找到匹配的会话或聊天记录") : t("暂无账号或群聊")}</div>
         <div class="wx-empty-actions">
           <button class="wx-pill-btn primary" data-desktop-quick-action="create-group" type="button">${tHtml("+ 发起群聊")}</button>
-          <button class="wx-pill-btn" data-desktop-quick-add="cue" type="button">${tHtml("+ 添加账号")}</button>
+          <button class="wx-pill-btn" ${desktopT3Skin ? "data-add-any" : `data-desktop-quick-add="cue"`} type="button">${tHtml("+ 添加账号")}</button>
         </div>
       </div>
     `;
@@ -8780,11 +8984,11 @@ function renderDesktopContactsTab(
   query: string
 ): string {
   const q = query.trim().toLowerCase();
-  const enabledProviders = state.providers.filter((p) => p.enabled);
+  const enabledProviders = platformOrder(state, state.providers.filter((p) => p.enabled));
   const canReorder =
     modal.kind === "none" && state.conflicts.length === 0 && !busy;
 
-  const sectionsHtml = enabledProviders
+  const sections = enabledProviders
     .map((p, pIdx) => {
       const pAccounts = state.accounts.filter((a) => a.providerId === p.id);
       const filtered = q
@@ -8798,7 +9002,7 @@ function renderDesktopContactsTab(
           )
         : pAccounts;
       if (q && filtered.length === 0 && !p.name.toLowerCase().includes(q)) {
-        return "";
+        return { id: p.id, html: "" };
       }
       const groupKey = `provider:${p.id}`;
       const collapsed = !q && desktopCollapsedGroups.has(groupKey);
@@ -8913,15 +9117,15 @@ function renderDesktopContactsTab(
           .join("");
       };
 
-      return `
-        <div class="wx-contact-section ${isSelectedProv ? "current-prov" : ""} ${isUnsupportedProvider(p) ? "is-unsupported" : ""}">
+      return { id: p.id, html: `
+        <div ${desktopT3Skin && !isUnsupportedProvider(p) && !q ? `data-sort-key="${escapeHtml(p.id)}"` : ""} class="wx-contact-section ${desktopT3Skin && !pAccounts.length ? "is-empty" : ""} ${isSelectedProv ? "current-prov" : ""} ${isUnsupportedProvider(p) ? "is-unsupported" : ""}">
           <div class="wx-group-head" data-toggle-desktop-group="${escapeHtml(groupKey)}">
             <span class="wx-chevron">${collapsed ? ICON_CHEVRON_RIGHT : ICON_CHEVRON_DOWN}</span>
             <span class="wx-group-logo-wrap">${renderProviderLogo(p, "wx-group-logo")}</span>
             <span class="wx-group-title">${escapeHtml(localizeProviderName(p))}</span>
             <span class="wx-group-count">${filtered.length}</span>
             ${pAccounts.length > 0 ? `<button class="wx-group-manage-btn" data-open-account-groups="${escapeHtml(p.id)}" title="${tHtml("账号分组管理")}" aria-label="${tHtml("账号分组管理")}" type="button">${ICON_ACCOUNT_GROUP}</button>` : ""}
-            ${canReorderProv ? `
+            ${!desktopT3Skin && canReorderProv ? `
               <div class="reorder-stack section-reorder-stack">
                 <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${pIdx === 0 ? "disabled" : ""}>▲</button>
                 <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${pIdx === enabledProviders.length - 1 ? "disabled" : ""}>▼</button>
@@ -8936,9 +9140,8 @@ function renderDesktopContactsTab(
               : `<div class="wx-contact-items">${renderDesktopContactItemsHtml()}</div>`
           }
         </div>
-      `;
-    })
-    .join("");
+      ` };
+    });
 
   const extAgents = getDirectListExternalAgents(state).filter(
     (e) =>
@@ -8949,7 +9152,7 @@ function renderDesktopContactsTab(
   );
   const extCollapsed = !q && desktopCollapsedGroups.has("ext:all");
   const extSectionHtml = `
-    <div class="wx-contact-section">
+    <div class="wx-contact-section ${desktopT3Skin && !extAgents.length ? "is-empty" : ""}" ${desktopT3Skin && !q ? 'data-sort-key="external"' : ""}>
       <div class="wx-group-head" data-toggle-desktop-group="ext:all">
         <span class="wx-chevron">${extCollapsed ? ICON_CHEVRON_RIGHT : ICON_CHEVRON_DOWN}</span>
         <span class="wx-group-icon-pill ext">AI</span>
@@ -9000,7 +9203,7 @@ function renderDesktopContactsTab(
   );
   const groupsCollapsed = !q && desktopCollapsedGroups.has("groups:all");
   const groupsSectionHtml = `
-    <div class="wx-contact-section">
+    <div class="wx-contact-section ${desktopT3Skin && !matchedGroups.length ? "is-empty" : ""}" ${desktopT3Skin && !q ? 'data-sort-key="group"' : ""}>
       <div class="wx-group-head" data-toggle-desktop-group="groups:all">
         <span class="wx-chevron">${groupsCollapsed ? ICON_CHEVRON_RIGHT : ICON_CHEVRON_DOWN}</span>
         <span class="wx-group-icon-pill group">${ICON_GROUP}</span>
@@ -9049,7 +9252,19 @@ function renderDesktopContactsTab(
   `;
 
   const alertCount = collectDashboardAlertItems(state).length;
+  const sectionsHtml = desktopT3Skin
+    ? platformOrder(state, [
+        ...sections,
+        { id: "external", html: extSectionHtml },
+        { id: "group", html: groupsSectionHtml },
+      ])
+        .filter((x) => !q || x.id !== "external" || extAgents.length || "内置大脑 api / cli".includes(q))
+        .filter((x) => !q || x.id !== "group" || matchedGroups.length || "多 ai 协同群聊".includes(q))
+        .map((x) => x.html)
+        .join("") || `<div class="wx-empty-col">${tHtml("没有匹配的联系人")}</div>`
+    : `${sections.map((x) => x.html).join("")}${extSectionHtml}${groupsSectionHtml}`;
   return `
+    ${desktopT3Skin ? "" : `
     <div class="wx-contacts-toolbar">
       <button id="smart-switch-btn" class="wx-tool-chip" title="${tHtml("智能切到 {0} 最高额度账号", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_BOLT}<span>${tHtml("智能切号")}</span></button>
       <button id="sort-quota-btn" class="wx-tool-chip" title="${tHtml("按剩余额度降序排列 {0}", escapeHtml(localizeProviderShortName(provider)))}" type="button">${ICON_SORT}<span>${tHtml("额度排序")}</span></button>
@@ -9060,10 +9275,9 @@ function renderDesktopContactsTab(
       ${pluginsBridge ? `<button class="wx-tool-chip" data-desktop-quick-action="plugins" title="${tHtml("AI 平台插件")}" type="button"><span>🧩 ${tHtml("插件")}</span></button>` : ""}
       <button class="wx-tool-chip" data-desktop-quick-action="custom-provider" title="${tHtml("添加自定义隔离网页站点")}" type="button">${ICON_PLUS}<span>${tHtml("自定义站点")}</span></button>
     </div>
+    `}
     <div class="wx-contacts-scroll-body">
       ${sectionsHtml}
-      ${extSectionHtml}
-      ${groupsSectionHtml}
     </div>
   `;
 }
@@ -9254,6 +9468,7 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
             : t("搜索代理池或节点...");
 
   let plusTitle = t("快速新建");
+  if (desktopT3Skin && desktopTab === "contacts") plusTitle = t("添加账号");
   let desktopGroupBtnScope = "all";
   if (extTab && extCtx) {
     plusTitle = t(extTab.plusTitle(extCtx));
@@ -9291,7 +9506,8 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
             ? `<button id="desktop-account-groups-btn" class="wx-plus-btn ${selectedAccountGroupFilter !== ACCOUNT_GROUP_ALL ? "active" : ""}" data-open-account-groups="${escapeHtml(desktopGroupBtnScope)}" title="${tHtml("账号分组管理")}" aria-label="${tHtml("账号分组管理")}" type="button">${ICON_ACCOUNT_GROUP}</button><button id="desktop-chat-sort-toggle-btn" class="wx-plus-btn wx-sort-toggle-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}" type="button">${ICON_SORT}</button>`
             : ""
         }
-        <button id="desktop-quick-plus-btn" class="wx-plus-btn ${desktopQuickMenuOpen ? "active" : ""}" title="${escapeHtml(plusTitle)}" type="button">${ICON_PLUS}</button>
+        ${desktopT3Skin && desktopTab === "contacts" ? `<button type="button" id="contact-actions" title="${tHtml("更多操作")}" class="wx-plus-btn ${desktopQuickMenuOpen ? "active" : ""}" aria-expanded="${desktopQuickMenuOpen}">${ICON_MORE_DOTS}</button>` : ""}
+        <button id="desktop-quick-plus-btn" class="wx-plus-btn ${desktopT3Skin && desktopTab === "contacts" ? "contact-add" : desktopQuickMenuOpen ? "active" : ""}" title="${escapeHtml(plusTitle)}" type="button">${ICON_PLUS}</button>
       </div>
       ${renderDesktopQuickMenu(state)}
       ${renderConflictsHtml(state)}
@@ -9785,7 +10001,16 @@ function renderDesktopStageArea(
   }
 
   const hasTarget = isGroupsView ? Boolean(activeGroup) : Boolean(stageTargetAcc || stageTargetExt);
-  const stageBodyHtml = isGroupsView ? renderGroupRightStage(state) : renderRightStage(state, provider);
+  const t3Filter = desktopT3Skin && !stageTargetKey && !isGroupsView && desktopTab === "chats"
+    ? resolveEffectiveChatFilter(buildChatPlatformFilterPills(state))
+    : null;
+  const t3EmptyProvider = t3Filter && state.providers.find((p) => p.id === t3Filter && !isUnsupportedProvider(p));
+  const stageBodyHtml = desktopT3Skin && desktopTab === "contacts" && !state.accounts.length && !stageTargetKey && !state.groupChats.length
+    ? `<main class="right-placeholder contact-empty-main"><div class="stage-card">
+        ${ICON_CONTACTS}<div class="placeholder-title">${tHtml("还没有账号")}</div>
+        <button class="btn primary" type="button" data-add-any>${tHtml("添加账号")}</button>
+      </div></main>`
+    : isGroupsView ? renderGroupRightStage(state) : renderRightStage(state, t3EmptyProvider || provider);
   const splitCornerBtn = renderDesktopLeftStageSplitBtn();
   const drawerCornerBtn =
     hasTarget && state.conflicts.length === 0
@@ -11847,6 +12072,8 @@ async function setModal(
       modalReturnStack = [];
     }
   }
+  if (next.kind !== "add") choosingProvider = false;
+  if (desktopT3Skin && next.kind !== "none") desktopQuickMenuOpen = false;
   const prevKind = modal.kind;
   const wasActive = prevKind !== "none";
   const isActive = next.kind !== "none";
@@ -14221,6 +14448,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </div>
           <input id="appearance-perf-mode" class="setting-checkbox" type="checkbox" ${appearanceConfig.performanceMode ? "checked" : ""} />
         </label>
+        ${!isMobile ? `
+        <label class="setting-row" style="padding:4px 0 0;" for="appearance-desktop-t3-skin">
+          <div>
+            <div class="appearance-title">${tHtml("启用 T3 Hallmark 桌面皮肤")}</div>
+            <div class="appearance-sub">${tHtml("可选主题，默认关闭；开启后应用 T3 桌面外观与布局，关闭即恢复原生界面。")}</div>
+          </div>
+          <input id="appearance-desktop-t3-skin" class="setting-checkbox" type="checkbox" ${desktopT3Skin ? "checked" : ""} />
+        </label>
+        ` : ""}
         ${isSponsorBannerDismissible() && (getActiveBannerSponsors().length > 0 || getActiveSidebarSponsors().length > 0 || isSponsorBannerPermanentlyHidden()) ? `
         <label class="setting-row" style="padding:4px 0 0;" for="appearance-sponsor-banner-enabled">
           <div>
@@ -14749,6 +14985,116 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const activeTabObj = settingsTabs.find((tb) => tb.id === activeTab) ?? settingsTabs[0];
 
     if (!isMobile) {
+      if (desktopT3Skin) {
+        const q = settingsNavSearchQuery.trim().toLowerCase();
+        const filteredTabs = q
+          ? settingsTabs.filter((tb) => {
+              const meta = DESKTOP_SETTINGS_META[tb.id];
+              return `${tb.label} ${meta.group} ${meta.desc} ${meta.keywords}`.toLowerCase().includes(q);
+            })
+          : settingsTabs;
+        const groupOrder = ["", "智能与协作", "连接与扩展", "应用"];
+        const navHtml = groupOrder
+          .map((grp) => {
+            const list = filteredTabs.filter((tb) => DESKTOP_SETTINGS_META[tb.id].group === grp);
+            if (list.length === 0) return "";
+            return `
+              <div class="orca-nav-group">
+                ${grp ? `<div class="orca-nav-group-lbl">${escapeHtml(t(grp))}</div>` : ""}
+                ${list
+                  .map((tb) => {
+                    const meta = DESKTOP_SETTINGS_META[tb.id];
+                    return `
+                      <button class="settings-nav-item${activeTab === tb.id ? " active" : ""}" type="button" role="tab" aria-selected="${activeTab === tb.id ? "true" : "false"}" data-settings-tab="${tb.id}" ${saving ? "disabled" : ""}>
+                        <span class="orca-nav-ic" aria-hidden="true">${DESKTOP_SETTINGS_ICONS[tb.id]}</span>
+                        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(tb.label)}</span>
+                        ${meta.pro ? `<span class="orca-pro-tag">Pro</span>` : ""}
+                      </button>
+                    `;
+                  })
+                  .join("")}
+              </div>
+            `;
+          })
+          .join("");
+        const activeMeta = DESKTOP_SETTINGS_META[activeTab];
+        const hostLabel =
+          state.platform === "windows"
+            ? t("本地 Windows")
+            : state.platform === "macos"
+              ? t("本地 Mac")
+              : t("本地 Linux");
+        return `
+          <div class="${modalOverlayClass()} dh-settings-overlay" role="dialog" aria-modal="true" aria-label="${tHtml("设置")}">
+            <div class="modal-card settings-modal-card is-two-col">
+              <div class="orca-set-shell">
+                <aside class="orca-set-sidebar settings-nav-col" role="tablist" aria-label="${tHtml("设置分类")}">
+                  <div class="orca-set-top">
+                    <button class="orca-back-btn" type="button" data-settings-close="1" ${saving ? "disabled" : ""}>
+                      ${DESKTOP_SETTINGS_ICONS.back}
+                      <span>${tHtml("返回应用")}</span>
+                    </button>
+                  </div>
+                  <div class="orca-set-search-box">
+                    <div class="orca-set-search">
+                      ${DESKTOP_SETTINGS_ICONS.search}
+                      <input id="settings-search-input" type="text" placeholder="${tHtml("搜索设置")}" value="${escapeHtml(settingsNavSearchQuery)}" autocomplete="off" ${saving ? "disabled" : ""} />
+                      ${settingsNavSearchQuery ? `<button id="settings-search-clear-btn" class="wx-search-clear" type="button" aria-label="${tHtml("清除搜索")}">×</button>` : ""}
+                    </div>
+                  </div>
+                  <div class="orca-set-nav-scroll">
+                    ${navHtml || `<div style="padding:12px 10px;font-size:12px;color:var(--dh-text-muted);">${tHtml("未找到匹配分类")}</div>`}
+                  </div>
+                  <div class="settings-nav-footer">
+                    <button id="settings-github-btn" class="settings-nav-link" type="button" title="${tHtml("GitHub 开源仓库")}">
+                      <span class="settings-nav-link-icon">${ICON_GITHUB}</span>
+                      <span>GitHub</span>
+                    </button>
+                    <button id="settings-update-btn" class="settings-nav-link" type="button">
+                      <span class="settings-nav-link-icon">${ICON_UPDATE}</span>
+                      <span>${tHtml("检查更新")}</span>
+                      ${updateState.result?.hasUpdate ? `<span class="settings-nav-badge">v${escapeHtml(updateState.result.latestVersion)}</span>` : ""}
+                    </button>
+                  </div>
+                </aside>
+                <div class="orca-set-main settings-content-col">
+                  <header class="orca-set-header">
+                    <div class="orca-bc">
+                      <span>${tHtml("设置")}</span>
+                      ${activeMeta.group ? `${DESKTOP_SETTINGS_ICONS.chevronRight}<span>${escapeHtml(t(activeMeta.group))}</span>` : ""}
+                      ${DESKTOP_SETTINGS_ICONS.chevronRight}
+                      <span class="orca-bc-cur">${escapeHtml(activeTabObj.label)}</span>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                      <span class="orca-host-scope">${DESKTOP_SETTINGS_ICONS.host}<span>${escapeHtml(hostLabel)}</span></span>
+                      <button id="settings-close-x-btn" class="ghost-icon-btn modal-close-x" type="button" aria-label="${tHtml("关闭")}" title="${tHtml("关闭")}" ${saving ? "disabled" : ""}>${ICON_WIN_CLOSE}</button>
+                    </div>
+                  </header>
+                  <div class="settings-tab-body" role="tabpanel">
+                    <div class="orca-set-sheet">
+                      <div class="orca-sec-head">
+                        <h2 class="orca-sec-title">${escapeHtml(activeTabObj.label)}</h2>
+                        <p class="orca-sec-desc">${escapeHtml(t(activeMeta.desc))}</p>
+                      </div>
+                      ${tabBodyHtml}
+                      ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
+                    </div>
+                  </div>
+                  <div class="orca-set-footer">
+                    <div class="orca-set-footer-inner">
+                      <span class="modal-hint">${tHtml("外观与主题即时生效；其余选项点「保存」应用")}</span>
+                      <div style="display:flex;gap:8px;flex-shrink:0;">
+                        <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("关闭")}</button>
+                        <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${saving ? t("保存中...") : t("保存")}</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
       return `
         <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
           <div class="modal-card settings-modal-card is-two-col">
@@ -14911,21 +15257,60 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           !selectedPool.dynamicRotating &&
           !accountModal.proxyPoolNodeIdDraft
       );
+    const desktopAdd = desktopT3Skin && creating && !isMobilePlatform(platform) && !isBatch;
+    const label = escapeHtml(localizeProviderShortName(targetProvider));
+    const addHeader = desktopAdd ? `
+          <header><h2>${tHtml("添加账号")}</h2><button id="modal-cancel-btn" ${saving ? "disabled" : ""} class="wx-plus-btn" type="button" aria-label="${tHtml("关闭")}">${ICON_WIN_CLOSE}</button></header>
+          <div class="add-steps">
+            <button id="pick-step" ${saving || proxyTesting ? "disabled" : ""} type="button" ${choosingProvider ? 'aria-current="step"' : ""}>${tHtml("选择平台")}</button>
+            ${ICON_CHEVRON_RIGHT}
+            <button id="detail-step" type="button" ${choosingProvider ? 'disabled' : 'aria-current="step"'}>${tHtml("账号信息")}</button>
+          </div>
+    ` : "";
+    if (desktopAdd && choosingProvider) {
+      const provs = platformOrder(state, state.providers.filter((p) => !isUnsupportedProvider(p)));
+      return `
+        <div class="${modalOverlayClass()} t3-editor" role="dialog" aria-modal="true" aria-label="${tHtml("添加账号")}">
+          <div class="modal-card add-sheet">
+            ${addHeader}
+          <div class="add-grid">
+            ${provs.map((p) => `<button type="button" class="add-option" data-choose-platform="${escapeHtml(p.id)}">
+              ${renderProviderLogo(p, "add-icon")}<span>${escapeHtml(localizeProviderShortName(p))}</span>
+            </button>`).join("")}
+            <button type="button" class="add-option" data-desktop-quick-action="custom-provider">${ICON_PLUS}<span>${tHtml("自定义站点")}</span></button>
+          </div>
+          <footer class="add-foot"><span>${tHtml("只显示当前可用的平台")}</span><button class="btn" type="button" data-desktop-quick-action="external">${tHtml("管理 API / CLI")}</button></footer>
+          </div>
+        </div>`;
+    }
     return `
-      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card">
-          <div class="modal-title">${title}</div>
+      <div class="${modalOverlayClass()}${desktopAdd ? " t3-editor" : ""}" role="dialog" aria-modal="true" aria-label="${title}">
+        <div class="modal-card${desktopAdd ? " add-sheet" : ""}">
+          ${desktopAdd ? addHeader : `<div class="modal-title">${title}</div>`}
           ${creating && hasProExtensions() ? `
             <div class="settings-tabs" role="tablist" style="margin-bottom:10px;">
               <button class="settings-tab-btn${!isBatch ? " active" : ""}" type="button" data-add-mode="single" ${saving ? "disabled" : ""}>${tHtml("单个创建")}</button>
               <button class="settings-tab-btn${isBatch ? " active" : ""}" type="button" data-add-mode="batch" ${saving ? "disabled" : ""}>${tHtml("批量导入 Cookie")}</button>
             </div>
           ` : ""}
+          ${desktopAdd ? `
+          <div class="add-fields">
+            <button id="change-platform" ${saving || proxyTesting ? "disabled" : ""} class="add-row" type="button"><span>${tHtml("所属平台")}</span>
+              <span class="add-current">${renderProviderLogo(targetProvider, "add-icon")}${label}${ICON_CHEVRON_DOWN}</span></button>
+            <label class="add-row"><span>${tHtml("备注名称")}</span>
+              <input ${saving ? "disabled" : ""} id="modal-alias-input" type="text" maxlength="60" placeholder="${tHtml("例如：{0} 工作号", label)}" autocomplete="off" value="${escapeHtml(modal.draft)}"></label>
+            <label class="add-row"><span>${tHtml("所属分组")}</span>
+              <input ${saving ? "disabled" : ""} id="modal-group-input" list="modal-group-datalist" maxlength="32" placeholder="${tHtml("未分组")}" autocomplete="off" value="${escapeHtml(modal.groupDraft ?? "")}"></label>
+          ` : `
           ${!isBatch ? `<input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />` : ""}
           <label class="modal-desc" for="modal-group-input">${isBatch ? tHtml("批量默认分组（可选）") : tHtml("账号分组（可选，留空为未分组）")}</label>
           <input id="modal-group-input" class="modal-input" maxlength="32" list="modal-group-datalist" placeholder="${tHtml("例如：主力号、工作、客户 A")}" value="${escapeHtml(modal.groupDraft ?? "")}" autocomplete="off" ${saving ? "disabled" : ""} />
+          `}
           <datalist id="modal-group-datalist">${collectAllAccountGroupNames(state).map((g) => `<option value="${escapeHtml(g)}"></option>`).join("")}</datalist>
+          ${desktopAdd ? `<details class="add-options" ${selectedPool || modal.timezoneDraft || modal.proxyDraft || modal.cookieDraft || proxyTesting || modal.proxyRelayUrlDraft || modal.proxyRelayModeDraft !== "system" || testRes ? "open" : ""}>
+            <summary>${ICON_CHEVRON_RIGHT}${tHtml("网络与登录选项")}</summary>` : ""}
           ${supportsProxy ? `
+            ${desktopAdd && !pools.length ? `<div class="add-row"><span>${tHtml("出口节点")}</span><span>${modal.proxyDraft ? tHtml("独立代理") : tHtml("系统网络")}</span></div>` : ""}
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("代理方式（绑定代理池或使用独立代理）")}</label>
               <select id="modal-proxy-pool-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
@@ -14965,6 +15350,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   ${showAccountAutoAssignWarn ? `<div class="pool-warn-hint">${tHtml("不建议自动分配，请手动固定节点以防节点变动导致 IP 漂移")}</div>` : ""}
                 `
                 : `
+                  ${desktopAdd ? `<details class="add-proxy-options" ${modal.proxyDraft || modal.proxyRelayUrlDraft || modal.proxyRelayModeDraft !== "system" || testRes ? "open" : ""}><summary>${ICON_CHEVRON_RIGHT}${tHtml("独立代理与前置代理")}</summary>` : ""}
                   <div class="account-proxy-label-row">
                     <label class="modal-desc" for="modal-proxy-input">${tHtml("独立代理（HTTP / HTTPS / SOCKS5，留空使用系统网络）")}</label>
                     ${renderInlineProxySponsorTabs("account_proxy")}
@@ -15012,6 +15398,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       }
                     `;
                   })()}
+                  ${desktopAdd ? "</details>" : ""}
                 `
             }
             ${(() => {
@@ -15037,7 +15424,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               };
               return `<div id="proxy-hop-trace-host">${renderProxyHopTraceHtml(stageState, getLanguage() === "en")}</div>`;
             })()}
-            <div class="modal-hint">${
+            <div class="modal-hint" ${desktopAdd && !selectedPool ? "hidden" : ""}>${
               selectedPool
                 ? tHtml("固定节点后该账号优先走所选节点；若全部池节点挂掉则拦截直连。点击「测速查IP」可实时验证命中节点与出口 IP。")
                 : tHtml(
@@ -15101,14 +15488,22 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             `}
           </div>
           `}
+          ${desktopAdd ? "</details></div>" : ""}
           ${pluginsBridge && !creating && currentAcc && !isMobilePlatform(state.platform) ? pluginsBridge.renderPluginFingerprintSection(targetProvider, saving) : ""}
           ${pluginsBridge ? pluginsBridge.renderPluginAccountSettingsSection({ targetProvider, saving, loading: Boolean(modal.pluginSettingsLoading), values: modal.pluginSettingsDraft ?? {}, secretConfigured: modal.pluginSecretConfigured ?? [], clearSecrets: modal.pluginClearSecrets ?? [], dynamicOptions: modal.pluginDynamicOptions, isMobile: isMobilePlatform(state.platform) }) : ""}
           ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
+          ${desktopAdd ? `
+          <footer class="add-foot">
+            <span>${!modal.draft.trim() ? tHtml("备注留空时自动获取登录邮箱") : ""}</span>
+            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving || proxyTesting ? "disabled" : ""}>${saving ? t("创建中...") : modal.cookieDraft?.trim() ? t("创建并打开") : tHtml("继续登录 {0}", label)}</button>
+          </footer>
+          ` : `
           <div class="modal-footer">
             ${!creating && currentAcc ? `<div class="modal-footer-left"><button id="modal-clear-data-btn" class="btn danger-outline" type="button" ${saving ? "disabled" : ""}>${modal.confirmClear ? t("确认清空？") : t("清空登录缓存")}</button><button class="btn danger-outline" data-provider-id="${escapeHtml(currentAcc.providerId)}" data-remove-uuid="${escapeHtml(currentAcc.uuid)}" type="button" ${saving ? "disabled" : ""}>${tHtml("移除账号")}</button></div>` : ""}
             <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
             <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${isBatch ? (saving ? t("批量导入中...") : t("开始批量导入 ({0} 个)", String(batchItems.length))) : (saving ? (creating ? t("创建中...") : t("保存中...")) : (creating ? t("创建并打开") : t("保存")))}</button>
           </div>
+          `}
         </div>
       </div>
     `;
@@ -22611,6 +23006,7 @@ function render(): void {
     "mobile-messages-search",
     "mobile-contact-search",
     "desktop-search-input",
+    "settings-search-input",
     "fp-split-list-search",
     "custom-site-name",
     "custom-site-short",
@@ -22841,6 +23237,7 @@ function render(): void {
               : ""
           }
         </div>
+        ${desktopT3Skin ? renderDesktopStatusBar(snapshot) : ""}
         ${renderDesktopControlFloatingBar()}
         ${renderDesktopNoticeToast(snapshot)}
         ${renderDownloadToast()}
@@ -22858,52 +23255,91 @@ function render(): void {
       snapshot.activeAccount
     );
   }
-  if (!isMobilePlatform(snapshot.platform)) {
-    if (!isLiquidPerfMode()) ensureGooFilter();
-    attachLiquidLens(
-      document.querySelector<HTMLElement>(".wx-left-rail .wx-rail-nav"),
-      "rail-ai",
-      {
-        axis: "y",
-        goo: true,
-        itemSelector: ".wx-rail-btn",
-        activeSelector: ".wx-rail-btn.active",
-        iconSelector: ".wx-rail-icon",
-        onSelect: (el) => el.click(),
+  if (desktopT3Skin && modal.kind === "none") {
+    const currentState = snapshot;
+    const shell = root.querySelector<HTMLElement>(".desktop-shell");
+    const list = shell?.querySelector<HTMLElement>(".wx-contacts-scroll-body");
+    const sections = list?.querySelectorAll<HTMLElement>(".wx-contact-section[data-sort-key]");
+    const ids = Array.from(sections ?? [], (section) => section.dataset.sortKey!);
+    const blocked = list?.querySelector<HTMLElement>(".wx-contact-section.is-unsupported");
+    if (blocked) {
+      const caption = document.createElement("div");
+      caption.className = "blocked-caption";
+      caption.textContent = t("暂未支持");
+      blocked.before(caption);
+    }
+    sections?.forEach((section, i) => {
+      const title = section.querySelector(".wx-group-count");
+      const arrows = document.createElement("div");
+      arrows.className = "reorder-stack section-reorder-stack";
+      for (const delta of [-1, 1]) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "reorder-btn";
+        btn.title = t(delta < 0 ? "上移" : "下移");
+        btn.setAttribute("aria-label", btn.title);
+        btn.textContent = delta < 0 ? "▲" : "▼";
+        btn.disabled = !ids[i + delta];
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          reorderDesktopPlatforms(currentState, ids, i, i + delta);
+        };
+        arrows.appendChild(btn);
       }
-    );
-    attachLiquidLens(
-      document.querySelector<HTMLElement>(".wx-split-right-rail .wx-rail-nav"),
-      "rail-social-split",
-      {
-        axis: "y",
-        goo: true,
-        itemSelector: ".wx-rail-btn",
-        activeSelector: ".wx-rail-btn.active",
-        iconSelector: ".wx-rail-icon",
-        onSelect: (el) => el.click(),
-      }
-    );
-    attachLiquidLens(
-      document.querySelector<HTMLElement>(".glass-seg-pill[data-lg-lens='theme-seg']"),
-      "theme-seg",
-      {
-        axis: "x",
-        goo: false,
-        itemSelector: ".glass-seg-btn",
-        activeSelector: ".glass-seg-btn.active",
-        onSelect: (el) => el.click(),
-      }
-    );
-    attachLiquidLens(document.querySelector<HTMLElement>(".settings-nav-col"), "settings-nav", {
-      axis: "y",
-      goo: false,
-      itemSelector: ".settings-nav-item",
-      activeSelector: ".settings-nav-item.active",
-      iconSelector: ".settings-nav-dot",
-      onSelect: (el) => el.click(),
+      title?.after(arrows);
     });
-    if (shouldAnimateModal && modal.kind !== "none") {
+    if (shell) {
+      bindPlatformSorting(shell, (keys, from, to) => reorderDesktopPlatforms(currentState, keys, from, to));
+    }
+  }
+  if (!isMobilePlatform(snapshot.platform)) {
+    if (!desktopT3Skin) {
+      if (!isLiquidPerfMode()) ensureGooFilter();
+      attachLiquidLens(
+        document.querySelector<HTMLElement>(".wx-left-rail .wx-rail-nav"),
+        "rail-ai",
+        {
+          axis: "y",
+          goo: true,
+          itemSelector: ".wx-rail-btn",
+          activeSelector: ".wx-rail-btn.active",
+          iconSelector: ".wx-rail-icon",
+          onSelect: (el) => el.click(),
+        }
+      );
+      attachLiquidLens(
+        document.querySelector<HTMLElement>(".wx-split-right-rail .wx-rail-nav"),
+        "rail-social-split",
+        {
+          axis: "y",
+          goo: true,
+          itemSelector: ".wx-rail-btn",
+          activeSelector: ".wx-rail-btn.active",
+          iconSelector: ".wx-rail-icon",
+          onSelect: (el) => el.click(),
+        }
+      );
+      attachLiquidLens(
+        document.querySelector<HTMLElement>(".glass-seg-pill[data-lg-lens='theme-seg']"),
+        "theme-seg",
+        {
+          axis: "x",
+          goo: false,
+          itemSelector: ".glass-seg-btn",
+          activeSelector: ".glass-seg-btn.active",
+          onSelect: (el) => el.click(),
+        }
+      );
+      attachLiquidLens(document.querySelector<HTMLElement>(".settings-nav-col"), "settings-nav", {
+        axis: "y",
+        goo: false,
+        itemSelector: ".settings-nav-item",
+        activeSelector: ".settings-nav-item.active",
+        iconSelector: ".settings-nav-dot",
+        onSelect: (el) => el.click(),
+      });
+    }
+    if (shouldAnimateModal && modal.kind !== "none" && (!desktopT3Skin || modal.kind !== "settings")) {
       const cardEl = document.querySelector<HTMLElement>(".wx-desktop > .inline-modal .modal-card");
       animateModalMorphOpen(cardEl, lastModalTriggerRect);
     }
@@ -24247,6 +24683,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     btn.addEventListener("click", () => {
       const next = btn.dataset.chatFilter;
       if (!next || isUnsupportedProviderId(next, snapshot)) return;
+      if (desktopT3Skin && next === "group" && !state.groupChats.length && !isMobilePlatform(state.platform)) {
+        void openCreateGroupModal(state);
+        return;
+      }
       const isDesktop = Boolean(snapshot && !isMobilePlatform(snapshot.platform));
       const leftWasCollapsed = isDesktop && !isDesktopSplitLeftVisible();
       const listWasCollapsed = isDesktop && !desktopSidebarLayout.listVisible;
@@ -24403,7 +24843,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector("#chat-filter-reset-btn")?.addEventListener("click", () => {
     if (modal.kind !== "chat-filter-config") return;
-    modal.orderDraft = buildDefaultChatPlatformFilterPills(state)
+    const defaults = buildDefaultChatPlatformFilterPills(state);
+    modal.orderDraft = (desktopT3Skin ? platformOrder(state, defaults, []) : defaults)
       .filter((p) => p.id !== "all")
       .map((p) => p.id);
     modal.hiddenDraft = [];
@@ -24434,7 +24875,63 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     rerenderPreservingScroll();
   });
 
+  const openProviderPicker = () => {
+    const first = platformOrder(state, state.providers.filter((p) => !isUnsupportedProvider(p)))[0];
+    if (!first) return;
+    desktopQuickMenuOpen = false;
+    choosingProvider = true;
+    void openAddModalForProvider(first.id);
+  };
+  document.querySelectorAll<HTMLElement>("[data-add-any]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      openProviderPicker();
+    });
+  });
+  document.querySelectorAll<HTMLElement>("#change-platform, #pick-step").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind === "add") {
+        choosingProvider = true;
+        render();
+      }
+    });
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-choose-platform]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (modal.kind !== "add") return;
+      const id = btn.dataset.choosePlatform as ProviderId | undefined;
+      if (!id || isUnsupportedProviderId(id, state)) return;
+      if (modal.providerId !== id) {
+        modal.cookieDraft = "";
+        modal.batchTextDraft = "";
+        modal.batchFiles = [];
+        modal.batchResult = undefined;
+        modal.error = undefined;
+        modal.providerId = id;
+      }
+      choosingProvider = false;
+      render();
+      document.querySelector<HTMLInputElement>("#modal-alias-input")?.focus();
+    });
+  });
+  document.querySelector("#contact-actions")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    desktopQuickMenuOpen = !desktopQuickMenuOpen;
+    rerenderPreservingScroll();
+  });
+  document.querySelector(".contacts-actions")?.addEventListener("click", () => {
+    desktopQuickMenuOpen = false;
+    document.querySelector("#contact-actions")?.classList.remove("active");
+    document.querySelector("#contact-actions")?.setAttribute("aria-expanded", "false");
+    document.querySelector(".contacts-actions")?.remove();
+    document.querySelector("#desktop-quick-backdrop")?.remove();
+  }, true);
   document.querySelector("#desktop-quick-plus-btn")?.addEventListener("click", (ev) => {
+    if (desktopT3Skin && desktopTab === "contacts") {
+      ev.stopPropagation();
+      openProviderPicker();
+      return;
+    }
     ev.stopPropagation();
     const extTab = findDesktopExtensionTab(desktopTab);
     if (extTab) {
@@ -24557,6 +25054,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLElement>("[data-toggle-desktop-group]").forEach((head) => {
     head.addEventListener("click", (ev) => {
       if ((ev.target as HTMLElement | null)?.closest(".reorder-stack, [data-open-account-groups]")) return;
+      if (desktopT3Skin) {
+        if ((ev.target as Element).closest("button")) return;
+        const section = head.closest(".wx-contact-section");
+        if (section?.classList.contains("is-unsupported")) return;
+        if (section?.classList.contains("is-empty")) {
+          head.querySelector<HTMLButtonElement>(".wx-group-add-btn:not(.danger)")?.click();
+          return;
+        }
+      }
       const groupKey = head.dataset.toggleDesktopGroup;
       if (!groupKey) return;
       toggleDesktopCollapsedGroup(groupKey);
@@ -25058,7 +25564,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     },
     () => {
       desktopSidebarLayout.railVisible = true;
-      desktopSidebarLayout.railWidth = DESKTOP_RAIL_DEFAULT_W;
+      desktopSidebarLayout.railWidth = desktopRailDefaultWidth();
     }
   );
 
@@ -25068,10 +25574,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     (dx, _startRail, startList) => {
       const raw = startList + dx;
       const listCol = document.querySelector<HTMLElement>(".wx-middle-col");
-      if (raw < DESKTOP_LIST_COLLAPSE_THRESHOLD) {
+      if (raw < desktopListCollapseThreshold()) {
         pendingListCollapse = true;
         desktopSidebarLayout.listVisible = true;
-        desktopSidebarLayout.listWidth = DESKTOP_LIST_MIN_W;
+        desktopSidebarLayout.listWidth = desktopListMinWidth();
         listCol?.classList.add("is-collapsing");
       } else {
         pendingListCollapse = false;
@@ -25081,10 +25587,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         const rw = getEffectiveRailWidth();
         const dynamicMax =
           Number.isFinite(vw) && vw > 460
-            ? Math.min(DESKTOP_LIST_MAX_W, Math.max(DESKTOP_LIST_MIN_W, Math.floor(vw - rw - 280)))
-            : DESKTOP_LIST_MAX_W;
+            ? Math.min(desktopListMaxWidth(), Math.max(desktopListMinWidth(), Math.floor(vw - rw - 280)))
+            : desktopListMaxWidth();
         desktopSidebarLayout.listWidth = Math.max(
-          DESKTOP_LIST_MIN_W,
+          desktopListMinWidth(),
           Math.min(dynamicMax, Math.round(raw))
         );
       }
@@ -25092,7 +25598,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     () => {
       pendingListCollapse = false;
       desktopSidebarLayout.listVisible = true;
-      desktopSidebarLayout.listWidth = DESKTOP_LIST_DEFAULT_W;
+      desktopSidebarLayout.listWidth = desktopListDefaultWidth();
       document.querySelector<HTMLElement>(".wx-middle-col")?.classList.remove("is-collapsing");
     },
     () => {
@@ -27606,6 +28112,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   async function openSettingsModal(initialTab: SettingsTab = "general"): Promise<void> {
     if (modal.kind !== "none") return;
+    settingsNavSearchQuery = "";
     const bridgeCfg = state.settings.browserBridge;
     const cu = state.settings.computerUse;
     const lm = state.settings.localMcp;
@@ -27744,7 +28251,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     };
     await setModal(openingModal);
     requestAnimationFrame(() => {
-      document.querySelector<HTMLElement>(`.settings-tabs [data-settings-tab="${resolvedTab}"]`)?.scrollIntoView({ block: "nearest", inline: "center" });
+      document.querySelector<HTMLElement>(`.settings-modal-card [data-settings-tab="${resolvedTab}"]`)?.scrollIntoView({ block: "nearest", inline: "center" });
     });
     if (!isMobile) {
       invoke<BrowserBridgeStatus>("get_browser_bridge_status")
@@ -27837,6 +28344,26 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLElement>("[data-open-broadcast-settings]").forEach((btn) => {
     btn.addEventListener("click", () => {
       void openSettingsModal("broadcast");
+    });
+  });
+  document.querySelectorAll<HTMLElement>("[data-open-settings-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.dataset.openSettingsTab as SettingsTab | undefined;
+      if (tab) void openSettingsModal(tab);
+    });
+  });
+  document.querySelector<HTMLInputElement>("#settings-search-input")?.addEventListener("input", (ev) => {
+    settingsNavSearchQuery = (ev.currentTarget as HTMLInputElement).value;
+    rerenderPreservingScroll();
+  });
+  document.querySelector("#settings-search-clear-btn")?.addEventListener("click", () => {
+    settingsNavSearchQuery = "";
+    rerenderPreservingScroll();
+    document.querySelector<HTMLInputElement>("#settings-search-input")?.focus({ preventScroll: true });
+  });
+  document.querySelectorAll<HTMLElement>("[data-settings-close]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelector<HTMLButtonElement>("#modal-cancel-btn")?.click();
     });
   });
 
@@ -35348,7 +35875,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#modal-confirm-btn")?.addEventListener("click", async () => {
     const currentModal = modal;
     if (currentModal.kind === "add" || currentModal.kind === "rename") {
-      if (currentModal.saving) return;
+      if (currentModal.saving || (currentModal.kind === "add" && choosingProvider)) return;
       const supportsProxy = supportsAccountProxy(state.platform);
       const alias = currentModal.draft.trim();
       const proxyPoolId = supportsProxy ? currentModal.proxyPoolIdDraft.trim() : undefined;
@@ -36950,6 +37477,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
   document.querySelector<HTMLInputElement>("#appearance-perf-mode")?.addEventListener("change", (ev) => {
     updateAppearanceConfig({ performanceMode: Boolean((ev.currentTarget as HTMLInputElement).checked) }, false);
+  });
+  document.querySelector<HTMLInputElement>("#appearance-desktop-t3-skin")?.addEventListener("change", (ev) => {
+    desktopT3Skin = Boolean((ev.currentTarget as HTMLInputElement).checked);
+    try {
+      if (desktopT3Skin) localStorage.setItem(DESKTOP_T3_SKIN_STORAGE_KEY, "1");
+      else localStorage.removeItem(DESKTOP_T3_SKIN_STORAGE_KEY);
+    } catch {}
+    desktopSidebarLayout = loadDesktopSidebarLayout();
+    lastSyncedDesktopLayoutKey = "";
+    applyAppearance();
+    rerenderPreservingScroll();
+    syncDesktopLeftPaneWidthToBackend(true);
   });
   document.querySelector<HTMLInputElement>("#appearance-sponsor-banner-enabled")?.addEventListener("change", (ev) => {
     setSponsorBannerPermanentlyHidden(!Boolean((ev.currentTarget as HTMLInputElement).checked));

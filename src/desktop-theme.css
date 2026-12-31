@@ -1,0 +1,1899 @@
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 */
+/* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: Orca-T3 Neutral (hue 255) · designed-as-app
+ * Scope: Desktop only (.desktop-shell.wx-desktop). Mobile/iOS (.mobile-shell.wx-mobile) untouched.
+ */
+
+.desktop-shell.wx-desktop {
+  /* Motion tokens (Apple Design & animate skill) */
+  --dh-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --dh-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dh-dur-micro: 120ms;
+  --dh-dur-short: 180ms;
+
+  /* 2+1 Typography (zero external CDN; honours Tauri CSP font-src 'self') */
+  --dh-font-display: "Space Grotesk", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --dh-font-body: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --dh-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  /* 4-pt Spacing scale */
+  --dh-space-3xs: 2px;
+  --dh-space-2xs: 4px;
+  --dh-space-xs: 8px;
+  --dh-space-sm: 12px;
+  --dh-space-md: 16px;
+  --dh-space-lg: 24px;
+  --dh-space-xl: 32px;
+  --dh-space-2xl: 48px;
+
+  /* Named Z-index scale */
+  --dh-z-base: 1;
+  --dh-z-raised: 10;
+  --dh-z-sticky: 30;
+  --dh-z-overlay: 40;
+  --dh-z-popover: 60;
+  --dh-z-toast: 80;
+
+  /* Shell dimensions */
+  --dh-topbar-h: 46px;
+  --dh-statusbar-h: 26px;
+  --dh-set-nav-w: 248px;
+
+  /* Orca × T3 Code Neutral OKLCH light palette (hue 255) */
+  --dh-bg-app: oklch(99.2% 0.002 255);
+  --dh-bg-rail: oklch(95.4% 0.004 255);
+  --dh-bg-sidebar: oklch(96.6% 0.003 255);
+  --dh-bg-surface: oklch(99.7% 0.001 255);
+  --dh-bg-subtle: oklch(94.6% 0.004 255);
+  --dh-bg-hover: oklch(20% 0.008 255 / 0.048);
+  --dh-bg-active: oklch(20% 0.010 255 / 0.082);
+  --dh-border: oklch(20% 0.008 255 / 0.088);
+  --dh-border-strong: oklch(20% 0.010 255 / 0.155);
+
+  --dh-text-primary: oklch(15.5% 0.008 255);
+  --dh-text-secondary: oklch(38% 0.008 255);
+  --dh-text-muted: oklch(49% 0.007 255);
+
+  --dh-accent: oklch(17% 0.010 255);
+  --dh-accent-fg: oklch(99% 0.002 255);
+  --dh-brand: oklch(50% 0.18 256);
+  --dh-brand-fg: oklch(99% 0.002 255);
+  --dh-brand-soft: oklch(50% 0.18 256 / 0.09);
+  --dh-focus: oklch(50% 0.18 256);
+
+  --dh-ok: oklch(51% 0.14 156);
+  --dh-ok-soft: oklch(51% 0.14 156 / 0.10);
+  --dh-warn: oklch(54% 0.15 68);
+  --dh-warn-soft: oklch(54% 0.15 68 / 0.11);
+  --dh-warn-border: oklch(54% 0.15 68 / 0.24);
+  --dh-err: oklch(53% 0.20 26);
+  --dh-err-fg: oklch(99% 0.002 255);
+  --dh-err-soft: oklch(53% 0.20 26 / 0.095);
+  --dh-err-border: oklch(53% 0.20 26 / 0.24);
+  --dh-pro: oklch(48% 0.16 282);
+  --dh-pro-soft: oklch(48% 0.16 282 / 0.095);
+
+  --dh-scrim: oklch(15% 0.01 255 / 0.38);
+  --dh-switch-off: oklch(82% 0.006 255);
+  --dh-switch-thumb: oklch(99.7% 0.001 255);
+
+  --dh-shadow-xs: 0 1px 2px oklch(18% 0.01 255 / 0.04);
+  --dh-shadow-sm: 0 1px 3px oklch(18% 0.01 255 / 0.06);
+  --dh-shadow-pop: 0 16px 40px -6px oklch(16% 0.015 255 / 0.16), 0 2px 6px oklch(16% 0.01 255 / 0.06);
+
+  /* Remap existing desktop CSS variables to locked OKLCH tokens */
+  --wx-rail-bg: var(--dh-bg-rail);
+  --wx-rail-icon: var(--dh-text-secondary);
+  --wx-rail-hover: var(--dh-bg-hover);
+  --wx-rail-hover-text: var(--dh-text-primary);
+  --wx-rail-active: var(--dh-text-primary);
+  --wx-rail-divider: var(--dh-border);
+  --wx-list-bg: var(--dh-bg-sidebar);
+  --wx-list-hover: var(--dh-bg-hover);
+  --wx-list-active: var(--dh-bg-active);
+  --wx-stage-bg: var(--dh-bg-app);
+  --wx-header-bg: var(--dh-bg-app);
+  --wx-drawer-bg: var(--dh-bg-sidebar);
+  --wx-composer-bg: var(--dh-bg-app);
+  --wx-card-bg: var(--dh-bg-surface);
+  --wx-input-bg: var(--dh-bg-subtle);
+  --wx-border: var(--dh-border);
+  --wx-bubble-user: var(--dh-bg-subtle);
+  --wx-bubble-user-text: var(--dh-text-primary);
+  --wx-bubble-ai: transparent;
+  --wx-accent: var(--dh-accent);
+  --wx-accent-hover: var(--dh-brand);
+  --wx-text: var(--dh-text-primary);
+  --wx-text-sub: var(--dh-text-secondary);
+  --wx-text-muted: var(--dh-text-muted);
+  --primary: var(--dh-brand);
+  --primary-hover: var(--dh-brand);
+  --text-main: var(--dh-text-primary);
+  --text-sub: var(--dh-text-secondary);
+  --text-muted: var(--dh-text-muted);
+  --border: var(--dh-border);
+  --border-strong: var(--dh-border-strong);
+  --danger: var(--dh-err);
+  --lg-item-bg: transparent;
+  --lg-item-hover: var(--dh-bg-hover);
+  --glass-surface: var(--dh-bg-app);
+  --glass-surface-strong: var(--dh-bg-surface);
+  --glass-border: var(--dh-border);
+  --glass-inner-border: var(--dh-border);
+  --glass-shadow: none;
+  --glass-modal-shadow: var(--dh-shadow-pop);
+
+  /* Flush Workbench shell (no floating blobs, no 14px outer gap) */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  background: var(--dh-bg-app);
+  color: var(--dh-text-primary);
+  font-family: var(--dh-font-body);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] .desktop-shell.wx-desktop {
+  --dh-bg-rail: oklch(14.2% 0.007 255);
+  --dh-bg-sidebar: oklch(17.4% 0.008 255);
+  --dh-bg-app: oklch(15.2% 0.007 255);
+  --dh-bg-surface: oklch(19.8% 0.009 255);
+  --dh-bg-subtle: oklch(23.6% 0.010 255);
+  --dh-bg-hover: oklch(95% 0.005 255 / 0.055);
+  --dh-bg-active: oklch(95% 0.005 255 / 0.095);
+  --dh-border: oklch(95% 0.005 255 / 0.085);
+  --dh-border-strong: oklch(95% 0.006 255 / 0.16);
+
+  --dh-text-primary: oklch(94.5% 0.005 255);
+  --dh-text-secondary: oklch(76.5% 0.006 255);
+  --dh-text-muted: oklch(64% 0.007 255);
+
+  --dh-accent: oklch(94% 0.005 255);
+  --dh-accent-fg: oklch(15.5% 0.008 255);
+  --dh-brand: oklch(67% 0.15 255);
+  --dh-brand-fg: oklch(15% 0.01 255);
+  --dh-brand-soft: oklch(67% 0.15 255 / 0.15);
+  --dh-focus: oklch(67% 0.15 255);
+
+  --dh-ok: oklch(70% 0.14 156);
+  --dh-ok-soft: oklch(70% 0.14 156 / 0.15);
+  --dh-warn: oklch(74% 0.14 72);
+  --dh-warn-soft: oklch(74% 0.14 72 / 0.15);
+  --dh-warn-border: oklch(74% 0.14 72 / 0.28);
+  --dh-err: oklch(66% 0.18 25);
+  --dh-err-fg: oklch(99% 0.002 255);
+  --dh-err-soft: oklch(66% 0.18 25 / 0.15);
+  --dh-err-border: oklch(66% 0.18 25 / 0.28);
+  --dh-pro: oklch(75% 0.13 282);
+  --dh-pro-soft: oklch(75% 0.13 282 / 0.15);
+
+  --dh-scrim: oklch(8% 0.01 255 / 0.62);
+  --dh-switch-off: oklch(34% 0.01 255);
+  --dh-switch-thumb: oklch(15.5% 0.008 255);
+
+  --dh-shadow-xs: 0 1px 2px oklch(5% 0.01 255 / 0.28);
+  --dh-shadow-sm: 0 1px 3px oklch(5% 0.01 255 / 0.36);
+  --dh-shadow-pop: 0 20px 50px -8px oklch(4% 0.01 255 / 0.66), 0 3px 10px oklch(4% 0.01 255 / 0.35);
+
+  background: var(--dh-bg-app);
+  color-scheme: dark;
+}
+
+/* Remove decorative liquid-glass aurora blobs on desktop */
+.desktop-shell.wx-desktop .lg-blobs {
+  display: none !important;
+}
+
+/* Global typography & focus discipline (instant 0ms focus rings) */
+.desktop-shell.wx-desktop h1,
+.desktop-shell.wx-desktop h2,
+.desktop-shell.wx-desktop h3,
+.desktop-shell.wx-desktop .glass-topbar-title {
+  font-family: var(--dh-font-display);
+  font-style: normal;
+  letter-spacing: -0.02em;
+}
+
+.desktop-shell.wx-desktop button:focus-visible,
+.desktop-shell.wx-desktop input:focus-visible,
+.desktop-shell.wx-desktop textarea:focus-visible,
+.desktop-shell.wx-desktop select:focus-visible {
+  outline: 2px solid var(--dh-focus);
+  outline-offset: 1px;
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), border-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+
+/* De-glass all structural desktop planes into crisp hairline-divided surfaces */
+.desktop-shell.wx-desktop .wx-rail,
+.desktop-shell.wx-desktop .wx-middle-col,
+.desktop-shell.wx-desktop .wx-split-social-list-col,
+.desktop-shell.wx-desktop .wx-stage,
+.desktop-shell.wx-desktop .wx-split-social-pane,
+.desktop-shell.wx-desktop .glass-topbar,
+.desktop-shell.wx-desktop .glass-split-left-card,
+.desktop-shell.wx-desktop .sponsor-banner-strip,
+.desktop-shell.wx-desktop .sidebar-sponsor-zone {
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.desktop-shell.wx-desktop .wx-workspace-body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  gap: 0;
+  border-top: none;
+  overflow: hidden;
+  z-index: var(--dh-z-base);
+}
+
+/* =========================================================================
+   1. Topbar (46px flush hairline bar; preserves macOS traffic-light space & Windows caption controls)
+   ========================================================================= */
+.desktop-shell.wx-desktop .glass-topbar {
+  height: var(--dh-topbar-h);
+  flex: 0 0 var(--dh-topbar-h);
+  padding: 0 10px 0 var(--wx-topbar-pl, 14px);
+  background: var(--dh-bg-app);
+  border: none;
+  border-bottom: 1px solid var(--dh-border);
+  gap: var(--dh-space-xs);
+  z-index: var(--dh-z-raised);
+}
+
+.desktop-shell.wx-desktop.is-windows .glass-topbar {
+  padding-right: 0;
+}
+
+.desktop-shell.wx-desktop .glass-topbar-left {
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.desktop-shell.wx-desktop .glass-topbar-left::-webkit-scrollbar {
+  display: none;
+}
+.desktop-shell.wx-desktop .glass-topbar-left > * {
+  flex-shrink: 0;
+}
+
+.desktop-shell.wx-desktop .glass-topbar-brand-img {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.desktop-shell.wx-desktop .glass-topbar-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .lg-topbar-nav-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 8px;
+  margin-left: 4px;
+  border-left: 1px solid var(--dh-border);
+  flex-shrink: 0;
+}
+
+.desktop-shell.wx-desktop .lg-topbar-chip {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--dh-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+
+.desktop-shell.wx-desktop .lg-topbar-chip:hover {
+  background: var(--dh-bg-hover);
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .lg-topbar-chip.active {
+  background: var(--dh-bg-active);
+  color: var(--dh-text-primary);
+  font-weight: 600;
+}
+
+.desktop-shell.wx-desktop .lg-topbar-chip.thanks-chip {
+  color: var(--dh-text-muted);
+  font-size: 12px;
+}
+
+.desktop-shell.wx-desktop .glass-topbar-right {
+  gap: 4px;
+  align-items: center;
+}
+
+.desktop-shell.wx-desktop .glass-cmd-pill {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--dh-border);
+  background: var(--dh-bg-subtle);
+  color: var(--dh-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), border-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+
+.desktop-shell.wx-desktop .glass-cmd-pill:hover {
+  background: var(--dh-bg-active);
+  border-color: var(--dh-border-strong);
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .glass-cmd-kbd {
+  font-family: var(--dh-font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  background: var(--dh-bg-surface);
+  border: 1px solid var(--dh-border);
+  color: var(--dh-text-muted);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.desktop-shell.wx-desktop .glass-seg-pill {
+  border-radius: 7px;
+  border: 1px solid var(--dh-border);
+  background: var(--dh-bg-subtle);
+  padding: 2px;
+  gap: 1px;
+}
+
+.desktop-shell.wx-desktop .glass-seg-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  color: var(--dh-text-muted);
+  font-size: 12px;
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+
+.desktop-shell.wx-desktop .glass-seg-btn:hover {
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .glass-seg-btn.active,
+:root[data-theme="dark"] .desktop-shell.wx-desktop .glass-seg-btn.active {
+  background: var(--dh-bg-surface);
+  color: var(--dh-text-primary);
+  box-shadow: var(--dh-shadow-xs);
+}
+
+.desktop-shell.wx-desktop .glass-icon-pill {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--dh-text-secondary);
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+
+.desktop-shell.wx-desktop .glass-icon-pill:hover {
+  background: var(--dh-bg-hover);
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .glass-icon-pill.active {
+  background: var(--dh-bg-active);
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .glass-icon-pill.computer-control-pill {
+  width: auto;
+  padding: 0 8px;
+  gap: 5px;
+  background: var(--dh-err-soft);
+  color: var(--dh-err);
+  border: 1px solid var(--dh-err-border);
+}
+
+.desktop-shell.wx-desktop .glass-account-pill {
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dh-text-primary);
+  padding: 0 8px;
+  font-size: 12px;
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), border-color var(--dh-dur-micro) var(--dh-ease-out);
+}
+
+.desktop-shell.wx-desktop .glass-account-pill:hover {
+  background: var(--dh-bg-hover);
+}
+
+.desktop-shell.wx-desktop .account-pro-badge {
+  background: var(--dh-pro-soft);
+  color: var(--dh-pro);
+  border: none;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+}
+
+/* Preserve native Windows caption buttons flush on top-right */
+.desktop-shell.wx-desktop.is-windows .wx-win-controls {
+  height: var(--dh-topbar-h);
+  margin-left: 4px;
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+.desktop-shell.wx-desktop.is-windows .wx-win-btn {
+  width: 40px;
+  height: 100%;
+  border-radius: 0;
+  border: none;
+  color: var(--dh-text-secondary);
+}
+
+.desktop-shell.wx-desktop.is-windows .wx-win-btn:hover {
+  background: var(--dh-bg-hover);
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop.is-windows .wx-win-btn.close:hover {
+  background: var(--dh-err);
+  color: var(--dh-err-fg);
+}
+
+/* =========================================================================
+   2. Left Rail (52px crisp tinted rail, zero nested tile boxes)
+   ========================================================================= */
+.desktop-shell.wx-desktop .wx-rail.wx-left-rail {
+  background: var(--dh-bg-rail);
+  border: none;
+  border-right: 1px solid var(--dh-border);
+  padding: 8px 6px;
+  gap: 4px;
+  min-width: 0;
+}
+
+.desktop-shell.wx-desktop .wx-rail.wx-split-right-rail {
+  background: var(--dh-bg-rail);
+  border: none;
+  border-left: 1px solid var(--dh-border);
+  padding: 8px 6px;
+  gap: 4px;
+}
+
+.desktop-shell.wx-desktop .wx-rail-btn,
+.desktop-shell.wx-desktop .wx-rail-util-btn {
+  position: relative;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--dh-text-secondary);
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+
+.desktop-shell.wx-desktop .wx-rail-btn:hover:not(:disabled),
+.desktop-shell.wx-desktop .wx-rail-util-btn:hover:not(:disabled) {
+  background: var(--dh-bg-hover);
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .wx-rail-btn.active,
+.desktop-shell.wx-desktop .wx-rail-util-btn.active {
+  background: var(--dh-bg-active);
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .wx-rail-btn.active::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 8px;
+  bottom: 8px;
+  width: 2.5px;
+  border-radius: 0 2px 2px 0;
+  background: var(--dh-accent);
+}
+
+.desktop-shell.wx-desktop .lg-dock-app-tile {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.desktop-shell.wx-desktop .wx-badge-dot {
+  background: var(--dh-accent);
+  color: var(--dh-accent-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.desktop-shell.wx-desktop .lg-dock-dot.unread {
+  background: var(--dh-brand);
+}
+
+.desktop-shell.wx-desktop .lg-dock-dot.alert,
+.desktop-shell.wx-desktop .wx-rail-util-btn .warn-dot {
+  background: var(--dh-warn);
+}
+
+.desktop-shell.wx-desktop .wx-rail-btn.is-unsupported .lg-dock-app-tile.is-unsupported {
+  opacity: 0.62;
+  color: var(--dh-text-secondary);
+}
+
+.desktop-shell.wx-desktop .wx-rail-footer {
+  border-top: 1px solid var(--dh-border);
+  padding-top: 8px;
+  gap: 2px;
+}
+
+/* Seam collapse toggle — subtle hairline affordance */
+.desktop-shell.wx-desktop .wx-seam-toggle-slot {
+  z-index: var(--dh-z-raised);
+}
+.desktop-shell.wx-desktop .wx-seam-toggle-btn {
+  width: 16px;
+  height: 36px;
+  border-radius: 5px;
+  border: 1px solid var(--dh-border);
+  background: var(--dh-bg-surface);
+  color: var(--dh-text-muted);
+  box-shadow: var(--dh-shadow-xs);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  opacity: 0;
+  transition: opacity var(--dh-dur-micro) var(--dh-ease-out), background-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+.desktop-shell.wx-desktop .wx-seam-toggle-slot:hover .wx-seam-toggle-btn,
+.desktop-shell.wx-desktop .wx-seam-toggle-btn:focus-visible {
+  opacity: 1;
+}
+.desktop-shell.wx-desktop .wx-seam-toggle-btn:hover {
+  background: var(--dh-bg-subtle);
+  color: var(--dh-text-primary);
+}
+
+/* =========================================================================
+   3. Middle Column (De-boxed search bar, flat row list)
+   ========================================================================= */
+.desktop-shell.wx-desktop .wx-middle-col,
+.desktop-shell.wx-desktop .wx-split-social-list-col {
+  background: var(--dh-bg-sidebar);
+  border: none;
+  border-right: 1px solid var(--dh-border);
+}
+
+.desktop-shell.wx-desktop .wx-split-social-list-col {
+  border-right: none;
+  border-left: 1px solid var(--dh-border);
+}
+
+.desktop-shell.wx-desktop .wx-middle-col .wx-search-bar,
+.desktop-shell.wx-desktop .wx-split-social-list-col .wx-search-bar {
+  border-radius: 0;
+  height: 46px;
+  flex: 0 0 46px;
+  padding: 0 10px;
+  gap: 3px;
+  background: var(--dh-bg-sidebar);
+  border-bottom: 1px solid var(--dh-border);
+}
+
+.desktop-shell.wx-desktop .wx-search-box {
+  height: 30px;
+  border-radius: 7px;
+  background: var(--dh-bg-active);
+  border: 1px solid transparent;
+  padding: 0 8px;
+}
+
+.desktop-shell.wx-desktop .wx-search-box:focus-within {
+  background: var(--dh-bg-surface);
+  border-color: var(--dh-border-strong);
+}
+
+.desktop-shell.wx-desktop .wx-search-input {
+  font-size: 12.5px;
+  color: var(--dh-text-primary);
+}
+.desktop-shell.wx-desktop .wx-search-input:focus-visible {
+  outline: none;
+}
+
+.desktop-shell.wx-desktop .wx-plus-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--dh-text-muted);
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+
+.desktop-shell.wx-desktop .wx-plus-btn:hover {
+  background: var(--dh-bg-hover);
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .wx-plus-btn.active {
+  background: var(--dh-bg-active);
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .wx-middle-col .wx-list-scroll,
+.desktop-shell.wx-desktop .wx-split-social-list-col .wx-list-scroll {
+  border-radius: 0;
+  padding: 6px 8px 12px;
+}
+
+.desktop-shell.wx-desktop .wx-chat-row,
+.desktop-shell.wx-desktop .wx-contact-row,
+.desktop-shell.wx-desktop .account-row,
+.desktop-shell.wx-desktop .social-list-row,
+.desktop-shell.wx-desktop .wx-note-card {
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  margin-bottom: 1px;
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out);
+}
+
+.desktop-shell.wx-desktop .wx-chat-row {
+  padding: 8px 10px;
+  gap: 9px;
+}
+
+.desktop-shell.wx-desktop .wx-chat-row .wx-chat-avatar {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+}
+
+.desktop-shell.wx-desktop .wx-chat-row .wx-chat-name {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.desktop-shell.wx-desktop .ai-note-toggle-row {
+  background: var(--dh-bg-surface);
+  border: 1px solid var(--dh-border);
+  border-radius: 9px;
+  box-shadow: none;
+}
+.desktop-shell.wx-desktop .ai-note-toggle-row.is-on {
+  background: var(--dh-bg-surface);
+  border-color: var(--dh-border-strong);
+}
+
+.desktop-shell.wx-desktop .wx-acc-group-tag,
+.desktop-shell.wx-desktop .wx-provider-badge {
+  background: var(--dh-bg-subtle);
+  color: var(--dh-text-secondary);
+  border: none;
+}
+
+.desktop-shell.wx-desktop .wx-chat-row:hover,
+.desktop-shell.wx-desktop .wx-contact-row:hover,
+.desktop-shell.wx-desktop .account-row:hover,
+.desktop-shell.wx-desktop .social-list-row:hover,
+.desktop-shell.wx-desktop .wx-note-card:hover {
+  background: var(--dh-bg-hover);
+}
+
+.desktop-shell.wx-desktop .wx-chat-row.active,
+.desktop-shell.wx-desktop .wx-contact-row.active,
+.desktop-shell.wx-desktop .account-row.active,
+.desktop-shell.wx-desktop .social-list-row.active,
+.desktop-shell.wx-desktop .wx-note-card.active {
+  background: var(--dh-bg-active);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.desktop-shell.wx-desktop .wx-unread-badge {
+  background: var(--dh-accent);
+  color: var(--dh-accent-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.desktop-shell.wx-desktop .wx-quota-text,
+.desktop-shell.wx-desktop .wx-quota-reset {
+  font-variant-numeric: tabular-nums;
+}
+
+.desktop-shell.wx-desktop .wx-col-resizer {
+  width: 1px;
+  background: transparent;
+}
+.desktop-shell.wx-desktop .wx-col-resizer:hover {
+  background: var(--dh-brand);
+}
+
+/* Quick popup menu */
+.desktop-shell.wx-desktop .wx-plus-menu {
+  border-radius: 10px;
+  background: var(--dh-bg-surface);
+  border: 1px solid var(--dh-border-strong);
+  box-shadow: var(--dh-shadow-pop);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 5px;
+  transform-origin: top right;
+  animation: dhPopIn var(--dh-dur-micro) var(--dh-ease-out);
+}
+
+.desktop-shell.wx-desktop .wx-plus-item {
+  border-radius: 6px;
+  font-size: 12.5px;
+}
+.desktop-shell.wx-desktop .wx-plus-item:hover {
+  background: var(--dh-bg-hover);
+}
+
+/* Quiet notice / sponsor banners (kept functional, zero loud slop) */
+.desktop-shell.wx-desktop .sponsor-banner-strip,
+.desktop-shell.wx-desktop .sidebar-sponsor-zone {
+  background: var(--dh-bg-sidebar);
+  border: none;
+  border-top: 1px solid var(--dh-border);
+}
+
+/* =========================================================================
+   4. Main Stage, Chat, Composer & Right Inspector Drawer
+   ========================================================================= */
+.desktop-shell.wx-desktop .wx-stage,
+.desktop-shell.wx-desktop .wx-split-social-pane {
+  background: var(--dh-bg-app);
+  border: none;
+}
+
+.desktop-shell.wx-desktop .wx-stage.wx-stage-webview {
+  background: transparent;
+}
+
+.desktop-shell.wx-desktop .wx-split-social-pane {
+  border-left: 1px solid var(--dh-border);
+}
+
+.desktop-shell.wx-desktop .wx-stage-header,
+.desktop-shell.wx-desktop .group-chat-header,
+.desktop-shell.wx-desktop .cue-direct-header {
+  height: 46px;
+  flex: 0 0 46px;
+  background: var(--dh-bg-app);
+  border-bottom: 1px solid var(--dh-border);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.desktop-shell.wx-desktop .wx-stage-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .wx-brand-tag {
+  background: var(--dh-bg-subtle);
+  color: var(--dh-text-secondary);
+  border: none;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.desktop-shell.wx-desktop .wx-brand-tag.group {
+  background: var(--dh-brand-soft);
+  color: var(--dh-brand);
+}
+
+.desktop-shell.wx-desktop .wx-stage-mode-pill,
+.desktop-shell.wx-desktop .wx-stage-quota-pill,
+.desktop-shell.wx-desktop .wx-stage-route-pill {
+  background: var(--dh-bg-subtle);
+  color: var(--dh-text-secondary);
+  border: none;
+  border-radius: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.desktop-shell.wx-desktop .wx-stage-mode-pill.webview {
+  background: var(--dh-ok-soft);
+  color: var(--dh-ok);
+}
+
+.desktop-shell.wx-desktop .wx-hdr-btn,
+.desktop-shell.wx-desktop .wx-drawer-corner-btn {
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dh-text-secondary);
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+.desktop-shell.wx-desktop .wx-hdr-btn.icon-only,
+.desktop-shell.wx-desktop .wx-drawer-corner-btn {
+  width: 28px;
+}
+.desktop-shell.wx-desktop .wx-hdr-btn:hover,
+.desktop-shell.wx-desktop .wx-drawer-corner-btn:hover {
+  background: var(--dh-bg-hover);
+  color: var(--dh-text-primary);
+  border-color: transparent;
+}
+.desktop-shell.wx-desktop .wx-hdr-btn.active,
+.desktop-shell.wx-desktop .wx-drawer-corner-btn.active {
+  background: var(--dh-bg-active);
+  color: var(--dh-text-primary);
+  border-color: transparent;
+}
+
+/* Open editorial bubbles (user soft pill, assistant clean prose) */
+.desktop-shell.wx-desktop .group-bubble.assistant,
+:root[data-theme="dark"] .desktop-shell.wx-desktop .group-bubble.assistant {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding-inline: 0;
+  max-width: 68ch;
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .group-bubble.assistant code {
+  background: var(--dh-bg-subtle);
+  border: none;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: var(--dh-font-mono);
+  font-size: 0.9em;
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .group-bubble.user {
+  background: var(--dh-bg-subtle);
+  color: var(--dh-text-primary);
+  border: none;
+  box-shadow: none;
+  border-radius: 12px 12px 3px 12px;
+}
+
+.desktop-shell.wx-desktop .wx-toolbar-chip {
+  background: transparent;
+  border: 1px solid var(--dh-border);
+  color: var(--dh-text-secondary);
+  border-radius: 6px;
+  box-shadow: none;
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), border-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+.desktop-shell.wx-desktop .wx-toolbar-chip:hover {
+  background: var(--dh-bg-hover);
+  color: var(--dh-text-primary);
+  border-color: var(--dh-border-strong);
+}
+.desktop-shell.wx-desktop .wx-toolbar-chip.active {
+  background: var(--dh-bg-active);
+  color: var(--dh-text-primary);
+  border-color: var(--dh-border-strong);
+  font-weight: 600;
+}
+
+.desktop-shell.wx-desktop .group-input-row {
+  border-radius: 12px;
+  background: var(--dh-bg-surface);
+  border: 1px solid var(--dh-border-strong);
+  box-shadow: var(--dh-shadow-sm);
+  padding: 6px 8px;
+}
+.desktop-shell.wx-desktop .group-input-row:focus-within {
+  border-color: var(--dh-text-secondary);
+}
+.desktop-shell.wx-desktop .group-input-row .group-chat-input {
+  min-height: 36px;
+  line-height: 1.45;
+  padding: 7px 6px;
+  color: var(--dh-text-primary);
+}
+.desktop-shell.wx-desktop .group-input-row .group-chat-input:placeholder-shown {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.desktop-shell.wx-desktop .group-send-btn {
+  border-radius: 8px;
+  height: 32px;
+  padding: 0 14px;
+}
+
+.desktop-shell.wx-desktop .group-composer-box,
+.desktop-shell.wx-desktop .cue-composer-box {
+  border-radius: 12px;
+  background: var(--dh-bg-surface);
+  border: 1px solid var(--dh-border-strong);
+  box-shadow: var(--dh-shadow-sm);
+}
+
+.desktop-shell.wx-desktop .group-composer-box:focus-within,
+.desktop-shell.wx-desktop .cue-composer-box:focus-within {
+  border-color: var(--dh-text-secondary);
+}
+
+/* Right Inspector Drawer (Flat hairline-divided sections — ZERO nested cards!) */
+.desktop-shell.wx-desktop .wx-detail-drawer {
+  width: 292px;
+  flex: 0 0 292px;
+  min-width: 260px;
+  max-width: 340px;
+  background: var(--dh-bg-sidebar);
+  border-left: 1px solid var(--dh-border);
+}
+
+.desktop-shell.wx-desktop .wx-drawer-header {
+  height: 46px;
+  flex: 0 0 46px;
+  background: var(--dh-bg-sidebar);
+  border-bottom: 1px solid var(--dh-border);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0 10px 0 14px;
+}
+
+.desktop-shell.wx-desktop .wx-drawer-body {
+  padding: 4px 14px 18px;
+  gap: 0;
+}
+
+.desktop-shell.wx-desktop .wx-drawer-card {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--dh-border);
+  border-radius: 0;
+  padding: 12px 0;
+  box-shadow: none;
+}
+
+.desktop-shell.wx-desktop .wx-drawer-section-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dh-text-muted);
+  margin: 14px 0 6px;
+}
+
+.desktop-shell.wx-desktop .wx-drawer-kv {
+  font-size: 12.5px;
+  padding: 2px 0;
+}
+.desktop-shell.wx-desktop .wx-drawer-kv strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.desktop-shell.wx-desktop .wx-task-card {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--dh-border);
+  border-radius: 0;
+  padding: 10px 0;
+  box-shadow: none;
+}
+
+.desktop-shell.wx-desktop .wx-task-create-box {
+  background: var(--dh-bg-surface);
+  border: 1px solid var(--dh-border-strong);
+  border-radius: 10px;
+  padding: 10px;
+  box-shadow: var(--dh-shadow-xs);
+  margin: 4px 0 8px;
+}
+
+.desktop-shell.wx-desktop .wx-drawer-btn {
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dh-text-primary);
+  font-size: 12.5px;
+  padding: 7px 9px;
+  text-align: left;
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+.desktop-shell.wx-desktop .wx-drawer-btn:hover:not(:disabled) {
+  background: var(--dh-bg-hover);
+}
+.desktop-shell.wx-desktop .wx-drawer-btn.danger {
+  color: var(--dh-err);
+}
+.desktop-shell.wx-desktop .wx-drawer-btn.danger:hover:not(:disabled) {
+  background: var(--dh-err-soft);
+}
+
+/* =========================================================================
+   5. Unified Button, Input & Monochrome 36x20 Switch System (Desktop)
+   ========================================================================= */
+.desktop-shell.wx-desktop .btn,
+.desktop-shell.wx-desktop .mini-btn {
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), border-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out), opacity var(--dh-dur-micro) var(--dh-ease-out);
+}
+
+.desktop-shell.wx-desktop .btn:active:not(:disabled),
+.desktop-shell.wx-desktop .mini-btn:active:not(:disabled),
+.desktop-shell.wx-desktop .lg-topbar-chip:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.desktop-shell.wx-desktop .btn:not(.primary):not(.danger):not(.danger-outline) {
+  background: var(--dh-bg-surface);
+  border: 1px solid var(--dh-border-strong);
+  color: var(--dh-text-primary);
+  box-shadow: var(--dh-shadow-xs);
+}
+.desktop-shell.wx-desktop .btn:not(.primary):not(.danger):not(.danger-outline):hover:not(:disabled) {
+  background: var(--dh-bg-subtle);
+}
+
+.desktop-shell.wx-desktop .btn.primary {
+  background: var(--dh-accent);
+  color: var(--dh-accent-fg);
+  border: 1px solid transparent;
+}
+.desktop-shell.wx-desktop .btn.primary:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.desktop-shell.wx-desktop .btn.danger,
+.desktop-shell.wx-desktop .btn.danger-outline {
+  background: transparent;
+  color: var(--dh-err);
+  border: 1px solid var(--dh-err-border);
+}
+.desktop-shell.wx-desktop .btn.danger:hover:not(:disabled),
+.desktop-shell.wx-desktop .btn.danger-outline:hover:not(:disabled) {
+  background: var(--dh-err-soft);
+}
+
+.desktop-shell.wx-desktop .mini-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--dh-text-secondary);
+}
+.desktop-shell.wx-desktop .mini-btn:hover:not(:disabled) {
+  background: var(--dh-bg-hover);
+  color: var(--dh-text-primary);
+}
+.desktop-shell.wx-desktop .mini-btn.danger-text,
+.desktop-shell.wx-desktop .mini-link-btn.danger {
+  color: var(--dh-err);
+}
+
+/* Crisp 36x20 Monochrome Toggle Switch for all desktop .setting-checkbox inputs */
+.desktop-shell.wx-desktop input.setting-checkbox[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 36px;
+  height: 20px;
+  flex: 0 0 36px;
+  border-radius: 99px;
+  border: none;
+  background: var(--dh-switch-off);
+  position: relative;
+  cursor: pointer;
+  margin: 0;
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out);
+}
+.desktop-shell.wx-desktop input.setting-checkbox[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--dh-switch-thumb);
+  box-shadow: var(--dh-shadow-xs);
+  transition: transform var(--dh-dur-short) var(--dh-ease-out);
+}
+:root[data-theme="dark"] .desktop-shell.wx-desktop input.setting-checkbox[type="checkbox"]:not(:checked)::after {
+  background: var(--dh-text-primary);
+}
+.desktop-shell.wx-desktop input.setting-checkbox[type="checkbox"]:checked {
+  background: var(--dh-accent);
+}
+.desktop-shell.wx-desktop input.setting-checkbox[type="checkbox"]:checked::after {
+  transform: translateX(16px);
+}
+.desktop-shell.wx-desktop input.setting-checkbox[type="checkbox"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* =========================================================================
+   6. Bottom Status Bar (26px real-data status strip)
+   ========================================================================= */
+.desktop-shell.wx-desktop .dh-statusbar {
+  height: var(--dh-statusbar-h);
+  flex: 0 0 var(--dh-statusbar-h);
+  padding: 0 12px;
+  background: var(--dh-bg-rail);
+  border-top: 1px solid var(--dh-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--dh-text-secondary);
+  user-select: none;
+  overflow-x: auto;
+  scrollbar-width: none;
+  z-index: var(--dh-z-raised);
+}
+.desktop-shell.wx-desktop .dh-statusbar::-webkit-scrollbar {
+  display: none;
+}
+
+.dh-sb-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.dh-sb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--dh-text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+.dh-sb-btn:hover {
+  background: var(--dh-bg-hover);
+  color: var(--dh-text-primary);
+}
+.dh-sb-btn.is-warn {
+  color: var(--dh-warn);
+}
+.dh-sb-btn.is-err {
+  color: var(--dh-err);
+}
+
+.dh-sb-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--dh-text-muted);
+}
+.dh-sb-dot.ok { background: var(--dh-ok); }
+.dh-sb-dot.warn { background: var(--dh-warn); }
+.dh-sb-dot.err { background: var(--dh-err); }
+
+/* =========================================================================
+   7. Authentic Orca Full-Workspace Settings Shell (Desktop)
+      Anchored below .glass-topbar (top: 46px) so OS window chrome stays usable
+   ========================================================================= */
+.desktop-shell.wx-desktop > .inline-modal.dh-settings-overlay {
+  position: absolute;
+  top: var(--dh-topbar-h);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0;
+  background: var(--dh-bg-app);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  align-items: stretch;
+  justify-content: stretch;
+  z-index: var(--dh-z-overlay);
+}
+
+.desktop-shell.wx-desktop > .inline-modal.dh-settings-overlay .settings-modal-card.is-two-col {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--dh-bg-app);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  animation: dhFadeIn var(--dh-dur-short) var(--dh-ease-out);
+}
+
+.desktop-shell.wx-desktop .orca-set-shell {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--dh-bg-app);
+}
+
+.desktop-shell.wx-desktop .orca-set-sidebar {
+  width: var(--dh-set-nav-w);
+  flex: 0 0 var(--dh-set-nav-w);
+  min-width: var(--dh-set-nav-w);
+  background: var(--dh-bg-sidebar);
+  border-right: 1px solid var(--dh-border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  user-select: none;
+}
+
+.desktop-shell.wx-desktop .orca-set-top {
+  height: 48px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.desktop-shell.wx-desktop .orca-back-btn {
+  height: 32px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dh-text-secondary);
+  cursor: pointer;
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+.desktop-shell.wx-desktop .orca-back-btn:hover {
+  background: var(--dh-bg-hover);
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .orca-set-search-box {
+  padding: 0 12px 6px;
+  flex-shrink: 0;
+}
+
+.desktop-shell.wx-desktop .orca-set-search {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--dh-bg-surface);
+  border: 1px solid var(--dh-border);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--dh-text-muted);
+}
+.desktop-shell.wx-desktop .orca-set-search:focus-within {
+  border-color: var(--dh-focus);
+  color: var(--dh-text-primary);
+}
+.desktop-shell.wx-desktop .orca-set-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  color: var(--dh-text-primary);
+}
+.desktop-shell.wx-desktop .orca-set-search input:focus-visible {
+  outline: none;
+}
+
+.desktop-shell.wx-desktop .orca-set-nav-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.desktop-shell.wx-desktop .orca-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.desktop-shell.wx-desktop .orca-nav-group-lbl {
+  padding: 0 10px 4px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--dh-text-muted);
+}
+
+.desktop-shell.wx-desktop .settings-modal-card.is-two-col .settings-nav-item {
+  height: 32px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--dh-text-secondary);
+  transition: background-color var(--dh-dur-micro) var(--dh-ease-out), color var(--dh-dur-micro) var(--dh-ease-out);
+}
+.desktop-shell.wx-desktop .settings-modal-card.is-two-col .settings-nav-item:hover:not(:disabled) {
+  background: var(--dh-bg-hover);
+  color: var(--dh-text-primary);
+}
+.desktop-shell.wx-desktop .settings-modal-card.is-two-col .settings-nav-item.active {
+  background: var(--dh-bg-active);
+  color: var(--dh-text-primary);
+  font-weight: 600;
+  border: none;
+  box-shadow: none;
+}
+.desktop-shell.wx-desktop .orca-nav-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dh-text-muted);
+  flex-shrink: 0;
+}
+.desktop-shell.wx-desktop .settings-nav-item.active .orca-nav-ic,
+.desktop-shell.wx-desktop .settings-nav-item:hover .orca-nav-ic {
+  color: var(--dh-text-primary);
+}
+.desktop-shell.wx-desktop .orca-pro-tag {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--dh-pro-soft);
+  color: var(--dh-pro);
+}
+
+.desktop-shell.wx-desktop .orca-set-sidebar .settings-nav-footer {
+  margin-top: 0;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--dh-border);
+  flex-shrink: 0;
+}
+
+.desktop-shell.wx-desktop .orca-set-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--dh-bg-app);
+}
+
+.desktop-shell.wx-desktop .orca-set-header {
+  height: 48px;
+  flex: 0 0 48px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--dh-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.desktop-shell.wx-desktop .orca-bc {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dh-text-muted);
+  min-width: 0;
+}
+.desktop-shell.wx-desktop .orca-bc-cur {
+  color: var(--dh-text-primary);
+  font-weight: 550;
+}
+.desktop-shell.wx-desktop .orca-host-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--dh-text-muted);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--dh-bg-subtle);
+}
+
+.desktop-shell.wx-desktop .settings-modal-card.is-two-col .settings-tab-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0;
+  margin: 0;
+  scrollbar-gutter: stable;
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet {
+  width: 100%;
+  max-width: 784px;
+  margin: 0 auto;
+  padding: 24px 32px 56px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.desktop-shell.wx-desktop .orca-sec-head {
+  padding-bottom: 4px;
+}
+.desktop-shell.wx-desktop .orca-sec-title {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--dh-text-primary);
+  margin: 0;
+}
+.desktop-shell.wx-desktop .orca-sec-desc {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--dh-text-muted);
+  margin: 4px 0 0;
+  max-width: 62ch;
+}
+
+/* De-box Orca Settings sections into crisp single-boundary rounded-xl cards */
+.desktop-shell.wx-desktop .orca-set-sheet .appearance-section,
+.desktop-shell.wx-desktop .orca-set-sheet .mcp-section-box,
+.desktop-shell.wx-desktop .orca-set-sheet .relay-proxy-card {
+  background: var(--dh-bg-surface);
+  border: 1px solid var(--dh-border);
+  border-radius: 12px;
+  padding: 14px 20px;
+  box-shadow: var(--dh-shadow-xs);
+  margin: 0;
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet .appearance-title,
+.desktop-shell.wx-desktop .orca-set-sheet .mcp-section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet .appearance-sub,
+.desktop-shell.wx-desktop .orca-set-sheet .modal-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dh-text-muted);
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet > .setting-row {
+  background: var(--dh-bg-surface);
+  border: 1px solid var(--dh-border);
+  border-radius: 12px;
+  padding: 12px 20px;
+  box-shadow: var(--dh-shadow-xs);
+  min-height: 52px;
+  gap: 16px;
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet .setting-row {
+  min-height: 44px;
+  gap: 16px;
+}
+
+/* De-box nested .setting-row / .modal-check-row cards inside Orca section boxes */
+.desktop-shell.wx-desktop .orca-set-sheet .appearance-section .setting-row,
+.desktop-shell.wx-desktop .orca-set-sheet .mcp-section-box .setting-row,
+.desktop-shell.wx-desktop .orca-set-sheet .relay-proxy-card .setting-row,
+.desktop-shell.wx-desktop .orca-set-sheet .appearance-section .modal-check-row,
+.desktop-shell.wx-desktop .orca-set-sheet .mcp-section-box .modal-check-row,
+.desktop-shell.wx-desktop .orca-set-sheet .relay-proxy-card .modal-check-row {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--dh-border);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 11px 0;
+  margin: 0;
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet .appearance-section .setting-row:last-child,
+.desktop-shell.wx-desktop .orca-set-sheet .mcp-section-box .setting-row:last-child,
+.desktop-shell.wx-desktop .orca-set-sheet .relay-proxy-card .setting-row:last-child {
+  border-bottom: none;
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet .modal-check-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+  color: var(--dh-text-primary);
+  line-height: 1.45;
+  padding: 8px 0;
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet .cu-grid-row {
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet .cu-field .modal-desc {
+  margin-bottom: 5px;
+  display: block;
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet textarea.modal-input {
+  min-height: 92px;
+  padding: 8px 10px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet .mini-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 6px;
+  border: 1px solid var(--dh-border-strong);
+  background: var(--dh-bg-surface);
+  color: var(--dh-text-primary);
+  box-shadow: var(--dh-shadow-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.desktop-shell.wx-desktop .orca-set-sheet .mini-btn:hover:not(:disabled) {
+  background: var(--dh-bg-subtle);
+  border-color: var(--dh-border-strong);
+}
+.desktop-shell.wx-desktop .orca-set-sheet .mini-btn.primary {
+  background: var(--dh-accent);
+  color: var(--dh-accent-fg);
+  border-color: transparent;
+}
+.desktop-shell.wx-desktop .orca-set-sheet .mini-btn.primary:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet .setting-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--dh-text-primary);
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet .modal-input,
+.desktop-shell.wx-desktop .orca-set-sheet .setting-select {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--dh-border-strong);
+  background: var(--dh-bg-surface);
+  color: var(--dh-text-primary);
+  font-size: 13px;
+}
+
+.desktop-shell.wx-desktop .orca-set-sheet .appearance-seg {
+  background: var(--dh-bg-subtle);
+  border: 1px solid var(--dh-border);
+  border-radius: 7px;
+  padding: 2px;
+}
+.desktop-shell.wx-desktop .orca-set-sheet .appearance-seg-btn {
+  border-radius: 5px;
+  border: 1px solid transparent;
+  color: var(--dh-text-secondary);
+  font-size: 12.5px;
+  height: 28px;
+}
+.desktop-shell.wx-desktop .orca-set-sheet .appearance-seg-btn.active {
+  background: var(--dh-bg-surface);
+  border-color: var(--dh-border-strong);
+  color: var(--dh-text-primary);
+  box-shadow: var(--dh-shadow-xs);
+}
+
+/* Remove nested card borders on MCP server rows & IM channel items inside section boxes */
+.desktop-shell.wx-desktop .orca-set-sheet .mcp-section-box .ext-agent-card,
+.desktop-shell.wx-desktop .orca-set-sheet .im-channel-list .im-channel-item {
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--dh-border);
+  border-radius: 0;
+  padding: 12px 0;
+  box-shadow: none;
+}
+
+.desktop-shell.wx-desktop .orca-set-footer {
+  padding: 12px 24px;
+  border-top: 1px solid var(--dh-border);
+  background: var(--dh-bg-app);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.desktop-shell.wx-desktop .orca-set-footer-inner {
+  width: 100%;
+  max-width: 784px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.desktop-shell.wx-desktop .modal-close-x {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--dh-text-secondary);
+}
+.desktop-shell.wx-desktop .modal-close-x:hover:not(:disabled) {
+  background: var(--dh-bg-hover);
+  color: var(--dh-text-primary);
+}
+
+/* Non-settings desktop modals: crisp solid surface, no blur-on-blur */
+.desktop-shell.wx-desktop > .inline-modal:not(.dh-settings-overlay) {
+  background: var(--dh-scrim);
+  z-index: var(--dh-z-overlay);
+}
+.desktop-shell.wx-desktop > .inline-modal:not(.dh-settings-overlay) .modal-card {
+  background: var(--dh-bg-surface);
+  border: 1px solid var(--dh-border-strong);
+  border-radius: 12px;
+  box-shadow: var(--dh-shadow-pop);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* Animations (GPU-only transform/opacity, never scale(0), gated for reduced motion) */
+@keyframes dhPopIn {
+  from { opacity: 0; transform: scale(0.97) translateY(-2px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes dhFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-shell.wx-desktop *,
+  .desktop-shell.wx-desktop *::before,
+  .desktop-shell.wx-desktop *::after {
+    animation-duration: 120ms !important;
+    transition-duration: 120ms !important;
+  }
+  .desktop-shell.wx-desktop .wx-plus-menu,
+  .desktop-shell.wx-desktop > .inline-modal.dh-settings-overlay .settings-modal-card.is-two-col {
+    animation: dhFadeIn 120ms ease;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .desktop-shell.wx-desktop {
+    background: var(--dh-bg-app);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .desktop-shell.wx-desktop .wx-chat-del-btn {
+    opacity: 0.45;
+  }
+  .desktop-shell.wx-desktop .wx-chat-row:hover .wx-chat-del-btn,
+  .desktop-shell.wx-desktop .wx-chat-del-btn.always-show {
+    opacity: 1;
+  }
+}
+
+/* Responsive Breakpoints (1024px–1440px+ desktop & narrow windows) */
+@media (max-width: 1180px) {
+  .desktop-shell.wx-desktop .lg-topbar-chip {
+    padding: 0 7px;
+    font-size: 12px;
+  }
+  .desktop-shell.wx-desktop .orca-set-sidebar {
+    --dh-set-nav-w: 220px;
+  }
+  .desktop-shell.wx-desktop .orca-set-sheet {
+    padding: 20px 24px 48px;
+  }
+  .desktop-shell.wx-desktop .dh-sb-hide-sm {
+    display: none;
+  }
+}
+
+@media (max-width: 1060px) {
+  .desktop-shell.wx-desktop .glass-cmd-pill > span:first-child {
+    display: none;
+  }
+  .desktop-shell.wx-desktop .wx-detail-drawer {
+    width: 262px;
+    flex: 0 0 262px;
+  }
+}
+
+@media (max-width: 900px) {
+  .desktop-shell.wx-desktop .orca-set-shell {
+    flex-direction: column;
+  }
+  .desktop-shell.wx-desktop .orca-set-sidebar {
+    width: 100%;
+    flex: 0 0 auto;
+    min-width: 0;
+    max-height: 180px;
+    border-right: none;
+    border-bottom: 1px solid var(--dh-border);
+  }
+  .desktop-shell.wx-desktop .orca-set-nav-scroll {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 12px 10px;
+  }
+  .desktop-shell.wx-desktop .orca-nav-group {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .desktop-shell.wx-desktop .orca-nav-group-lbl {
+    display: none;
+  }
+  .desktop-shell.wx-desktop .settings-modal-card.is-two-col .settings-nav-item {
+    width: auto;
+  }
+}
+
+/* Desktop rail accents. */
+.desktop-shell.wx-desktop .lg-dock-app-tile.ai-prov {
+  overflow:hidden; border-radius:9px; border:1px solid var(--dh-border);
+  background:rgba(255,255,255,.78); box-shadow:0 2px 5px rgba(15,23,42,.08);
+}
+:root[data-theme=dark] .desktop-shell.wx-desktop .lg-dock-app-tile.ai-prov {background:rgba(255,255,255,.09)}
+.desktop-shell.wx-desktop :is(.icon-unsupported,.lg-dock-app-tile.is-unsupported) {filter:grayscale(1)}
+.desktop-shell.wx-desktop .wx-rail-btn.is-unsupported .lg-dock-app-tile.is-unsupported {opacity:.58}
+
+.desktop-shell.wx-desktop .wx-rail.wx-left-rail.lg-dock-rail {
+  width:var(--wx-rail-w); flex:0 0 var(--wx-rail-w); padding:8px 6px; gap:4px;
+}
+.desktop-shell.wx-desktop .wx-rail.wx-left-rail.lg-dock-rail.is-collapsed {
+  width:0;flex:0 0 0;padding:0;border:0;
+}
+.desktop-shell.wx-desktop .wx-left-rail :is(.wx-rail-nav,.wx-rail-footer) {gap:4px}
+.desktop-shell.wx-desktop .wx-left-rail :is(.wx-rail-btn,.wx-rail-util-btn) {width:36px;height:36px;max-width:36px;padding:0}
+.desktop-shell.wx-desktop .wx-rail-btn.is-unsupported {opacity:1}
+.desktop-shell.wx-desktop .lg-dock-app-tile.is-unsupported .icon-unsupported {opacity:1}
+
+/* The upstream 14px workspace gap is absent in the T3 shell. */
+.desktop-shell.wx-desktop .wx-seam-toggle-slot {width:0;flex-basis:0;margin:0}
+.desktop-shell.wx-desktop .wx-seam-toggle-btn {left:-8px}
+.desktop-shell.wx-desktop :is(.wx-middle-col,.wx-rail).is-collapsed {margin-right:0 !important}
+.desktop-shell.wx-desktop :is(.wx-middle-col,.orca-set-sidebar) {--wx-text-muted:var(--dh-text-secondary)}
+:root[data-theme=dark] .desktop-shell.wx-desktop .wx-middle-col :is(.wx-empty-text,.wx-plus-btn),
+:root[data-theme=dark] .desktop-shell.wx-desktop .wx-search-input::placeholder {color:#c3cad5}
+:root[data-theme=dark] .desktop-shell.wx-desktop .group-provider-tag.icon-unsupported {color:#e1e3e7}
+.desktop-shell.wx-desktop .wx-rail-btn.active::before {left:-8px}
+
+/* Preserve the normal click target and lift only the grip. */
+.desktop-shell.wx-desktop .sort-grip {cursor:grab; touch-action:pan-y; -webkit-user-select:none}
+.desktop-shell.wx-desktop .sort-grip img {-webkit-user-drag:none}
+.desktop-shell.wx-desktop .sort-grip button {cursor:pointer}
+.desktop-shell.wx-desktop .sort-grip button:disabled {cursor:default}
+.desktop-shell.wx-desktop.sort-moving, .desktop-shell.wx-desktop.sort-moving * {cursor:grabbing!important; user-select:none}
+.desktop-shell.wx-desktop .sort-source {opacity:.28}
+.desktop-shell.wx-desktop .sort-ghost, .desktop-shell.wx-desktop .sort-marker {
+  position:fixed; top:0; left:0; pointer-events:none; z-index:100; transition:none;
+}
+.desktop-shell.wx-desktop .sort-ghost {
+  background:var(--dh-bg-surface)!important; border-radius:9px;
+  box-shadow:0 5px 18px #0002,0 1px 3px #0001,inset 0 0 0 1px var(--dh-border-strong);
+}
+.desktop-shell.wx-desktop .sort-ghost::before {display:none}
+.desktop-shell.wx-desktop .sort-ghost :is(.reorder-stack,.wx-group-add-btn){visibility:hidden}
+.desktop-shell.wx-desktop .sort-marker {height:2px; border-radius:2px; background:var(--dh-brand); z-index:101}
+.desktop-shell.wx-desktop .sort-marker::before {
+  content:""; position:absolute; left:0; top:-2px; width:6px; height:6px;
+  background:var(--dh-brand); border-radius:50%;
+}
+.desktop-shell.wx-desktop .wx-group-head .section-reorder-stack {opacity:0}
+.desktop-shell.wx-desktop .wx-group-head:is(:hover,:focus-within) .section-reorder-stack {opacity:1}
+.desktop-shell.wx-desktop .wx-left-rail .wx-rail-nav {overflow-y:auto; scrollbar-width:none}
+
+/* Desktop contact list and add-account flow. */
+.desktop-shell.wx-desktop .wx-contacts-scroll-body {padding:3px 0}
+.desktop-shell.wx-desktop .wx-contacts-scroll-body .wx-group-head {
+  height:40px; gap:9px; padding:0 9px; border-radius:7px; color:var(--dh-text-primary);
+}
+.desktop-shell.wx-desktop .wx-contacts-scroll-body .wx-group-title {font-size:13px;font-weight:500;color:inherit}
+.desktop-shell.wx-desktop .wx-contacts-scroll-body .wx-group-icon-pill {width:20px;height:20px;border-radius:6px}
+.desktop-shell.wx-desktop .wx-group-logo-wrap,.desktop-shell.wx-desktop .wx-contacts-scroll-body .wx-group-logo {height:22px;width:22px}
+.desktop-shell.wx-desktop .wx-contacts-scroll-body .wx-contact-section.is-empty :is(.wx-chevron,.wx-contact-items,.wx-group-count),
+.desktop-shell.wx-desktop .wx-contact-section.is-unsupported :is(.wx-group-count,.wx-group-add-btn,.wx-chevron) {display:none}
+.desktop-shell.wx-desktop .wx-contacts-scroll-body .wx-contact-section.is-empty .wx-group-add-btn {opacity:0}
+.desktop-shell.wx-desktop .wx-contacts-scroll-body .wx-contact-section.is-empty:is(:hover,:focus-within) .wx-group-add-btn {opacity:1}
+.desktop-shell.wx-desktop .wx-contacts-scroll-body .wx-contact-section.is-unsupported .wx-group-head {color:var(--dh-text-secondary);cursor:not-allowed;background:transparent}
+.desktop-shell.wx-desktop .blocked-caption {font-size:11px;color:var(--dh-text-secondary);padding:14px 10px 5px;margin-top:10px;border-top:1px solid var(--dh-border)}
+.desktop-shell.wx-desktop .wx-plus-btn.contact-add {color:var(--dh-brand);background:var(--dh-brand-soft);border-radius:7px}
+.desktop-shell.wx-desktop .wx-plus-btn.contact-add:hover {background:var(--dh-brand);color:var(--dh-brand-fg)}
+.desktop-shell.wx-desktop .contacts-actions {width:185px;top:42px;right:10px}
+.desktop-shell.wx-desktop .contacts-actions .wx-plus-item {min-height:31px;justify-content:flex-start;gap:9px;padding:5px 10px}
+.desktop-shell.wx-desktop .contacts-actions .wx-plus-item svg {width:15px;height:15px}
+.desktop-shell.wx-desktop .contacts-actions .wx-plus-item:is(:nth-child(4),:nth-child(6)) {border-top:1px solid var(--dh-border);border-radius:0}
+.desktop-shell.wx-desktop .contact-empty-main .stage-card {background:none;border:none;box-shadow:none;gap:13px}
+.desktop-shell.wx-desktop .contact-empty-main .stage-card > svg {width:34px;height:34px;color:var(--dh-text-muted);stroke-width:1.4}
+.desktop-shell.wx-desktop .contact-empty-main .placeholder-title {font-size:16px;font-weight:600}
+.desktop-shell.wx-desktop > .inline-modal.t3-editor {background:rgba(10,15,25,.23);backdrop-filter:none;-webkit-backdrop-filter:none}
+.desktop-shell.wx-desktop > .inline-modal.t3-editor .add-sheet {
+  width:min(468px,calc(100vw - 48px));padding:0;gap:0;display:block;overflow-y:auto;max-height:calc(100vh - 48px);color:var(--dh-text-primary);
+  background:var(--dh-bg-surface); box-shadow:0 16px 65px rgba(0,0,0,.20),0 1px 5px rgba(0,0,0,.06);border-radius:15px;
+}
+.add-sheet header,.add-steps,.add-foot,.add-row,.add-current,.add-option,.add-sheet summary {display:flex; align-items:center}
+.add-sheet header, .add-foot, .add-row {justify-content:space-between}
+.add-sheet header {padding:16px 17px 7px 22px}
+.add-sheet h2 {font-size:18px;font-weight:620;line-height:1.5;margin:0}
+.add-sheet button:not(.btn),.add-sheet .add-row input,.add-sheet .add-row select {color:inherit;font:inherit;background:transparent;border:0}
+.add-sheet .add-steps {padding:0 22px 15px;gap:9px;color:var(--dh-text-muted);border-bottom:1px solid var(--dh-border)}
+.add-sheet .add-steps button {font-size:12px;cursor:pointer;padding:0;line-height:1.7}
+.add-sheet .add-steps button[aria-current] {color:var(--dh-text-primary);font-weight:550;cursor:default}
+.add-sheet .add-steps button:disabled {cursor:default}
+.add-sheet .add-steps button:not([aria-current]):enabled:hover {color:var(--dh-brand)}
+.add-grid {display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:20px 22px}
+.add-sheet .add-grid .add-option {gap:10px;font-size:13px;font-weight:500;cursor:pointer;border:1px solid var(--dh-border-strong);padding:0 13px;height:48px;border-radius:9px;background:var(--dh-bg-app)}
+.add-sheet .add-grid .add-option:hover {background:var(--dh-bg-hover);border-color:var(--dh-text-muted)}
+.add-sheet .add-option:active {background:var(--dh-bg-active)}
+.add-sheet .add-icon,.add-option>svg {width:24px;height:24px;object-fit:contain;border-radius:6px}
+.add-sheet .add-fields {padding:6px 22px 10px;font-size:13px}
+.add-sheet .add-row {width:100%;padding:0;min-height:48px;gap:14px;border-bottom:1px solid var(--dh-border)}
+.add-sheet button.add-row {cursor:pointer}
+.add-current {gap:8px}
+.add-sheet .add-row input,.add-sheet .add-row select {border:1px solid transparent;border-radius:6px;font-size:13px;text-align:right;min-width:0;padding:5px 7px;max-width:70%;width:255px;color:var(--dh-text-primary)}
+.add-sheet .add-row select {appearance:auto;cursor:pointer;width:auto}
+.add-sheet .add-row input:focus {background:var(--dh-bg-app);border-color:var(--dh-brand);outline:none}
+.add-sheet .add-row input::placeholder {color:var(--dh-text-muted)}
+.add-sheet .add-row:hover .add-current {color:var(--dh-brand)}
+.add-sheet summary {min-height:38px;line-height:1.5;gap:6px;cursor:pointer;font-size:12px;color:var(--dh-text-secondary);list-style:none}
+.add-sheet summary::-webkit-details-marker {display:none}
+.add-sheet details[open] > summary > svg {transform:rotate(90deg)}
+.add-sheet .add-foot {border-top:1px solid var(--dh-border);padding:14px 22px;gap:12px}
+.add-sheet .add-foot span {font-size:12px;color:var(--dh-text-muted)}
+.add-sheet .add-foot button {font:inherit;font-size:12px;min-height:30px}
+.add-sheet .add-foot button:disabled {opacity:.55;cursor:default}
+
+.add-sheet .add-options .modal-input {width:100%;min-width:0}
+.add-sheet .add-options .modal-desc {display:block;margin:8px 0 4px}
+.add-sheet .add-options .modal-hint {margin:5px 0}
+.add-sheet .add-options .modal-hint[hidden] {display:none}
+.add-sheet .update-error-box,.add-sheet .settings-tabs {margin:0 22px 10px}
