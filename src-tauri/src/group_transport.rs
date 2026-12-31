@@ -84,6 +84,7 @@ pub fn normalize_external_agent_input(
         kind,
         name: clean_name,
         base_url: parsed.to_string().trim_end_matches('/').to_string(),
+        api_protocol: Default::default(),
         api_key: api_key.trim().chars().take(512).collect(),
         model: clean_model,
         command: String::new(),
@@ -124,6 +125,7 @@ pub fn normalize_external_agent_input(
         kind,
         name: clean_name,
         base_url: String::new(),
+        api_protocol: Default::default(),
         api_key: String::new(),
         model: String::new(),
         command: clean_cmd.to_string(),
@@ -151,17 +153,14 @@ pub fn build_openai_models_endpoint(base_url: &str) -> Result<String, String> {
   } else {
     format!("https://{raw_url}")
   };
-  let parsed = Url::parse(&candidate).map_err(|_| "API Base URL 格式无效".to_string())?;
-  let clean = parsed.to_string().trim_end_matches('/').to_string();
-  let root = clean
-    .strip_suffix("/chat/completions")
-    .unwrap_or(&clean)
-    .trim_end_matches('/');
-  if root.ends_with("/models") {
-    Ok(root.to_string())
-  } else {
-    Ok(format!("{root}/models"))
-  }
+  let mut parsed = Url::parse(&candidate).map_err(|_| "API Base URL 格式无效".to_string())?;
+  let clean = parsed.path().trim_end_matches('/');
+  let root = clean.strip_suffix("/chat/completions")
+    .or_else(|| clean.strip_suffix("/responses")).unwrap_or(clean);
+  let path = if root.ends_with("/models") { root.to_string() } else { format!("{root}/models") };
+  parsed.set_path(&path);
+  parsed.set_fragment(None);
+  Ok(parsed.into())
 }
 
 pub async fn fetch_openai_models(base_url: &str, api_key: &str) -> Result<Vec<String>, String> {
@@ -534,7 +533,8 @@ pub async fn execute_openai_api_turn_with_history_cancellable<F>(
 where
   F: FnMut(String),
 {
-  let endpoint = build_openai_endpoint(&agent.base_url);
+  let responses = agent.api_protocol == crate::openai_responses::ApiProtocol::Responses;
+  let endpoint = if responses { crate::openai_responses::endpoint(&agent.base_url) } else { build_openai_endpoint(&agent.base_url) };
   let client = crate::platform::new_reqwest_client_builder_with_alpn(true)
     .http1_only()
     .tcp_nodelay(true)
@@ -569,6 +569,7 @@ where
     "messages": messages,
   });
 
+  let body = if responses { crate::openai_responses::request(body) } else { body };
   let body_bytes = serde_json::to_vec(&body).map_err(|e| format!("序列化 API 请求失败: {e}"))?;
   let build_req = |cli: &reqwest::Client| {
     let mut req = cli
@@ -691,6 +692,11 @@ where
     };
     let parsed: Value =
       serde_json::from_str(&raw_json).map_err(|e| format!("解析模型 JSON 失败: {e}"))?;
+    if responses {
+      let msg = crate::openai_responses::message(&parsed)?;
+      let text = msg["content"].as_str().unwrap_or("").trim().to_string();
+      return if text.is_empty() { Err("Responses 未返回有效回复文本".into()) } else { Ok(text) };
+    }
     let reply = parsed
       .get("choices")
       .and_then(|c| c.get(0))
@@ -703,6 +709,7 @@ where
     return Ok(reply);
   }
 
+  let mut response_stream = crate::openai_responses::Stream::default();
   let mut accumulated = String::new();
   let mut line_buf: Vec<u8> = Vec::new();
   let mut raw_fallback: Vec<u8> = Vec::new();
@@ -725,6 +732,12 @@ where
       Ok(Err(e)) => return Err(format!("流式读取 API 响应中断: {e}")),
       Err(_) => return Err("流式读取 API 响应空闲超时（60 秒无新输出）".to_string()),
     };
+    if responses {
+      response_stream.push(&chunk)?;
+      if !response_stream.text.is_empty() { on_progress(response_stream.text.clone()); }
+      if response_stream.completed { break; }
+      continue;
+    }
     if raw_fallback.len() < 16384 {
       let take = (16384 - raw_fallback.len()).min(chunk.len());
       raw_fallback.extend_from_slice(&chunk[..take]);
@@ -743,6 +756,10 @@ where
     }
   }
 
+  if responses {
+    response_stream.finish()?;
+    return if response_stream.text.trim().is_empty() { Err("Responses 未返回有效回复文本".into()) } else { Ok(response_stream.text.trim().into()) };
+  }
   if !line_buf.is_empty() {
     let line = String::from_utf8_lossy(&line_buf);
     if let Some(delta) = extract_openai_sse_delta(&line) {
@@ -866,7 +883,8 @@ where
   };
 
   reset_emergency_stop();
-  let endpoint = build_openai_endpoint(&agent.base_url);
+  let responses = agent.api_protocol == crate::openai_responses::ApiProtocol::Responses;
+  let endpoint = if responses { crate::openai_responses::endpoint(&agent.base_url) } else { build_openai_endpoint(&agent.base_url) };
   let mut client = crate::platform::new_reqwest_client_builder_with_alpn(true)
     .http1_only()
     .tcp_nodelay(true)
@@ -1054,6 +1072,7 @@ where
         obj.insert("tool_choice".to_string(), serde_json::json!("auto"));
       }
     }
+    let body = if responses { crate::openai_responses::request(body) } else { body };
     let body_bytes = serde_json::to_vec(&body).map_err(|e| format!("序列化请求失败: {e}"))?;
     let build_step_req = |cli: &reqwest::Client| {
       let mut req = cli
@@ -1109,12 +1128,12 @@ where
 
     let parsed: Value =
       serde_json::from_str(&raw_json).map_err(|e| format!("解析模型响应 JSON 失败: {e}"))?;
-    let msg_obj = parsed
+    let msg_obj = if responses { crate::openai_responses::message(&parsed)? } else { parsed
       .get("choices")
       .and_then(|c| c.get(0))
       .and_then(|c0| c0.get("message"))
       .cloned()
-      .ok_or_else(|| "API 响应缺少 choices[0].message".to_string())?;
+      .ok_or_else(|| "API 响应缺少 choices[0].message".to_string())? };
     let text_content = msg_obj
       .get("content")
       .and_then(|v| v.as_str())
@@ -1978,5 +1997,140 @@ mod tests {
     );
     assert_eq!(svg_out[1]["type"].as_str(), Some("text"));
     assert!(svg_out[1]["text"].as_str().unwrap().contains("<svg"));
+  }
+}
+
+#[cfg(test)]
+mod responses_http_tests {
+  use super::*;
+  use std::io::{Read, Write};
+  use std::net::TcpListener;
+  use std::sync::{Arc, Mutex};
+
+  fn mock(replies: Vec<(&'static str, String)>) -> (String, Arc<Mutex<Vec<Value>>>, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let captured = Arc::new(Mutex::new(Vec::new()));
+    let out = captured.clone();
+    let handle = std::thread::spawn(move || {
+      for (status, body) in replies {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut bytes = Vec::new();
+        let mut buf = [0; 4096];
+        let header_end = loop {
+          let n = socket.read(&mut buf).unwrap(); assert!(n > 0);
+          bytes.extend_from_slice(&buf[..n]);
+          if let Some(pos) = bytes.windows(4).position(|v| v == b"\r\n\r\n") { break pos + 4; }
+        };
+        let header = String::from_utf8_lossy(&bytes[..header_end]).to_string();
+        let length: usize = header.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap())).unwrap();
+        while bytes.len() < header_end + length { let n = socket.read(&mut buf).unwrap(); assert!(n > 0); bytes.extend_from_slice(&buf[..n]); }
+        let mut request: Value = serde_json::from_slice(&bytes[header_end..header_end+length]).unwrap();
+        request["_http_path"] = serde_json::json!(header.lines().next().unwrap().split_whitespace().nth(1).unwrap());
+        out.lock().unwrap().push(request);
+        let content_type = if body.starts_with("data:") { "text/event-stream" } else { "application/json" };
+        write!(socket, "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+        for part in body.as_bytes().chunks(3) { socket.write_all(part).unwrap(); }
+      }
+    });
+    (base, captured, handle)
+  }
+  fn agent(base: &str, protocol: crate::openai_responses::ApiProtocol) -> ExternalAgentRecord {
+    let mut record = normalize_external_agent_input(None, ExternalAgentKind::OpenaiApi,"Synthetic",base,"fake-local-key","synthetic","",vec![],None,"",false,false,None,None).unwrap();
+    record.api_protocol = protocol; record
+  }
+  fn response(text: &str) -> Value { serde_json::json!({"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":text}]}]}) }
+
+  #[tokio::test]
+  async fn text_json_sse_400_and_chat_regression() {
+    use crate::openai_responses::ApiProtocol::*;
+    for protocol in [Responses, ChatCompletions] {
+      for streaming in [false,true] {
+        let body = if protocol == Responses {
+          if streaming { format!("data: {{\"type\":\"response.output_text.delta\",\"delta\":\"你好\"}}\n\ndata: {}\n\n", serde_json::json!({"type":"response.completed","response":response("你好")})) } else { response("你好").to_string() }
+        } else if streaming { "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"}}]}\n\ndata: [DONE]\n\n".into() } else { serde_json::json!({"choices":[{"message":{"content":"你好"}}]}).to_string() };
+        let (base, captured, server) = mock(vec![("200 OK", body)]);
+        let output = execute_openai_api_turn(&agent(&base,protocol), "rules", "hello", |_| {}).await.unwrap();
+        assert_eq!(output,"你好"); server.join().unwrap();
+        let captured = captured.lock().unwrap();
+        assert_eq!(captured[0]["_http_path"], if protocol == Responses {"/v1/responses"} else {"/v1/chat/completions"});
+        assert_eq!(captured[0].get("input").is_some(), protocol == Responses);
+        assert_eq!(captured[0].get("messages").is_some(), protocol == ChatCompletions);
+      }
+    }
+    let (base, captured, server) = mock(vec![("400 Bad Request", "{\"error\":{\"message\":\"synthetic bad request\"}}".into())]);
+    let error = execute_openai_api_turn(&agent(&base,Responses), "", "hello", |_| {}).await.unwrap_err();
+    assert_eq!(error,"HTTP 400: synthetic bad request"); server.join().unwrap();
+    assert_eq!(captured.lock().unwrap().len(),1);
+  }
+
+  #[tokio::test]
+  async fn cancellation_while_waiting_for_headers() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (tx,rx) = tokio::sync::watch::channel(0);
+    let record = agent(&base, crate::openai_responses::ApiProtocol::Responses);
+    let work = execute_openai_api_turn_with_attachments_cancellable(&record,"","hello",&[],Some(rx), |_| {});
+    let cancel = async { let (_socket, _) = listener.accept().await.unwrap(); tokio::time::sleep(Duration::from_millis(30)).await; tx.send(1).unwrap(); };
+    let (result, _) = tokio::join!(work,cancel);
+    assert_eq!(result.unwrap_err(),"已手动停止接力");
+  }
+
+  #[tokio::test]
+  async fn cancellation_during_sse_and_truncated_stream() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (tx,rx) = tokio::sync::watch::channel(0);
+    let record = agent(&base, crate::openai_responses::ApiProtocol::Responses);
+    let work = execute_openai_api_turn_with_attachments_cancellable(&record,"","hello",&[],Some(rx), |_| {});
+    let cancel = async {
+      let (mut socket, _) = listener.accept().await.unwrap();
+      let mut buffer = [0u8;4096]; socket.read(&mut buffer).await.unwrap();
+      socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").await.unwrap();
+      tokio::time::sleep(Duration::from_millis(30)).await; tx.send(1).unwrap();
+      tokio::time::sleep(Duration::from_millis(30)).await;
+    };
+    let (result, _) = tokio::join!(work,cancel);
+    assert_eq!(result.unwrap_err(),"已手动停止接力");
+    let (base,_,server) = mock(vec![("200 OK", "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n".into())]);
+    assert!(execute_openai_api_turn(&agent(&base,crate::openai_responses::ApiProtocol::Responses),"","hello", |_| {}).await.unwrap_err().contains("response.completed"));
+    server.join().unwrap();
+  }
+
+  #[cfg(desktop)]
+  #[tokio::test]
+  async fn multi_tool_real_execution_loop_and_no_replay_after_http_error() {
+    use crate::openai_responses::ApiProtocol::Responses;
+    for fail_second in [false,true] {
+      let first = serde_json::json!({"status":"completed","output":[
+        {"type":"reasoning","id":"rs1","encrypted_content":"synthetic","summary":[]},
+        {"type":"function_call","call_id":"a","name":"diehao_get_task","arguments":"{\"task_id\":\"a\"}"},
+        {"type":"function_call","call_id":"b","name":"diehao_get_task","arguments":"{\"task_id\":\"b\"}"}
+      ]});
+      let next = if fail_second { ("400 Bad Request", "{\"error\":{\"message\":\"stop\"}}".to_string()) } else { ("200 OK", response("both complete").to_string()) };
+      let mut replies = vec![("200 OK", first.to_string())];
+      if !fail_second {
+        replies.push(("200 OK", serde_json::json!({"status":"completed","output":[{"type":"function_call","call_id":"c","name":"diehao_get_task","arguments":"{}"}]}).to_string()));
+      }
+      replies.push(next);
+      let (base, captured, server) = mock(replies);
+      let executed = Arc::new(Mutex::new(Vec::new())); let log = executed.clone();
+      let executor: ExtraToolExecutor = Box::new(move |_,args| { log.lock().unwrap().push(args.clone()); Box::pin(async move { Ok(format!("result:{}",args["task_id"])) }) });
+      let result = execute_openai_computer_use_loop_with_extra_tools(&agent(&base,Responses),"rules","hello",&[],&ComputerUseSettings::default(),&[],false,&[serde_json::json!({"type":"function","function":{"name":"diehao_get_task","parameters":{"type":"object"}}})],None,Some(executor),|_,_,_,_| {}, |_| Box::pin(async { panic!("approval must not run") })).await;
+      if fail_second { assert!(result.unwrap_err().contains("HTTP 400")); } else { assert_eq!(result.unwrap(),"both complete"); }
+      server.join().unwrap(); assert_eq!(executed.lock().unwrap().len(), if fail_second {2} else {3});
+      let requests = captured.lock().unwrap(); assert_eq!(requests.len(), if fail_second {2} else {3});
+      let input = requests[1]["input"].as_array().unwrap();
+      assert_eq!(input[2], first["output"][0]);
+      assert_eq!(input[5]["type"],"function_call_output"); assert_eq!(input[5]["call_id"],"a");
+      assert_eq!(input[6]["call_id"],"b");
+      assert_eq!(requests[0]["tools"][0]["name"],"diehao_get_task");
+      if !fail_second {
+        assert_eq!(requests[2]["input"][2], first["output"][0]);
+        assert_eq!(requests[2]["input"][8]["call_id"], "c");
+      }
+    }
   }
 }

@@ -1378,6 +1378,8 @@ pub struct ExternalAgentRecord {
   #[serde(default)]
   pub base_url: String,
   #[serde(default)]
+  pub api_protocol: crate::openai_responses::ApiProtocol,
+  #[serde(default)]
   pub api_key: String,
   #[serde(default)]
   pub model: String,
@@ -3194,6 +3196,7 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         kind,
         name: ext_name,
         base_url,
+        api_protocol: ext_obj.get("apiProtocol").or_else(|| ext_obj.get("api_protocol")).and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
         api_key,
         model,
         command,
@@ -4971,5 +4974,25 @@ mod tests {
       migrated_off.settings.telemetry_consent_version,
       CURRENT_TELEMETRY_CONSENT_VERSION
     );
+  }
+}
+
+#[cfg(test)]
+mod responses_config_tests {
+  use super::*;
+  #[test]
+  fn responses_protocol_survives_migration_and_old_config_defaults() {
+    for protocol in [None, Some("responses")] {
+      let mut ext = serde_json::json!({"id":"00000000-0000-4000-8000-000000000149","kind":"openai_api","name":"Synthetic","baseUrl":"http://127.0.0.1:14900/v1","apiKey":"fake-local-key","model":"synthetic"});
+      if let Some(value) = protocol { ext["apiProtocol"] = serde_json::json!(value); }
+      let val = serde_json::json!({"version":STORE_VERSION,"accounts":[],"externalAgents":[ext],"settings":{}});
+      let (store, _) = migrate_from_value(val).unwrap();
+      assert_eq!(store.external_agents.len(), 1);
+      let expected = if protocol.is_some() { crate::openai_responses::ApiProtocol::Responses } else { crate::openai_responses::ApiProtocol::ChatCompletions };
+      assert_eq!(store.external_agents[0].api_protocol,expected);
+      let saved = serde_json::to_value(&store).unwrap();
+      let (loaded,_) = migrate_from_value(saved).unwrap();
+      assert_eq!(loaded.external_agents[0].api_protocol,expected);
+    }
   }
 }

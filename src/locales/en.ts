@@ -1,4 +1,6 @@
 export const english: Record<string, string> = {
+  "API 协议": "API protocol",
+  "仅在服务支持时选择 Responses。Base URL 填写根路径（如 https://api.openai.com/v1），无需追加接口路径。": "Choose Responses only when supported. Enter the base URL (e.g. https://api.openai.com/v1), without an endpoint suffix.",
   "界面语言": "Language",
   "跟随系统": "System default",
   "纽约": "New York",

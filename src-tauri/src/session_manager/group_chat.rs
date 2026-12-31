@@ -1161,6 +1161,7 @@ impl SessionManager {
     supports_vision: Option<bool>,
     enable_computer_use: Option<bool>,
     avatar_url: Option<String>,
+    api_protocol: Option<crate::openai_responses::ApiProtocol>,
   ) -> Result<ManagerSnapshot, String> {
     let mut locked = self.inner.lock().await;
     let existing_pos = id
@@ -1185,6 +1186,8 @@ impl SessionManager {
       avatar_url.as_deref(),
       created_at,
     )?;
+
+    record.api_protocol = api_protocol.unwrap_or_else(|| existing_pos.map(|pos| locked.store.external_agents[pos].api_protocol).unwrap_or_default());
 
     let local_dev_id = locked.store.settings.webdav.ensure_device_id();
     let existing_remote = existing_pos.and_then(|pos| {

@@ -6,6 +6,7 @@ mod doc_extract;
 mod extensions;
 mod group_orchestrator;
 mod group_transport;
+mod openai_responses;
 mod hot_update;
 #[cfg(desktop)]
 mod im_channel;
@@ -3675,6 +3676,7 @@ async fn upsert_external_agent(
   supports_vision: Option<bool>,
   enable_computer_use: Option<bool>,
   avatar_url: Option<String>,
+  api_protocol: Option<crate::openai_responses::ApiProtocol>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以管理 API / CLI 成员".to_string());
@@ -3694,6 +3696,7 @@ async fn upsert_external_agent(
       supports_vision,
       enable_computer_use,
       avatar_url,
+      api_protocol,
     )
     .await?;
   mgr.push_local_host_presence(&app).await;

@@ -677,6 +677,7 @@ export interface GroupThreadBinding {
 export type ExternalAgentKind = "openai_api" | "local_cli";
 
 export interface ExternalAgentRecord {
+  apiProtocol?: "chat_completions" | "responses";
   id: string;
   kind: ExternalAgentKind;
   name: string;

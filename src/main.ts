@@ -754,6 +754,7 @@ type ModalMode =
       kind: "brain";
       nameDraft: string;
       baseUrlDraft: string;
+      apiProtocolDraft: "chat_completions" | "responses";
       apiKeyDraft: string;
       modelDraft: string;
       providerPresetDraft: string;
@@ -771,6 +772,7 @@ type ModalMode =
       formKind: ExternalAgentKind;
       nameDraft: string;
       baseUrlDraft: string;
+      apiProtocolDraft: "chat_completions" | "responses";
       apiKeyDraft: string;
       modelDraft: string;
       commandDraft: string;
@@ -15866,6 +15868,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <input id="brain-name-input" class="modal-input" maxlength="40" placeholder="${tHtml("例如：内置大脑")}" value="${escapeHtml(bModal.nameDraft)}" ${saving ? "disabled" : ""} />
       </div>
       <div class="setting-field">
+          <label class="modal-desc" for="brain-protocol-select">${tHtml("API 协议")}</label>
+          <select id="brain-protocol-select" class="modal-input" ${saving ? "disabled" : ""}>
+            <option value="chat_completions" ${bModal.apiProtocolDraft === "chat_completions" ? "selected" : ""}>Chat Completions</option>
+            <option value="responses" ${bModal.apiProtocolDraft === "responses" ? "selected" : ""}>Responses</option>
+          </select>
+          <div class="modal-desc">${tHtml("仅在服务支持时选择 Responses。Base URL 填写根路径（如 https://api.openai.com/v1），无需追加接口路径。")}</div>
+      </div>
+      <div class="setting-field">
         <label class="modal-desc" for="brain-url-input">Base URL</label>
         <input id="brain-url-input" class="modal-input" maxlength="260" placeholder="${tHtml("例如 http://127.0.0.1:3425/v1 或 https://api.openai.com/v1")}" value="${escapeHtml(bModal.baseUrlDraft)}" ${saving ? "disabled" : ""} />
       </div>
@@ -16021,6 +16031,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const fieldsHtml =
       eModal.formKind === "openai_api"
         ? `
+          <label class="modal-desc" for="ext-agent-protocol-select">${tHtml("API 协议")}</label>
+          <select id="ext-agent-protocol-select" class="modal-input" ${saving ? "disabled" : ""}>
+            <option value="chat_completions" ${eModal.apiProtocolDraft === "chat_completions" ? "selected" : ""}>Chat Completions</option>
+            <option value="responses" ${eModal.apiProtocolDraft === "responses" ? "selected" : ""}>Responses</option>
+          </select>
+          <div class="modal-desc">${tHtml("仅在服务支持时选择 Responses。Base URL 填写根路径（如 https://api.openai.com/v1），无需追加接口路径。")}</div>
           <input id="ext-agent-url-input" class="modal-input" maxlength="260" placeholder="${tHtml("Base URL（例如 https://api.deepseek.com/v1 或 http://127.0.0.1:11434/v1）")}" value="${escapeHtml(eModal.baseUrlDraft)}" ${saving ? "disabled" : ""} />
           <input id="ext-agent-key-input" class="modal-input" maxlength="512" type="password" placeholder="${tHtml("API Key（本机 Ollama 可留空）")}" value="${escapeHtml(eModal.apiKeyDraft)}" ${saving ? "disabled" : ""} />
           <div class="ext-model-row">
@@ -20756,6 +20772,7 @@ async function openBrainModal(): Promise<void> {
     kind: "brain",
     nameDraft: brain?.name ?? (isDesktop ? t("内置大脑") : t("本机内置大脑")),
     baseUrlDraft: brain?.baseUrl ?? "",
+    apiProtocolDraft: brain?.apiProtocol ?? "chat_completions",
     apiKeyDraft: brain?.apiKey ?? "",
     modelDraft: brain?.model ?? "",
     providerPresetDraft: brain?.providerPreset ?? "",
@@ -20774,6 +20791,7 @@ async function openExternalAgentsModal(editAgent?: ExternalAgentRecord): Promise
     formKind: editAgent?.kind ?? "openai_api",
     nameDraft: editAgent?.name ?? "",
     baseUrlDraft: editAgent?.baseUrl ?? "",
+    apiProtocolDraft: editAgent?.apiProtocol ?? "chat_completions",
     apiKeyDraft: editAgent?.apiKey ?? "",
     modelDraft: editAgent?.model ?? "",
     commandDraft: editAgent?.command ?? "",
@@ -34082,6 +34100,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (found) {
       modal.nameDraft = found.name;
       modal.baseUrlDraft = found.baseUrl;
+      modal.apiProtocolDraft = found.apiProtocol ?? "chat_completions";
       modal.apiKeyDraft = found.apiKey;
       modal.modelDraft = found.model;
       modal.providerPresetDraft = found.providerPreset ?? "";
@@ -34089,6 +34108,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     } else {
       modal.nameDraft = t("本机内置大脑");
       modal.baseUrlDraft = "";
+      modal.apiProtocolDraft = "chat_completions";
       modal.apiKeyDraft = "";
       modal.modelDraft = "";
       modal.providerPresetDraft = "";
@@ -34098,6 +34118,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.error = undefined;
     rerenderPreservingScroll();
   });
+
+  for (const [id, kind] of [["brain", "brain"], ["ext-agent", "external-agents"]] as const) {
+    document.querySelector<HTMLSelectElement>(`#${id}-protocol-select`)?.addEventListener("change", (ev) => {
+      if (modal.kind === kind) modal.apiProtocolDraft = (ev.target as HTMLSelectElement).value === "responses" ? "responses" : "chat_completions";
+    });
+  }
 
   document
     .querySelectorAll<HTMLInputElement>(
@@ -34195,6 +34221,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           id: targetBrainId,
           kind: "openai_api",
           name: cur.nameDraft.trim() || (isDesktop ? t("内置大脑") : t("本机内置大脑")),
+          apiProtocol: cur.apiProtocolDraft,
           baseUrl: cur.baseUrlDraft.trim(),
           apiKey: cur.apiKeyDraft.trim(),
           model: cur.modelDraft.trim(),
@@ -34880,6 +34907,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       modal.formKind = ext.kind;
       modal.nameDraft = ext.name;
       modal.baseUrlDraft = ext.baseUrl;
+      modal.apiProtocolDraft = ext.apiProtocol ?? "chat_completions";
       modal.apiKeyDraft = ext.apiKey;
       modal.modelDraft = ext.model;
       modal.commandDraft = ext.command;
@@ -34910,6 +34938,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           currentModal.editingId = null;
           currentModal.nameDraft = "";
           currentModal.baseUrlDraft = "";
+          currentModal.apiProtocolDraft = "chat_completions";
           currentModal.apiKeyDraft = "";
           currentModal.modelDraft = "";
           currentModal.commandDraft = "";
@@ -34928,6 +34957,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.editingId = null;
     modal.nameDraft = "";
     modal.baseUrlDraft = "";
+    modal.apiProtocolDraft = "chat_completions";
     modal.apiKeyDraft = "";
     modal.modelDraft = "";
     modal.commandDraft = "";
@@ -34998,6 +35028,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         id: currentModal.editingId,
         kind: currentModal.formKind,
         name: currentModal.nameDraft.trim(),
+        apiProtocol: currentModal.apiProtocolDraft,
         baseUrl: currentModal.baseUrlDraft.trim(),
         apiKey: currentModal.apiKeyDraft.trim(),
         model: currentModal.modelDraft.trim(),
@@ -35013,6 +35044,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         currentModal.editingId = null;
         currentModal.nameDraft = "";
         currentModal.baseUrlDraft = "";
+        currentModal.apiProtocolDraft = "chat_completions";
         currentModal.apiKeyDraft = "";
         currentModal.modelDraft = "";
         currentModal.commandDraft = "";
@@ -35665,6 +35697,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
                   id: builtinBrain.id,
                   kind: builtinBrain.kind,
                   name: builtinBrain.name,
+                  apiProtocol: builtinBrain.apiProtocol ?? "chat_completions",
                   baseUrl: builtinBrain.baseUrl,
                   apiKey: builtinBrain.apiKey,
                   model: builtinBrain.model,

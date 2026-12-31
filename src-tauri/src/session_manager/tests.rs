@@ -649,6 +649,7 @@
         Some(false),
         Some(false),
         None,
+        None,
       )
       .await
       .expect("create api agent");
@@ -665,6 +666,7 @@
         String::new(),
         "claude".to_string(),
         vec!["-p".to_string()],
+        None,
         None,
         None,
         None,

@@ -1,0 +1,36 @@
+name: OpenAI protocol regression
+
+on:
+  push:
+    branches: [feat/openai-responses]
+  pull_request:
+    paths:
+      - 'src-tauri/**'
+      - 'src/**'
+      - 'package*.json'
+      - '.github/workflows/openai-responses.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openai-protocol-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  protocol-regression:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run build
+      - run: cargo check --manifest-path src-tauri/Cargo.toml
+      - run: cargo test --manifest-path src-tauri/Cargo.toml responses --lib
+      - run: cargo test --manifest-path src-tauri/Cargo.toml group_transport::tests --lib

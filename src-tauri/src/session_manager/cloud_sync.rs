@@ -1237,6 +1237,7 @@ impl SessionManager {
             } else {
               ext.base_url.trim().to_string()
             },
+            api_protocol: ext.api_protocol,
             api_key: String::new(),
             model: ext.model.trim().chars().take(120).collect(),
             command: String::new(),
@@ -1274,6 +1275,7 @@ impl SessionManager {
           ) else {
             continue;
           };
+          norm.api_protocol = ext.api_protocol;
           if ext.kind == ExternalAgentKind::OpenaiApi
             && !crate::protocol_client::is_safe_public_url(&norm.base_url, true)
           {
