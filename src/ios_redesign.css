@@ -1,0 +1,6953 @@
+/* ============================================================================
+   Optional iOS HIG visual layer
+   Strictly scoped under :root[data-platform="ios"] so Android/Desktop are untouched.
+   Injected only when the opt-in iOS HIG skin is enabled.
+   ============================================================================ */
+
+:root[data-platform="ios"] {
+  --ios-tint: var(--primary, #007AFF);
+  --ios-tint-soft: color-mix(in srgb, var(--ios-tint) 13%, transparent);
+  --ios-bg-grouped: #F2F2F7;
+  --ios-bg-base: #FFFFFF;
+  --ios-bg-elevated: #FFFFFF;
+  --ios-bg-secondary: #F2F2F7;
+  --ios-bg-fill-tertiary: rgba(118, 118, 128, 0.12);
+  --ios-bg-fill-quaternary: rgba(116, 116, 128, 0.08);
+  --ios-label-primary: #000000;
+  --ios-label-secondary: rgba(60, 60, 67, 0.6);
+  --ios-label-tertiary: rgba(60, 60, 67, 0.36);
+  --ios-separator: rgba(60, 60, 67, 0.18);
+  --ios-nav-glass: rgba(249, 249, 251, 0.86);
+  --ios-tab-glass-bg: rgba(255, 255, 255, 0.86);
+  --ios-tab-glass-border: rgba(255, 255, 255, 0.9);
+  --ios-tab-glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.10), 0 2px 6px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --ios-green: #34C759;
+  --ios-orange: #FF9500;
+  --ios-red: #FF3B30;
+  --ios-indigo: #5856D6;
+  --ios-teal: #0D9488;
+  --ios-bubble-in: #E9E9EB;
+  --ios-bubble-in-text: #000000;
+  --ios-sheet-backdrop: rgba(0, 0, 0, 0.36);
+  --ios-pushed-scrim: rgba(0, 0, 0, 0.22);
+  --ios-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ios-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ios-drag-floating-bg: rgba(255, 255, 255, 0.96);
+  --ios-drag-floating-shadow: 0 14px 32px rgba(0, 0, 0, 0.15), 0 3px 10px rgba(0, 0, 0, 0.08), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  --ios-drag-slot-bg: rgba(118, 118, 128, 0.06);
+  --ios-font-scale: 1;
+  --ios-row-py: 11px;
+  /* Use explicit SF Pro + PingFang SC without leading -apple-system/system-ui
+   * so iOS 26 WKWebView never routes Han codepoints to LastResort before CSS fallback. */
+  --ios-font-sans: "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
+  --ios-font-mono: "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", "Hiragino Sans GB", monospace;
+
+  /* Align shared vars inside iOS */
+  --primary: #007AFF;
+  --stage-bg: #F2F2F7;
+  --text-main: #000000;
+  --text-sub: rgba(60, 60, 67, 0.6);
+  --text-muted: rgba(60, 60, 67, 0.36);
+}
+
+:root[data-platform="ios"][data-theme="dark"] {
+  --ios-bg-grouped: #000000;
+  --ios-bg-base: #000000;
+  --ios-bg-elevated: #1C1C1E;
+  --ios-bg-secondary: #2C2C2E;
+  --ios-bg-fill-tertiary: rgba(118, 118, 128, 0.24);
+  --ios-bg-fill-quaternary: rgba(118, 118, 128, 0.18);
+  --ios-label-primary: #FFFFFF;
+  --ios-label-secondary: rgba(235, 235, 245, 0.62);
+  --ios-label-tertiary: rgba(235, 235, 245, 0.36);
+  --ios-separator: rgba(84, 84, 88, 0.56);
+  --ios-nav-glass: rgba(22, 22, 24, 0.84);
+  --ios-tab-glass-bg: rgba(34, 34, 38, 0.84);
+  --ios-tab-glass-border: rgba(255, 255, 255, 0.14);
+  --ios-tab-glass-shadow: 0 12px 34px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --ios-bubble-in: #262629;
+  --ios-bubble-in-text: #FFFFFF;
+  --ios-sheet-backdrop: rgba(0, 0, 0, 0.58);
+  --ios-pushed-scrim: rgba(0, 0, 0, 0.42);
+  --ios-drag-floating-bg: rgba(46, 46, 50, 0.96);
+  --ios-drag-floating-shadow: 0 18px 42px rgba(0, 0, 0, 0.62), 0 4px 12px rgba(0, 0, 0, 0.38), 0 0 0 0.5px rgba(255, 255, 255, 0.14);
+  --ios-drag-slot-bg: rgba(255, 255, 255, 0.035);
+
+  --stage-bg: #000000;
+  --text-main: #FFFFFF;
+  --text-sub: rgba(235, 235, 245, 0.62);
+  --text-muted: rgba(235, 235, 245, 0.36);
+}
+
+:root[data-platform="ios"][data-density="compact"] {
+  --ios-row-py: 8px;
+}
+
+/* Base Canvas: clean Apple HIG Grouped, zero blobs, zero grey scrollbars */
+:root[data-platform="ios"],
+:root[data-platform="ios"] body,
+:root[data-platform="ios"] #app {
+  background: var(--ios-bg-grouped) !important;
+  color: var(--ios-label-primary);
+  font-family: var(--ios-font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+:root[data-platform="ios"] button,
+:root[data-platform="ios"] input,
+:root[data-platform="ios"] textarea,
+:root[data-platform="ios"] select {
+  font-family: var(--ios-font-sans);
+}
+
+:root[data-platform="ios"] code,
+:root[data-platform="ios"] pre,
+:root[data-platform="ios"] .compact-cookie-textarea {
+  font-family: var(--ios-font-mono);
+}
+
+:root[data-platform="ios"] *,
+:root[data-platform="ios"] *::before,
+:root[data-platform="ios"] *::after {
+  box-sizing: border-box;
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root[data-platform="ios"] *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+:root[data-platform="ios"] .wx-mobile {
+  background: var(--ios-bg-grouped) !important;
+  --wx-mob-bg: var(--ios-bg-grouped);
+  --wx-mob-bar: transparent;
+  --wx-mob-surface: var(--ios-bg-elevated);
+  --wx-mob-hover: var(--ios-bg-fill-quaternary);
+  --wx-mob-active: var(--ios-bg-fill-tertiary);
+  --wx-mob-divider: var(--ios-separator);
+  --wx-mob-search-bg: var(--ios-bg-fill-tertiary);
+  --wx-mob-text: var(--ios-label-primary);
+  --wx-mob-sub: var(--ios-label-secondary);
+  --wx-mob-muted: var(--ios-label-tertiary);
+  --wx-mob-accent: var(--ios-tint);
+  --wx-mob-bubble-in: var(--ios-bubble-in);
+  --wx-mob-bubble-ai: var(--ios-bubble-in);
+  --wx-mob-bubble-user: var(--ios-tint);
+  --wx-mob-bubble-user-text: #FFFFFF;
+  color: var(--ios-label-primary);
+  font-family: var(--ios-font-sans);
+}
+
+:root[data-platform="ios"] .wx-mobile.is-ios-messages-tab {
+  background: var(--ios-bg-base) !important;
+}
+
+:root[data-platform="ios"] .lg-blobs-mobile,
+:root[data-platform="ios"] .sponsor-banner-mobile-wrap,
+:root[data-platform="ios"] .m-mine-sponsor-zone,
+:root[data-platform="ios"] .inline-proxy-sponsor-tabs,
+:root[data-platform="ios"] .inline-proxy-sponsor {
+  display: none !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .mobile-im-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+:root[data-platform="ios"] .wx-mobile .mobile-im-scroll,
+:root[data-platform="ios"] .ios-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+
+:root[data-platform="ios"] .ios-pushed-page .ios-scroll,
+:root[data-platform="ios"] .ios-pushed-page .mobile-im-scroll {
+  padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+/* Focus-visible hygiene */
+:root[data-platform="ios"] button:focus-visible,
+:root[data-platform="ios"] input:focus-visible,
+:root[data-platform="ios"] textarea:focus-visible,
+:root[data-platform="ios"] select:focus-visible {
+  outline: 2px solid var(--ios-tint);
+  outline-offset: 2px;
+}
+
+/* Tabular numeric alignment */
+:root[data-platform="ios"] .tnum,
+:root[data-platform="ios"] .msg-time,
+:root[data-platform="ios"] .wx-chat-time,
+:root[data-platform="ios"] .ios-badge-pill,
+:root[data-platform="ios"] .ios-metric-val,
+:root[data-platform="ios"] .ios-row-detail,
+:root[data-platform="ios"] .ios-lat-pill {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sticky Native Navigation Bar */
+:root[data-platform="ios"] .ios-navbar {
+  position: relative;
+  z-index: 30;
+  min-height: 46px;
+  padding: 4px 14px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: transparent;
+  border-bottom: 0.5px solid transparent;
+  flex-shrink: 0;
+  transition: background 180ms ease, border-color 180ms ease;
+}
+
+:root[data-platform="ios"] .ios-navbar.scrolled,
+:root[data-platform="ios"] .ios-navbar.inline-fixed {
+  background: var(--ios-nav-glass);
+  backdrop-filter: blur(var(--glass-blur, 24px)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 24px)) saturate(180%);
+  border-bottom-color: var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-navbar-left,
+:root[data-platform="ios"] .ios-navbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 64px;
+  flex: 0 0 auto;
+  z-index: 2;
+}
+
+:root[data-platform="ios"] .ios-navbar-left .ios-nav-btn span {
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-navbar-right {
+  justify-content: flex-end;
+}
+
+:root[data-platform="ios"] .ios-navbar-title {
+  position: absolute;
+  left: 102px;
+  right: 102px;
+  text-align: center;
+  font-size: calc(17px * min(var(--ios-font-scale), 1.18));
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ios-label-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 180ms ease, transform 180ms ease;
+  pointer-events: none;
+}
+
+:root[data-platform="ios"] .ios-navbar.scrolled .ios-navbar-title,
+:root[data-platform="ios"] .ios-navbar.inline-fixed .ios-navbar-title {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+:root[data-platform="ios"] .ios-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 6px;
+  margin: -5px -4px;
+  border: none;
+  background: transparent;
+  color: var(--ios-tint);
+  font: 400 calc(16px * min(var(--ios-font-scale), 1.15))/1 var(--ios-font-sans);
+  cursor: pointer;
+  border-radius: 12px;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+:root[data-platform="ios"] .ios-nav-btn:active {
+  opacity: 0.45;
+  transform: scale(0.96);
+}
+
+:root[data-platform="ios"] .ios-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+:root[data-platform="ios"] .ios-nav-btn.bold {
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .ios-nav-btn.danger {
+  color: var(--ios-red);
+}
+
+:root[data-platform="ios"] .ios-nav-btn.icon-circle {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-tint);
+  position: relative;
+}
+
+:root[data-platform="ios"] .ios-nav-btn.icon-circle::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+:root[data-platform="ios"] .ios-nav-btn.icon-circle.filter-active {
+  background: var(--ios-tint);
+  color: #FFFFFF;
+}
+
+:root[data-platform="ios"] .ios-nav-btn svg {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+}
+
+/* Large Title */
+:root[data-platform="ios"] .ios-large-title-wrap {
+  padding: 2px 18px 10px;
+}
+
+:root[data-platform="ios"] .ios-large-title {
+  margin: 0;
+  font-size: calc(32px * min(var(--ios-font-scale), 1.18));
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.14;
+  color: var(--ios-label-primary);
+}
+
+/* Search Field */
+:root[data-platform="ios"] .ios-search-wrap {
+  padding: 0 16px 10px;
+}
+
+:root[data-platform="ios"] .ios-search-box {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 11px;
+  border-radius: 11px;
+  background: var(--ios-bg-fill-tertiary);
+}
+
+:root[data-platform="ios"] .ios-search-box svg {
+  width: 16px;
+  height: 16px;
+  color: var(--ios-label-secondary);
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-search-box input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font: 400 calc(15.5px * var(--ios-font-scale))/1.3 var(--ios-font-sans);
+  outline: none;
+  padding: 6px 0;
+}
+
+:root[data-platform="ios"] .ios-search-box input::placeholder {
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-search-clear[hidden] {
+  display: none !important;
+}
+
+:root[data-platform="ios"] .ios-search-clear {
+  border: none;
+  background: var(--ios-label-tertiary);
+  color: #FFFFFF;
+  width: 19px;
+  height: 19px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+/* Fixed Bucket Chips & Active Filter Bar */
+:root[data-platform="ios"] .ios-msg-bucket-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 16px 10px;
+  flex-wrap: nowrap;
+}
+
+:root[data-platform="ios"] .ios-chip {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-primary);
+  font: 500 calc(13.5px * min(var(--ios-font-scale), 1.15))/1 var(--ios-font-sans);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  touch-action: manipulation;
+  transition: background-color 160ms ease, color 160ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-platform="ios"] .ios-chip:active {
+  transform: scale(0.96);
+}
+
+:root[data-platform="ios"] .ios-chip.active {
+  background: var(--ios-tint);
+  color: #FFFFFF;
+}
+
+:root[data-platform="ios"] .ios-active-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 16px 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--ios-tint-soft);
+  color: var(--ios-tint);
+  font-size: calc(13px * min(var(--ios-font-scale), 1.12));
+  font-weight: 500;
+}
+
+:root[data-platform="ios"] .ios-active-filter-clear {
+  border: none;
+  background: none;
+  color: var(--ios-tint);
+  font: 600 calc(13px * min(var(--ios-font-scale), 1.12))/1 var(--ios-font-sans);
+  padding: 6px 4px;
+  min-height: 32px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* Shared-IP Alert Banner */
+:root[data-platform="ios"] .ios-alert-banner {
+  margin: 0 16px 10px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  background: rgba(255, 149, 0, 0.13);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  border: none;
+  width: calc(100% - 32px);
+  text-align: left;
+  color: var(--ios-label-primary);
+  font-family: var(--ios-font-sans);
+}
+
+:root[data-platform="ios"] .ios-alert-banner svg:first-child {
+  width: 19px;
+  height: 19px;
+  color: var(--ios-orange);
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-alert-banner-text {
+  flex: 1;
+  min-width: 0;
+  font-size: calc(13px * min(var(--ios-font-scale), 1.12));
+  line-height: 1.38;
+}
+
+/* InsetGrouped Sections & Rows */
+:root[data-platform="ios"] .ios-section {
+  margin: 0 16px 20px;
+}
+
+:root[data-platform="ios"] .ios-section-header {
+  padding: 0 14px 7px;
+  font-size: calc(12.5px * min(var(--ios-font-scale), 1.14));
+  font-weight: 500;
+  color: var(--ios-label-secondary);
+  letter-spacing: 0.01em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+:root[data-platform="ios"] .ios-section-footer {
+  padding: 7px 14px 0;
+  font-size: calc(12.5px * min(var(--ios-font-scale), 1.14));
+  line-height: 1.45;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-group {
+  background: var(--ios-bg-elevated);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+:root[data-platform="ios"] .ios-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: var(--ios-row-py) 16px;
+  background: transparent;
+  width: 100%;
+  border: none;
+  text-align: left;
+  color: var(--ios-label-primary);
+  font-family: var(--ios-font-sans);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 120ms ease;
+}
+
+:root[data-platform="ios"] .ios-row.static {
+  cursor: default;
+}
+
+:root[data-platform="ios"] .ios-row:not(.static):active {
+  background: var(--ios-bg-fill-quaternary);
+}
+
+:root[data-platform="ios"] .ios-row + .ios-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 56px;
+  right: 0;
+  height: 0.5px;
+  background: var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-row.no-icon + .ios-row::before,
+:root[data-platform="ios"] .ios-row.full-sep + .ios-row::before {
+  left: 16px;
+}
+
+:root[data-platform="ios"] .ios-row-icon {
+  width: 29px;
+  height: 29px;
+  border-radius: 7.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-row-icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+:root[data-platform="ios"] .ios-row-body {
+  flex: 1 1 0%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+:root[data-platform="ios"] .ios-row-title {
+  font-size: calc(16px * var(--ios-font-scale));
+  font-weight: 400;
+  color: var(--ios-label-primary);
+  line-height: 1.3;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+:root[data-platform="ios"] .ios-row-sub {
+  font-size: calc(12.5px * min(var(--ios-font-scale), 1.18));
+  color: var(--ios-label-secondary);
+  line-height: 1.35;
+  overflow-wrap: break-word;
+}
+
+:root[data-platform="ios"] .ios-row-detail {
+  font-size: calc(14px * min(var(--ios-font-scale), 1.12));
+  color: var(--ios-label-secondary);
+  flex: 0 0 auto;
+  max-width: 42%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+:root[data-platform="ios"] .ios-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--ios-label-tertiary);
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-badge-pill {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ios-red);
+  color: #FFFFFF;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-badge-pill.tint {
+  background: var(--ios-tint);
+}
+
+/* Native iOS Toggle Switch (also applied to real checkbox inputs inside iOS pushed pages) */
+:root[data-platform="ios"] .ios-switch,
+:root[data-platform="ios"] .ios-pushed-page input[type="checkbox"].setting-checkbox,
+:root[data-platform="ios"] .ios-pushed-page .sync-relay-toggle > input[type="checkbox"],
+:root[data-platform="ios"] .ios-pushed-page .pool-bypass-tun-row > input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 51px;
+  height: 31px;
+  min-width: 51px;
+  min-height: 31px;
+  margin: 0;
+  border-radius: 999px;
+  background: rgba(120, 120, 128, 0.24);
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-platform="ios"] .ios-switch.on,
+:root[data-platform="ios"] .ios-pushed-page input[type="checkbox"].setting-checkbox:checked,
+:root[data-platform="ios"] .ios-pushed-page .sync-relay-toggle > input[type="checkbox"]:checked,
+:root[data-platform="ios"] .ios-pushed-page .pool-bypass-tun-row > input[type="checkbox"]:checked {
+  background: var(--ios-green);
+}
+
+:root[data-platform="ios"] .ios-switch::after,
+:root[data-platform="ios"] .ios-pushed-page input[type="checkbox"].setting-checkbox::after,
+:root[data-platform="ios"] .ios-pushed-page .sync-relay-toggle > input[type="checkbox"]::after,
+:root[data-platform="ios"] .ios-pushed-page .pool-bypass-tun-row > input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: 999px;
+  background: #FFFFFF;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.15), 0 1px 1px rgba(0, 0, 0, 0.06);
+  transition: transform 220ms var(--ios-ease-out), width 140ms var(--ios-ease-out);
+}
+
+:root[data-platform="ios"] .ios-switch:active:not(:disabled)::after {
+  width: 31px;
+}
+
+:root[data-platform="ios"] .ios-switch.on:active:not(:disabled)::after {
+  transform: translate3d(16px, 0, 0);
+}
+
+:root[data-platform="ios"] .ios-switch.on::after,
+:root[data-platform="ios"] .ios-pushed-page input[type="checkbox"].setting-checkbox:checked::after,
+:root[data-platform="ios"] .ios-pushed-page .sync-relay-toggle > input[type="checkbox"]:checked::after,
+:root[data-platform="ios"] .ios-pushed-page .pool-bypass-tun-row > input[type="checkbox"]:checked::after {
+  transform: translate3d(20px, 0, 0);
+}
+
+/* Segmented Control */
+:root[data-platform="ios"] .ios-segmented {
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--ios-bg-fill-tertiary);
+  gap: 2px;
+}
+
+:root[data-platform="ios"] .ios-segmented button {
+  flex: 1;
+  min-height: 36px;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font: 500 calc(13.5px * min(var(--ios-font-scale), 1.12))/1.1 var(--ios-font-sans);
+  border-radius: 8.5px;
+  cursor: pointer;
+  padding: 6px 10px;
+  white-space: nowrap;
+  transition: background 160ms ease, box-shadow 160ms ease;
+}
+
+:root[data-platform="ios"] .ios-segmented button.active {
+  background: var(--ios-bg-elevated);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.10), 0 1px 1px rgba(0, 0, 0, 0.04);
+  font-weight: 600;
+}
+
+/* Primary / Secondary Buttons */
+:root[data-platform="ios"] .ios-btn-primary {
+  width: 100%;
+  min-height: 48px;
+  border: none;
+  border-radius: 13px;
+  background: var(--ios-tint);
+  color: #FFFFFF;
+  font: 600 calc(16px * min(var(--ios-font-scale), 1.12))/1 var(--ios-font-sans);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: opacity 140ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-platform="ios"] .ios-btn-primary:active:not(:disabled) {
+  opacity: 0.82;
+  transform: scale(0.985);
+}
+
+:root[data-platform="ios"] .ios-btn-primary:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+:root[data-platform="ios"] .ios-btn-secondary {
+  width: 100%;
+  min-height: 46px;
+  border: none;
+  border-radius: 13px;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-tint);
+  font: 600 calc(15.5px * min(var(--ios-font-scale), 1.12))/1 var(--ios-font-sans);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: opacity 140ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-platform="ios"] .ios-btn-secondary:active:not(:disabled) {
+  opacity: 0.72;
+  transform: scale(0.985);
+}
+
+:root[data-platform="ios"] .ios-btn-secondary.danger {
+  color: var(--ios-red);
+}
+
+/* Profile Card on Me Tab */
+:root[data-platform="ios"] .wx-mobile .me-profile-card.ios-me-profile {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  background: var(--ios-bg-elevated);
+  border-radius: 14px;
+  border: none;
+  box-shadow: none;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .wx-mobile .me-profile-card.ios-me-profile:active {
+  background: var(--ios-bg-fill-quaternary);
+}
+
+:root[data-platform="ios"] .ios-me-avatar {
+  width: 58px;
+  height: 58px;
+  border-radius: 15px;
+  background: linear-gradient(145deg, #007AFF, #5856D6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+  color: #FFFFFF;
+  font-size: 24px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(0, 122, 255, 0.2);
+}
+
+:root[data-platform="ios"] .ios-me-avatar .me-profile-logo {
+  width: 100%;
+  height: 100%;
+  border-radius: 15px;
+}
+
+:root[data-platform="ios"] .ios-me-name {
+  font-size: calc(19px * min(var(--ios-font-scale), 1.15));
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .ios-me-sub {
+  font-size: calc(13px * min(var(--ios-font-scale), 1.12));
+  color: var(--ios-label-secondary);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+/* Messages Conversation List (Apple Messages clean aesthetic) */
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-list {
+  background: var(--ios-bg-base) !important;
+  border: none !important;
+  padding: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 0 !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px !important;
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  background: var(--ios-bg-base) !important;
+  min-height: 70px;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row + .wx-mob-chat-row::after {
+  content: "" !important;
+  display: block !important;
+  position: absolute;
+  top: 0;
+  left: 78px;
+  right: 0;
+  height: 0.5px;
+  background: var(--ios-separator);
+  pointer-events: none;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row:active {
+  background: var(--ios-bg-fill-quaternary) !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row.pinned {
+  background: color-mix(in srgb, var(--ios-tint) 5%, var(--ios-bg-base)) !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row .wx-chat-avatar {
+  width: 50px !important;
+  height: 50px !important;
+  flex: 0 0 50px !important;
+  border-radius: 999px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  position: relative;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row .wx-chat-avatar > span:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row .wx-group-avatar-wrap {
+  border-radius: 14px !important;
+  padding: 3px !important;
+  overflow: hidden !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row .wx-group-grid {
+  width: 100% !important;
+  height: 100% !important;
+  display: grid !important;
+  grid-template-columns: repeat(2, 1fr) !important;
+  grid-template-rows: repeat(2, 1fr) !important;
+  gap: 2px !important;
+  border-radius: 10px !important;
+  overflow: hidden !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row .wx-group-grid > * {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  border-radius: 4px !important;
+  font-size: 10px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row .wx-chat-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row .wx-brand-tag {
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-secondary);
+  border-radius: 6px;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  max-width: none !important;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .wx-mobile .qq-group-item .group-avatar-stack {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-width: 40px;
+}
+
+:root[data-platform="ios"] .wx-mobile .qq-group-item .avatar.group-mini-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .wx-mobile .account-row .avatar-wrap,
+:root[data-platform="ios"] .wx-mobile .qq-ext-item .avatar-wrap {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-platform="ios"] .wx-mobile .account-row .avatar,
+:root[data-platform="ios"] .wx-mobile .qq-ext-item .avatar {
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 999px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 14px !important;
+  flex-shrink: 0 !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row .wx-chat-name {
+  font-size: calc(16px * var(--ios-font-scale)) !important;
+  font-weight: 600 !important;
+  color: var(--ios-label-primary) !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row .wx-chat-preview {
+  font-size: calc(14px * min(var(--ios-font-scale), 1.15)) !important;
+  color: var(--ios-label-secondary) !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row .wx-chat-time {
+  font-size: calc(12.5px * min(var(--ios-font-scale), 1.1)) !important;
+  color: var(--ios-label-secondary) !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-row .wx-brand-tag {
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-secondary);
+  border-radius: 6px;
+  font-size: 10.5px;
+  padding: 1px 6px;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-unread-badge {
+  background: var(--ios-tint);
+  color: #FFFFFF;
+}
+
+/* Contacts InsetGrouped Override */
+:root[data-platform="ios"] .wx-mobile .qq-group-list {
+  padding: 0 16px 18px !important;
+  gap: 18px !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .qq-section {
+  border-radius: 14px !important;
+  border: none !important;
+  background: var(--ios-bg-elevated) !important;
+  box-shadow: none !important;
+  overflow: hidden;
+}
+
+:root[data-platform="ios"] .wx-mobile .qq-section-head {
+  padding: 11px 14px !important;
+  min-height: 46px;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .wx-mobile .qq-section-title {
+  color: var(--ios-label-primary);
+  font-weight: 600;
+  font-size: calc(15px * min(var(--ios-font-scale), 1.15));
+}
+
+:root[data-platform="ios"] .wx-mobile .qq-section-body {
+  background: var(--ios-bg-elevated) !important;
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .wx-mobile .qq-group-item,
+:root[data-platform="ios"] .wx-mobile .qq-ext-item,
+:root[data-platform="ios"] .wx-mobile .account-row {
+  border-bottom: 0.5px solid var(--ios-separator) !important;
+  background: transparent !important;
+  min-height: 54px;
+  padding: 10px 14px !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .qq-group-item:last-child,
+:root[data-platform="ios"] .wx-mobile .qq-ext-item:last-child,
+:root[data-platform="ios"] .wx-mobile .account-row:last-child {
+  border-bottom: none !important;
+}
+
+/* Native Quick Menu & UIMenu Popover */
+:root[data-platform="ios"] .ios-popover-backdrop,
+:root[data-platform="ios"] .wx-mobile .mobile-quick-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 82;
+  background: transparent;
+}
+
+:root[data-platform="ios"] .ios-popover,
+:root[data-platform="ios"] .wx-mobile .mobile-quick-menu {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 52px);
+  right: 16px;
+  width: 232px;
+  max-height: 76vh;
+  overflow-y: auto;
+  border-radius: 15px;
+  padding: 0 !important;
+  background: var(--ios-tab-glass-bg) !important;
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 0.5px solid var(--ios-separator) !important;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.18) !important;
+  z-index: 84;
+  transform-origin: top right;
+  animation: iosPopIn 180ms var(--ios-ease-out);
+}
+
+:root[data-platform="ios"] .ios-popover.shift-left {
+  right: 56px;
+}
+
+@keyframes iosPopIn {
+  from { opacity: 0; transform: scale(0.93) translate3d(0, -4px, 0); }
+  to { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
+}
+
+:root[data-platform="ios"] .wx-mobile .mobile-quick-item,
+:root[data-platform="ios"] .ios-uimenu-item {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 0 !important;
+  background: transparent;
+  color: var(--ios-label-primary) !important;
+  font: 400 calc(15px * min(var(--ios-font-scale), 1.12))/1.2 var(--ios-font-sans);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .wx-mobile .mobile-quick-item > svg,
+:root[data-platform="ios"] .wx-mobile .mobile-quick-item > .mobile-quick-logo {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .wx-mobile .mobile-quick-item > span:not(.mobile-quick-logo) {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-platform="ios"] .ios-uimenu-item {
+  justify-content: flex-start;
+}
+
+:root[data-platform="ios"] .wx-mobile .mobile-quick-item:active,
+:root[data-platform="ios"] .ios-uimenu-item:active {
+  background: var(--ios-bg-fill-quaternary);
+}
+
+:root[data-platform="ios"] .wx-mobile .mobile-quick-item + .mobile-quick-item,
+:root[data-platform="ios"] .ios-uimenu-item + .ios-uimenu-item {
+  border-top: 0.5px solid var(--ios-separator) !important;
+}
+
+:root[data-platform="ios"] .ios-uimenu-sec {
+  padding: 9px 14px 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-uimenu-div {
+  height: 5px;
+  background: rgba(120, 120, 128, 0.14);
+  border-top: 0.5px solid var(--ios-separator);
+  border-bottom: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-uimenu-check {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ios-tint);
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-uimenu-check svg {
+  width: 16px;
+  height: 16px;
+}
+
+:root[data-platform="ios"] .ios-uimenu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-uimenu-meta {
+  font-size: 12px;
+  color: var(--ios-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-platform="ios"] .ios-uimenu-item.destructive {
+  color: var(--ios-red) !important;
+  justify-content: center;
+  font-weight: 500;
+}
+
+/* Native iOS Floating Batch Dock */
+:root[data-platform="ios"] .wx-mobile > .ios-batch-dock {
+  position: fixed !important;
+  top: auto !important;
+  left: 16px !important;
+  right: 16px !important;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px) !important;
+  height: auto !important;
+  min-height: 54px !important;
+  z-index: 65 !important;
+  padding: 9px 14px;
+  border-radius: 26px;
+  background: var(--ios-tab-glass-bg);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 0.5px solid var(--ios-tab-glass-border);
+  box-shadow: var(--ios-tab-glass-shadow);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  animation: iosDockUp 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-platform="ios"] .wx-mobile > .ios-batch-dock.is-confirm {
+  background: rgba(255, 242, 242, 0.96);
+  border-color: rgba(255, 59, 48, 0.32);
+}
+
+:root[data-platform="ios"][data-theme="dark"] .wx-mobile > .ios-batch-dock.is-confirm {
+  background: rgba(58, 22, 22, 0.96);
+  border-color: rgba(255, 69, 58, 0.42);
+}
+
+:root[data-platform="ios"] .ios-batch-dock-count {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ios-label-primary);
+  padding-left: 4px;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-batch-dock-count.is-muted {
+  color: var(--ios-label-secondary);
+  font-weight: 500;
+}
+
+:root[data-platform="ios"] .ios-batch-dock-count.is-danger {
+  color: var(--ios-red);
+}
+
+:root[data-platform="ios"] .ios-batch-dock-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-dock-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ios-tint-soft);
+  color: var(--ios-tint);
+  font: 600 13.5px/1 var(--ios-font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-dock-btn.primary {
+  background: var(--ios-tint);
+  color: #FFFFFF;
+}
+
+:root[data-platform="ios"] .ios-dock-btn.danger-soft {
+  background: rgba(255, 59, 48, 0.14);
+  color: var(--ios-red);
+}
+
+:root[data-platform="ios"] .ios-dock-btn.danger {
+  background: var(--ios-red);
+  color: #FFFFFF;
+}
+
+:root[data-platform="ios"] .ios-dock-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+:root[data-platform="ios"] .ios-dock-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+/* Hide inline trash icon during multi-select mode; align unselectable group/ext rows cleanly */
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-list.is-multi-select .wx-mob-del-btn {
+  display: none !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-list.is-multi-select .wx-mob-chat-row:not(:has(.wx-row-select-check)) {
+  padding-left: 50px !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-list.is-multi-select .wx-mob-chat-row:not(:has(.wx-row-select-check))::before {
+  content: "";
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(120, 120, 128, 0.35);
+  opacity: 0.25;
+  pointer-events: none;
+}
+
+/* Prevent WKWebView outer scroll from hiding navbar in status bar during search focus */
+:root.ios-msg-search-active[data-platform="ios"] .wx-mobile .mobile-bottom-nav {
+  display: none !important;
+}
+
+:root.ios-msg-search-active[data-platform="ios"] .wx-mobile.is-ios-messages-tab .msg-bottom-dock {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 56px);
+}
+
+:root.ios-kb-open.ios-msg-search-active[data-platform="ios"] .wx-mobile.is-ios-messages-tab .msg-bottom-dock {
+  bottom: 10px;
+}
+
+:root.ios-msg-search-active[data-platform="ios"] .wx-mobile.is-ios-messages-tab .ios-msg-scroll {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 114px) !important;
+}
+
+:root.ios-kb-open[data-platform="ios"] .wx-mobile.is-ios-messages-tab .ios-msg-scroll {
+  padding-bottom: 68px !important;
+}
+
+/* Fix brand tag spacing & wrap on iOS */
+:root[data-platform="ios"] .wx-mobile .wx-brand-tag {
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Wrap target chips cleanly inside collab sheet on narrow widths */
+:root[data-platform="ios"] .ios-collab-targets .target-category-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+:root[data-platform="ios"] .ios-collab-targets .target-category-items {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+:root[data-platform="ios"] .wx-mobile .wx-batch-bar.is-mobile {
+  position: fixed !important;
+  top: auto !important;
+  left: 14px !important;
+  right: 14px !important;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px) !important;
+  height: auto !important;
+  min-height: 48px !important;
+  max-height: none !important;
+  margin: 0 !important;
+  z-index: 65 !important;
+  padding: 10px 14px;
+  border-radius: 22px;
+  background: var(--ios-tab-glass-bg);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 0.5px solid var(--ios-tab-glass-border);
+  box-shadow: var(--ios-tab-glass-shadow);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  animation: iosDockUp 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-batch-bar.is-mobile.is-confirm {
+  background: rgba(255, 240, 240, 0.96);
+  border-color: rgba(255, 59, 48, 0.35);
+}
+
+:root[data-platform="ios"][data-theme="dark"] .wx-mobile .wx-batch-bar.is-mobile.is-confirm {
+  background: rgba(58, 22, 22, 0.96);
+  border-color: rgba(255, 69, 58, 0.45);
+}
+
+:root[data-platform="ios"] .wx-mobile .mobile-bottom-nav.is-hidden-for-batch {
+  display: none !important;
+}
+
+/* Native circular checkboxes for multi-select rows on iOS */
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-list.is-multi-select .wx-mob-chat-row:has(.wx-row-select-check) {
+  padding-left: 50px !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-list.is-multi-select .wx-row-select-check {
+  left: 16px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  width: 22px !important;
+  height: 22px !important;
+  border-radius: 50% !important;
+  border: 1.5px solid rgba(120, 120, 128, 0.45) !important;
+  background: transparent !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+  z-index: 4 !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-list.is-multi-select .wx-row-select-check.checked {
+  background: var(--ios-tint) !important;
+  border-color: var(--ios-tint) !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-list.is-multi-select .wx-row-select-check.checked::after {
+  left: 7px !important;
+  top: 3.5px !important;
+  width: 5px !important;
+  height: 10px !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-list.is-multi-select .wx-mob-chat-row + .wx-mob-chat-row::after {
+  left: 112px !important;
+}
+
+@keyframes iosDockUp {
+  from { transform: translate3d(0, 24px, 0); opacity: 0; }
+  to { transform: translate3d(0, 0, 0); opacity: 1; }
+}
+
+:root[data-platform="ios"] .wx-mobile > .wx-batch-bar.is-mobile .wx-batch-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ios-tint-soft);
+  color: var(--ios-tint);
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-batch-bar.is-mobile .wx-batch-btn.danger {
+  background: rgba(255, 59, 48, 0.14);
+  color: var(--ios-red);
+}
+
+/* Full-Screen Pushed Pages (Settings, Sync, Proxy Pool, Group, Dashboard, Account, etc.) */
+/* Push-in and pop-out are owned by WAAPI syncIosPushTransitions / animateIosPopOut to avoid double-animation. */
+:root[data-platform="ios"] .ios-pushed-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 105;
+  background: var(--ios-pushed-scrim);
+  pointer-events: none;
+}
+
+:root[data-platform="ios"] .ios-pushed-page {
+  position: fixed;
+  inset: 0;
+  z-index: 106;
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  background: var(--ios-bg-grouped);
+  color: var(--ios-label-primary);
+  overflow: hidden;
+  touch-action: pan-y;
+  pointer-events: auto;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.12);
+}
+
+:root[data-platform="ios"] .ios-slot-contents {
+  display: contents;
+}
+
+:root[data-platform="ios"] .ios-tab-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+}
+
+:root[data-platform="ios"] .ios-tab-panel[hidden] {
+  display: none !important;
+}
+
+:root[data-platform="ios"] .is-swiping,
+:root[data-platform="ios"] .is-swiping-under,
+:root[data-platform="ios"] .ios-anim-active,
+:root[data-platform="ios"] .ios-sheet-dragging {
+  will-change: transform;
+}
+
+/* Upgrade existing full-screen mobile modals inside .wx-mobile to edge-to-edge HIG */
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-fullscreen-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 105;
+  padding: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  display: block;
+  animation: none !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-fullscreen-modal > .modal-card {
+  position: relative;
+  z-index: 106;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.1) !important;
+  background: var(--ios-bg-grouped) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: env(safe-area-inset-top, 0px) 0 0 0 !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  touch-action: pan-y;
+  animation: none !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-fullscreen-modal > .modal-card:not(:has(.ios-pushed-page)):not(:has(.ios-navbar)):not(:has(.im-room-pushed)) {
+  padding: calc(env(safe-area-inset-top, 0px) + 14px) 16px calc(env(safe-area-inset-bottom, 0px) + 20px) !important;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-fullscreen-modal > .modal-card::before {
+  display: none !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-fullscreen-modal.animate-in > .modal-card {
+  animation: none !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-fullscreen-modal > .ios-subview-backdrop {
+  z-index: 107;
+}
+
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-fullscreen-modal > .ios-subview-page {
+  z-index: 108;
+}
+
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-fullscreen-modal > .modal-card > .settings-tab-body,
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-fullscreen-modal > .modal-card > .acc-group-mgr-body,
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-fullscreen-modal > .modal-card > .welfare-modal-scroll,
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-fullscreen-modal > .modal-card > .ios-modal-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 16px calc(36px + env(safe-area-inset-bottom, 0px));
+}
+
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-fullscreen-modal > .modal-card > .modal-footer {
+  flex-shrink: 0;
+  padding: 10px 16px calc(env(safe-area-inset-bottom, 0px) + 12px);
+  border-top: 0.5px solid var(--ios-separator);
+  background: var(--ios-nav-glass);
+  backdrop-filter: blur(var(--glass-blur, 24px));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 24px));
+  margin: 0;
+}
+
+/* Native compact bottom sheets (confirm/picker dialogs) */
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-sheet-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: var(--ios-sheet-backdrop);
+}
+
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-sheet-modal.animate-in {
+  animation: iosFadeIn 180ms ease-out !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-sheet-modal > .modal-card {
+  position: relative;
+  width: 100%;
+  max-width: none;
+  max-height: 82vh;
+  border-radius: 22px 22px 0 0;
+  background: var(--ios-bg-grouped);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: none;
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.22);
+  padding: 22px 16px calc(env(safe-area-inset-bottom, 0px) + 16px);
+  overflow-y: auto;
+}
+
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-sheet-modal.animate-in > .modal-card {
+  animation: iosSheetUp 280ms var(--ios-ease-drawer) !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .inline-modal.ios-sheet-modal > .modal-card::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 36px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--ios-label-tertiary);
+}
+
+/* Form Input Rows inside InsetGrouped */
+:root[data-platform="ios"] .ios-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 8px 16px;
+}
+
+:root[data-platform="ios"] .ios-input-row + .ios-input-row {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-input-label {
+  width: auto;
+  min-width: 72px;
+  max-width: 116px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: calc(15px * min(var(--ios-font-scale), 1.12));
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .ios-input-field {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font: 400 calc(15px * var(--ios-font-scale))/1.35 var(--ios-font-sans);
+  outline: none;
+  text-align: right;
+  padding: 4px 0;
+}
+
+:root[data-platform="ios"] .ios-input-field.left {
+  text-align: left;
+}
+
+:root[data-platform="ios"] .ios-textarea {
+  width: 100%;
+  min-height: 92px;
+  padding: 12px 16px;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font: 400 calc(15px * var(--ios-font-scale))/1.45 var(--ios-font-sans);
+  outline: none;
+  resize: vertical;
+}
+
+:root[data-platform="ios"] .ios-select-inline {
+  border: none;
+  background: transparent;
+  color: var(--ios-label-secondary);
+  font: 400 calc(15px * min(var(--ios-font-scale), 1.12))/1.2 var(--ios-font-sans);
+  text-align: right;
+  max-width: 60%;
+  outline: none;
+}
+
+/* InsetGrouped polish for reused settings/sync/proxy DOM inside .ios-pushed-page */
+:root[data-platform="ios"] .ios-pushed-page .setting-row,
+:root[data-platform="ios"] .ios-pushed-page .appearance-section,
+:root[data-platform="ios"] .ios-pushed-page .setting-field,
+:root[data-platform="ios"] .ios-pushed-page .sync-section {
+  background: var(--ios-bg-elevated);
+  border-radius: 14px;
+  border: none;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  box-shadow: none;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .modal-input,
+:root[data-platform="ios"] .ios-pushed-page .modal-select,
+:root[data-platform="ios"] .ios-pushed-page .sync-inline-row .modal-input,
+:root[data-platform="ios"] .ios-pushed-page .setting-select {
+  background: var(--ios-bg-fill-quaternary);
+  border: 0.5px solid var(--ios-separator);
+  border-radius: 10px;
+  color: var(--ios-label-primary);
+  font-size: calc(15px * min(var(--ios-font-scale), 1.15));
+  flex: 0 0 auto !important;
+  height: 42px !important;
+  min-height: 42px !important;
+  padding: 8px 12px;
+  width: 100%;
+  margin: 0;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .modal-textarea {
+  background: var(--ios-bg-fill-quaternary);
+  border: 0.5px solid var(--ios-separator);
+  border-radius: 10px;
+  color: var(--ios-label-primary);
+  font-size: calc(15px * min(var(--ios-font-scale), 1.15));
+  flex: 0 0 auto !important;
+  min-height: 92px;
+  padding: 10px 12px;
+  width: 100%;
+  margin: 0;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .pw-input-wrap,
+:root[data-platform="ios"] .ios-pushed-page .sync-inline-row .pw-input-wrap {
+  flex: 0 0 auto !important;
+  width: 100% !important;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .pw-input-wrap .modal-input {
+  padding-right: 58px !important;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .pw-input-wrap .pw-toggle-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: var(--ios-tint);
+  font-weight: 600;
+  font-size: 13.5px;
+  min-height: 36px;
+  padding: 0 8px;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .notify-sound-label {
+  flex: 0 0 auto !important;
+  width: auto !important;
+  font-size: calc(14px * min(var(--ios-font-scale), 1.12));
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-pushed-page input[type="file"]::file-selector-button {
+  font-family: inherit;
+  border: none;
+  border-radius: 8px;
+  background: var(--ios-tint-soft);
+  color: var(--ios-tint);
+  padding: 6px 12px;
+  font-weight: 600;
+  margin-right: 8px;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .notify-sound-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto !important;
+  min-height: 36px;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .notify-volume-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .sync-inline-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .sync-inline-row > .btn,
+:root[data-platform="ios"] .ios-pushed-page .sync-inline-row > .mini-btn {
+  flex: 0 0 auto !important;
+  min-height: 44px;
+  border-radius: 12px;
+  width: 100%;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .sync-ops-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .sync-ops-row > .btn,
+:root[data-platform="ios"] .ios-pushed-page .sync-ops-row > .mini-btn {
+  flex: 1 1 120px;
+  min-height: 44px;
+  border-radius: 12px;
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .btn.primary {
+  background: var(--ios-tint);
+  border-color: var(--ios-tint);
+  color: #FFFFFF;
+}
+
+/* Remove small nested scroll boxes on Proxy Pool for unified continuous scroll */
+:root[data-platform="ios"] .ios-pushed-page .pool-sub-list,
+:root[data-platform="ios"] .ios-pushed-page .pool-account-list,
+:root[data-platform="ios"] .ios-pushed-page .pool-test-list,
+:root[data-platform="ios"] .ios-pushed-page .group-member-picker,
+:root[data-platform="ios"] .ios-pushed-page .sync-account-picker-list,
+:root[data-platform="ios"] .ios-pushed-page .acc-group-mgr-list {
+  max-height: none !important;
+  overflow: visible !important;
+}
+
+/* Metric Grid */
+:root[data-platform="ios"] .ios-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 0 16px 16px;
+}
+
+:root[data-platform="ios"] .ios-metric-tile {
+  background: var(--ios-bg-elevated);
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+:root[data-platform="ios"] .ios-metric-val {
+  font-size: calc(22px * min(var(--ios-font-scale), 1.15));
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .ios-metric-lbl {
+  font-size: 12px;
+  color: var(--ios-label-secondary);
+}
+
+/* Semantic Latency Pills (Light + Dark HIG) */
+:root[data-platform="ios"] .ios-lat-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 64px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-lat-pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-lat-pill.fast {
+  background: rgba(52, 199, 89, 0.14);
+  color: #1B7F37;
+}
+:root[data-platform="ios"] .ios-lat-pill.fast::before { background: #34C759; }
+:root[data-platform="ios"][data-theme="dark"] .ios-lat-pill.fast {
+  background: rgba(48, 209, 88, 0.2);
+  color: #5CE07E;
+}
+
+:root[data-platform="ios"] .ios-lat-pill.warn {
+  background: rgba(255, 149, 0, 0.15);
+  color: #B25E00;
+}
+:root[data-platform="ios"] .ios-lat-pill.warn::before { background: #FF9500; }
+:root[data-platform="ios"][data-theme="dark"] .ios-lat-pill.warn {
+  background: rgba(255, 159, 10, 0.22);
+  color: #FFB340;
+}
+
+:root[data-platform="ios"] .ios-lat-pill.slow {
+  background: rgba(255, 59, 48, 0.14);
+  color: #C8231A;
+}
+:root[data-platform="ios"] .ios-lat-pill.slow::before { background: #FF3B30; }
+:root[data-platform="ios"][data-theme="dark"] .ios-lat-pill.slow {
+  background: rgba(255, 69, 58, 0.22);
+  color: #FF6961;
+}
+
+:root[data-platform="ios"] .ios-lat-pill.timeout {
+  background: rgba(142, 142, 147, 0.16);
+  color: #636366;
+  border: 1px dashed rgba(255, 59, 48, 0.45);
+}
+:root[data-platform="ios"] .ios-lat-pill.timeout::before { background: #8E8E93; }
+:root[data-platform="ios"][data-theme="dark"] .ios-lat-pill.timeout {
+  background: rgba(142, 142, 147, 0.22);
+  color: #AEAEB2;
+  border-color: rgba(255, 69, 58, 0.55);
+}
+
+/* Info / Notice & Sync Cards */
+:root[data-platform="ios"] .ios-info-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--ios-bg-elevated);
+  border: 0.5px solid var(--ios-separator);
+  font-size: calc(13px * min(var(--ios-font-scale), 1.12));
+  line-height: 1.5;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-info-card strong {
+  color: var(--ios-label-primary);
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .ios-info-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: #FFFFFF;
+}
+
+:root[data-platform="ios"] .ios-info-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+:root[data-platform="ios"] .ios-sync-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-sync-status-badge.ok,
+:root[data-platform="ios"] .ios-sync-status-badge.online {
+  background: rgba(52, 199, 89, 0.15);
+  color: #1B7F37;
+}
+:root[data-platform="ios"][data-theme="dark"] .ios-sync-status-badge.ok,
+:root[data-platform="ios"][data-theme="dark"] .ios-sync-status-badge.online {
+  background: rgba(48, 209, 88, 0.22);
+  color: #5CE07E;
+}
+
+:root[data-platform="ios"] .ios-sync-status-badge.idle,
+:root[data-platform="ios"] .ios-sync-status-badge.offline {
+  background: rgba(142, 142, 147, 0.16);
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-sync-status-badge.warn,
+:root[data-platform="ios"] .ios-sync-status-badge.connecting {
+  background: rgba(255, 149, 0, 0.16);
+  color: #B25E00;
+}
+:root[data-platform="ios"][data-theme="dark"] .ios-sync-status-badge.warn,
+:root[data-platform="ios"][data-theme="dark"] .ios-sync-status-badge.connecting {
+  background: rgba(255, 159, 10, 0.22);
+  color: #FFB340;
+}
+
+:root[data-platform="ios"] .ios-sync-btn-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+:root[data-platform="ios"] .ios-sync-qr-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 16px;
+  background: var(--ios-bg-elevated);
+  border-radius: 14px;
+  text-align: center;
+}
+
+:root[data-platform="ios"] .ios-sync-qr-frame {
+  width: 160px;
+  height: 160px;
+  padding: 10px;
+  background: #FFFFFF;
+  border-radius: 14px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-platform="ios"] .ios-sync-qr-frame svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* Native ActionSheet */
+:root[data-platform="ios"] .ios-as-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 10px 10px calc(env(safe-area-inset-bottom, 0px) + 10px);
+  gap: 8px;
+  animation: iosFadeIn 160ms ease-out;
+}
+
+:root[data-platform="ios"] .ios-as-card {
+  background: var(--ios-tab-glass-bg);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+:root[data-platform="ios"] .ios-action-stack {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 8px;
+  animation: iosSheetUp 240ms var(--ios-ease-drawer);
+}
+
+:root[data-platform="ios"] .ios-sheet-dragging,
+:root[data-platform="ios"] [data-ios-closing] {
+  animation: none !important;
+  transition: none !important;
+}
+
+:root[data-platform="ios"] [data-ios-closing],
+:root[data-platform="ios"] [data-ios-closing] + .ios-popover {
+  pointer-events: none;
+}
+
+:root[data-platform="ios"] .v2-sheet-header,
+:root[data-platform="ios"] .ios-as-head {
+  touch-action: none;
+}
+
+:root[data-platform="ios"] .ios-pushed-page :is(.ios-scroll, .group-messages) {
+  touch-action: pan-y;
+}
+
+@keyframes iosSheetUp {
+  from { transform: translate3d(0, 100%, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
+:root[data-platform="ios"] .ios-as-head {
+  padding: 14px 16px;
+  text-align: center;
+  border-bottom: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-as-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-as-msg {
+  font-size: 12.5px;
+  color: var(--ios-label-secondary);
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
+:root[data-platform="ios"] .ios-as-btn {
+  width: 100%;
+  min-height: 54px;
+  border: none;
+  background: transparent;
+  color: var(--ios-tint);
+  font: 400 18px/1 var(--ios-font-sans);
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-as-btn + .ios-as-btn {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-as-btn.destructive {
+  color: var(--ios-red);
+}
+
+:root[data-platform="ios"] .ios-as-btn.cancel {
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .ios-as-btn:active {
+  background: var(--ios-bg-fill-quaternary);
+}
+
+/* Spinner */
+@keyframes ios-spin {
+  to { transform: rotate(360deg); }
+}
+:root[data-platform="ios"] .ios-spinner {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: ios-spin 0.72s linear infinite;
+  vertical-align: -2px;
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+
+/* A moved notebook is a sibling of its editor, below the modal (105). */
+:root[data-platform="ios"] .wx-mobile > #ios-notes-page[inert] {
+  z-index: 100 !important;
+}
+
+:root[data-platform="ios"] .wx-mob-hdr-ops [data-ios-open-chat-settings] svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Messages / Group Chat Surfaces (iMessage Native Styling) */
+:root[data-platform="ios"] .wx-mobile #ios-group-chat-page {
+  background: var(--ios-bg-grouped);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+:root[data-platform="ios"] .wx-mobile #ios-group-chat-page > .group-chat-stage {
+  background: transparent;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+:root[data-platform="ios"] .wx-mobile #ios-direct-chat-page {
+  background: var(--ios-bg-grouped) !important;
+}
+
+:root[data-platform="ios"] .wx-mobile #ios-direct-chat-page > .cue-direct-modal {
+  width: 100% !important;
+  max-width: none !important;
+  height: 100% !important;
+  max-height: none !important;
+  flex: 1;
+  min-height: 0;
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: transparent !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .direct-fullscreen-overlay,
+:root[data-platform="ios"] .wx-mobile .direct-fullscreen-overlay .cue-direct-modal {
+  background: transparent !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .wx-mob-chat-header,
+:root[data-platform="ios"] .wx-mobile .wx-mob-group-header {
+  background: var(--ios-nav-glass) !important;
+  border-bottom: 0.5px solid var(--ios-separator) !important;
+  backdrop-filter: blur(var(--glass-blur, 24px)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 24px)) saturate(180%);
+}
+
+:root[data-platform="ios"] .wx-mobile .group-msg.assistant .group-bubble {
+  background: var(--ios-bubble-in) !important;
+  color: var(--ios-bubble-in-text) !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 18px 18px 18px 5px !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .group-msg.user .group-bubble {
+  background: var(--ios-tint) !important;
+  color: #FFFFFF !important;
+  border: none !important;
+  box-shadow: none !important;
+  border-radius: 18px 18px 5px 18px !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .group-composer {
+  margin: 0 !important;
+  border-radius: 0 !important;
+  background: var(--ios-nav-glass) !important;
+  border: none !important;
+  border-top: 0.5px solid var(--ios-separator) !important;
+  box-shadow: none !important;
+  padding: 8px 12px max(env(safe-area-inset-bottom, 0px), 8px) !important;
+}
+
+/* Reduced Motion & Reduced Transparency */
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-pushed-page,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-popover,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-as-backdrop,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-action-stack,
+:root[data-platform="ios"][data-reduce-motion="true"] .v2-sheet-backdrop,
+:root[data-platform="ios"][data-reduce-motion="true"] .v2-sheet-panel,
+:root[data-platform="ios"][data-reduce-motion="true"] .inline-modal.ios-sheet-modal,
+:root[data-platform="ios"][data-reduce-motion="true"] .inline-modal.ios-sheet-modal > .modal-card,
+:root[data-platform="ios"][data-reduce-motion="true"] .chat-tray-panel,
+:root[data-platform="ios"][data-reduce-motion="true"] .chat-tray-item,
+:root[data-platform="ios"][data-reduce-motion="true"] .im-tools,
+:root[data-platform="ios"][data-reduce-motion="true"] .im-round,
+:root[data-platform="ios"][data-reduce-motion="true"] .im-check,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-check,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-check.checked,
+:root[data-platform="ios"][data-reduce-motion="true"] .im-item[aria-pressed="true"] > .im-check,
+:root[data-platform="ios"][data-reduce-motion="true"] .im-section svg,
+:root[data-platform="ios"][data-reduce-motion="true"] .im-room-title svg,
+:root[data-platform="ios"][data-reduce-motion="true"] :is(.im-nav, .im-room, .im-tools, .im-history-media) button,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-batch-dock,
+:root[data-platform="ios"][data-reduce-motion="true"] .wx-batch-bar,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-chip,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-btn-primary,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-btn-secondary,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-switch::after,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-drag-floating,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-drag-floating.is-settling,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-as-backdrop.ios-as-shake .ios-action-stack {
+  animation: none !important;
+  transition: opacity 140ms ease-out !important;
+}
+
+:root[data-platform="ios"][data-reduce-motion="true"] :is(.im-nav, .im-room, .im-tools, .im-history-media) button:active:not(:disabled) {
+  transform: none !important;
+}
+
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-spinner {
+  animation: none;
+  border-style: dotted;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-platform="ios"] .ios-pushed-page,
+  :root[data-platform="ios"] .ios-popover,
+  :root[data-platform="ios"] .ios-as-backdrop,
+  :root[data-platform="ios"] .ios-action-stack,
+  :root[data-platform="ios"] .v2-sheet-backdrop,
+  :root[data-platform="ios"] .v2-sheet-panel,
+  :root[data-platform="ios"] .inline-modal.ios-sheet-modal,
+  :root[data-platform="ios"] .inline-modal.ios-sheet-modal > .modal-card,
+  :root[data-platform="ios"] .chat-tray-panel,
+  :root[data-platform="ios"] .chat-tray-item,
+  :root[data-platform="ios"] .im-tools,
+  :root[data-platform="ios"] .im-round,
+  :root[data-platform="ios"] .im-check,
+  :root[data-platform="ios"] .ios-check,
+  :root[data-platform="ios"] .ios-check.checked,
+  :root[data-platform="ios"] .im-item[aria-pressed="true"] > .im-check,
+  :root[data-platform="ios"] .im-section svg,
+  :root[data-platform="ios"] .im-room-title svg,
+  :root[data-platform="ios"] :is(.im-nav, .im-room, .im-tools, .im-history-media) button,
+  :root[data-platform="ios"] .ios-batch-dock,
+  :root[data-platform="ios"] .wx-batch-bar,
+  :root[data-platform="ios"] .ios-chip,
+  :root[data-platform="ios"] .ios-btn-primary,
+  :root[data-platform="ios"] .ios-btn-secondary,
+  :root[data-platform="ios"] .ios-switch::after,
+  :root[data-platform="ios"] .ios-as-backdrop.ios-as-shake .ios-action-stack {
+    animation: none !important;
+    transition: opacity 140ms ease-out !important;
+  }
+  :root[data-platform="ios"] :is(.im-nav, .im-room, .im-tools, .im-history-media) button:active:not(:disabled) {
+    transform: none !important;
+  }
+  :root[data-platform="ios"] .ios-spinner {
+    animation: none;
+    border-style: dotted;
+  }
+}
+
+/* Dedicated GPU-composited scrim child so sheet drag/dismiss fades opacity instead of background-color */
+:root[data-platform="ios"] .has-ios-scrim {
+  background: transparent !important;
+}
+
+:root[data-platform="ios"] .ios-sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+:root[data-platform="ios"] .has-ios-scrim > :not(.ios-sheet-scrim) {
+  position: relative;
+  z-index: 1;
+}
+
+:root[data-platform="ios"][data-perf-mode="true"] .ios-navbar,
+:root[data-platform="ios"][data-perf-mode="true"] .ios-popover,
+:root[data-platform="ios"][data-perf-mode="true"] .ios-as-card,
+:root[data-platform="ios"][data-perf-mode="true"] .wx-batch-bar,
+:root[data-platform="ios"][data-perf-mode="true"] .msg-bottom-search,
+:root[data-platform="ios"][data-perf-mode="true"] .ios-batch-dock,
+:root[data-platform="ios"][data-perf-mode="true"] .profile-bottom-bar,
+:root[data-platform="ios"][data-perf-mode="true"] .ios-account-bottom-bar,
+:root[data-platform="ios"][data-perf-mode="true"] .modal-footer,
+:root[data-platform="ios"][data-perf-mode="true"] .ios-drag-floating.is-lifted {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: var(--ios-bg-elevated) !important;
+}
+
+/* P1-1: Removed :root.ios-animating global style-invalidation rule; active surfaces promote individually via .ios-anim-active. */
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-platform="ios"] .ios-navbar,
+  :root[data-platform="ios"] .ios-popover,
+  :root[data-platform="ios"] .ios-as-card,
+  :root[data-platform="ios"] .wx-batch-bar,
+  :root[data-platform="ios"] .msg-bottom-search,
+  :root[data-platform="ios"] .ios-batch-dock,
+  :root[data-platform="ios"] .profile-bottom-bar,
+  :root[data-platform="ios"] .ios-account-bottom-bar,
+  :root[data-platform="ios"] .modal-footer,
+  :root[data-platform="ios"] .ios-drag-floating.is-lifted {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--ios-bg-elevated) !important;
+  }
+}
+
+:root[data-platform="ios"][data-reduce-transparency="true"] .ios-navbar,
+:root[data-platform="ios"][data-reduce-transparency="true"] .ios-popover,
+:root[data-platform="ios"][data-reduce-transparency="true"] .ios-as-card,
+:root[data-platform="ios"][data-reduce-transparency="true"] .wx-batch-bar,
+:root[data-platform="ios"][data-reduce-transparency="true"] .msg-bottom-search,
+:root[data-platform="ios"][data-reduce-transparency="true"] .ios-batch-dock,
+:root[data-platform="ios"][data-reduce-transparency="true"] .profile-bottom-bar,
+:root[data-platform="ios"][data-reduce-transparency="true"] .ios-account-bottom-bar,
+:root[data-platform="ios"][data-reduce-transparency="true"] .modal-footer,
+:root[data-platform="ios"][data-reduce-transparency="true"] .ios-drag-floating.is-lifted {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: var(--ios-bg-elevated) !important;
+}
+
+/* Native HTML fallback tab bar (only visible if native UIKit tab bar hasn't acked yet) */
+:root[data-platform="ios"]:not(.native-ios-tabs) .wx-mobile .mobile-bottom-nav {
+  background: var(--ios-tab-glass-bg) !important;
+  border-top: 0.5px solid var(--ios-separator) !important;
+}
+
+:root[data-platform="ios"].native-ios-tabs .wx-mobile .mobile-bottom-nav {
+  display: none !important;
+}
+
+:root[data-platform="ios"].native-ios-tabs-visible .wx-mobile .mobile-im-scroll {
+  padding-bottom: max(calc(var(--native-ios-tab-inset, 0px) + 28px), calc(env(safe-area-inset-bottom, 0px) + 28px)) !important;
+}
+
+/* Helper classes for iOS pushed page headers/rows/swatches */
+:root[data-platform="ios"] .ios-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ios-bg-fill-tertiary);
+  overflow: hidden;
+}
+:root[data-platform="ios"] .ios-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ios-tint);
+  transition: width 220ms ease;
+}
+:root[data-platform="ios"] .ios-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1.8px solid var(--ios-label-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #FFFFFF;
+}
+:root[data-platform="ios"] .ios-check.checked {
+  background: var(--ios-tint);
+  border-color: var(--ios-tint);
+}
+:root[data-platform="ios"] .ios-check svg {
+  width: 13px;
+  height: 13px;
+}
+:root[data-platform="ios"] .ios-about-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 28px 20px 20px;
+  gap: 8px;
+}
+:root[data-platform="ios"] .ios-about-hero .ios-me-avatar {
+  width: 72px;
+  height: 72px;
+  border-radius: 18px;
+}
+:root[data-platform="ios"] .ios-empty-state {
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--ios-label-secondary);
+  font-size: 14.5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+:root[data-platform="ios"] .ios-empty-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ios-tint-soft);
+  color: var(--ios-tint);
+  font: 600 14px/1 var(--ios-font-sans);
+  cursor: pointer;
+}
+:root[data-platform="ios"] .ios-log-box {
+  margin: 0;
+  padding: 12px 14px;
+  font-family: var(--ios-font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ios-label-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+:root[data-platform="ios"] .ios-swatch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  gap: 8px;
+}
+:root[data-platform="ios"] .ios-swatch-dot {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 2.5px solid transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+}
+:root[data-platform="ios"] .ios-swatch-dot.active {
+  box-shadow: 0 0 0 2px var(--ios-bg-elevated), 0 0 0 4px var(--ios-tint);
+}
+:root[data-platform="ios"] .ios-code-box {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ios-bg-grouped);
+  font-family: var(--ios-font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ios-label-secondary);
+  word-break: break-all;
+  text-align: left;
+  border: 0.5px solid var(--ios-separator);
+}
+:root[data-platform="ios"] .ios-me-val-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+:root[data-platform="ios"] .ios-settings-card-group {
+  margin: 0 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+:root[data-platform="ios"] .ios-proxy-pool-card {
+  margin: 0 16px 14px;
+}
+:root[data-platform="ios"] .ios-node-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 10px 14px;
+  position: relative;
+}
+:root[data-platform="ios"] .ios-node-row + .ios-node-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 0;
+  height: 0.5px;
+  background: var(--ios-separator);
+}
+:root[data-platform="ios"] .ios-node-check {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--ios-tint);
+  flex-shrink: 0;
+}
+:root[data-platform="ios"] .ios-sync-subpage .cloud-provider-tabs {
+  display: none !important;
+}
+:root[data-platform="ios"] .ios-sync-subpage .self-hosted-status-card {
+  background: var(--ios-bg-fill-quaternary);
+  border: 0.5px solid var(--ios-separator);
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+:root[data-platform="ios"] .ios-sync-subpage .sync-collapse-box {
+  border: none;
+  padding: 12px 14px;
+}
+:root[data-platform="ios"] .ios-sync-subpage .sync-collapse-summary {
+  font-size: calc(15px * min(var(--ios-font-scale), 1.12));
+  font-weight: 600;
+  color: var(--ios-tint);
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+:root[data-platform="ios"] .ios-inline-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+:root[data-platform="ios"] .ios-inline-actions > .ios-chip {
+  min-height: 36px;
+}
+:root[data-platform="ios"] .ios-pushed-page .pool-tabs-row {
+  margin: 0;
+  padding: 0;
+}
+:root[data-platform="ios"] .ios-pushed-page .setting-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+:root[data-platform="ios"] .ios-pushed-page .appearance-seg {
+  display: flex;
+  padding: 2.5px;
+  border-radius: 9.5px;
+  background: var(--ios-bg-fill-tertiary);
+  gap: 2px;
+}
+:root[data-platform="ios"] .ios-pushed-page .appearance-seg-btn {
+  border: none;
+  border-radius: 7.5px;
+  min-height: 32px;
+  padding: 4px 10px;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font-weight: 500;
+}
+:root[data-platform="ios"] .ios-pushed-page .appearance-seg-btn.active {
+  background: var(--ios-bg-elevated);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+  font-weight: 600;
+}
+:root[data-platform="ios"] .ios-pushed-page .appearance-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+:root[data-platform="ios"] .ios-pushed-page .notify-sound-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 0;
+}
+:root[data-platform="ios"] .ios-pushed-page .notify-sound-presets {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start !important;
+  align-items: center;
+  flex: 0 0 auto !important;
+  gap: 8px;
+}
+:root[data-platform="ios"] .ios-pushed-page .notify-preset-btn {
+  flex: 0 0 auto !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  padding: 0 14px !important;
+  border-radius: 999px !important;
+  border: none;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+:root[data-platform="ios"] .ios-pushed-page .notify-preset-btn.active {
+  background: var(--ios-tint);
+  color: #FFFFFF;
+}
+:root[data-platform="ios"] .ios-pushed-page .sync-relay-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-direction: row-reverse;
+  gap: 12px;
+  min-height: 44px;
+  padding: 4px 0;
+  font-size: calc(14.5px * min(var(--ios-font-scale), 1.12));
+  color: var(--ios-label-primary);
+}
+:root[data-platform="ios"] .ios-pushed-page .sync-relay-toggle > span {
+  flex: 1;
+  min-width: 0;
+}
+:root[data-platform="ios"] .ios-pushed-page .sync-account-picker {
+  background: var(--ios-bg-elevated);
+  border-radius: 14px;
+  padding: 12px 14px;
+  margin-top: 10px;
+}
+:root[data-platform="ios"] .wx-mobile .ios-search-box input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  display: none;
+}
+:root[data-platform="ios"] .wx-mobile .ios-pushed-page .btn.mini-test-btn {
+  min-height: 36px;
+  border-radius: 10px;
+  padding: 0 12px;
+}
+
+/* ============================================================================
+ * Orca v9 Upgrades: Navigation Stack, More Sheet, Account Profile,
+ * QQ Multi-Select Picker, Auto-Expanding Chat Composer, Chat Media & Tray
+ * ============================================================================ */
+
+:root[data-platform="ios"] .ios-pushed-page {
+  touch-action: pan-y;
+}
+
+:root[data-platform="ios"] .ios-pushed-page.is-swiping {
+  transition: none !important;
+  animation: none !important;
+}
+
+:root[data-platform="ios"] .ios-pushed-page.is-swiping-under {
+  transition: none !important;
+}
+
+:root[data-platform="ios"] .ios-pushed-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 105;
+  background: var(--ios-pushed-scrim);
+  pointer-events: none;
+}
+
+/* Deterministic z-index stacking across all pushed hierarchies:
+   90 Chat (Group / Direct) < 94 Chat Settings < 96 Chat History < 98 Chat Media
+   < 100 Profile / About < 102..104 Multi-Select < 106 Fullscreen Modals < 108 Modal Subviews
+   < 120 Sheets < 130 Action Sheets */
+:root[data-platform="ios"] .ios-pushed-backdrop:has(+ #ios-group-chat-page),
+:root[data-platform="ios"] .ios-pushed-backdrop:has(+ #ios-direct-chat-page) { z-index: 89; }
+:root[data-platform="ios"] #ios-group-chat-page,
+:root[data-platform="ios"] #ios-direct-chat-page { z-index: 90; }
+:root[data-platform="ios"] .ios-pushed-backdrop:has(+ #ios-chat-settings-page) { z-index: 93; }
+:root[data-platform="ios"] #ios-chat-settings-page { z-index: 94; }
+:root[data-platform="ios"] .ios-pushed-backdrop:has(+ #ios-chat-history-page),
+:root[data-platform="ios"] .ios-pushed-backdrop:has(+ #ios-direct-topics-page) { z-index: 95; }
+:root[data-platform="ios"] #ios-chat-history-page,
+:root[data-platform="ios"] #ios-direct-topics-page { z-index: 96; }
+:root[data-platform="ios"] .ios-pushed-backdrop:has(+ #ios-chat-media-page) { z-index: 97; }
+:root[data-platform="ios"] #ios-chat-media-page { z-index: 98; }
+:root[data-platform="ios"] .ios-pushed-backdrop:has(+ #ios-account-profile-page),
+:root[data-platform="ios"] .ios-pushed-backdrop:has(+ #ios-about-page) { z-index: 99; }
+:root[data-platform="ios"] #ios-account-profile-page,
+:root[data-platform="ios"] #ios-about-page { z-index: 100; }
+:root[data-platform="ios"] .ios-pushed-backdrop:has(+ #ios-multiselect-page) { z-index: 101; }
+:root[data-platform="ios"] #ios-multiselect-page { z-index: 102; }
+:root[data-platform="ios"] .ios-pushed-backdrop:has(+ #ios-multiselect-config-page) { z-index: 103; }
+:root[data-platform="ios"] #ios-multiselect-config-page { z-index: 104; }
+:root[data-platform="ios"] .ios-subview-backdrop { z-index: 107; }
+:root[data-platform="ios"] .ios-subview-page { z-index: 108; }
+
+:root[data-platform="ios"] .ios-nav-btn.muted {
+  color: var(--ios-label-tertiary);
+  opacity: 0.65;
+}
+
+:root[data-platform="ios"] .ios-nav-pill-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ios-tint);
+  color: #FFFFFF;
+  font: 600 calc(14px * min(var(--ios-font-scale, 1), 1.12))/1 var(--ios-font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-platform="ios"] .ios-nav-pill-btn:disabled {
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-tertiary);
+  cursor: default;
+}
+
+/* More Sheet (3-col header: 重置 | 更多 | 完成 + direct drag handles) */
+:root[data-platform="ios"] .v2-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: var(--ios-sheet-backdrop, rgba(0, 0, 0, 0.36));
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+:root[data-platform="ios"] .v2-sheet-backdrop:has(> .just-opened) {
+  animation: iosFadeIn 180ms ease-out;
+}
+
+@keyframes iosFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+:root[data-platform="ios"] .v2-sheet-panel {
+  position: relative;
+  width: 100%;
+  background: var(--ios-bg-grouped);
+  border-top-left-radius: 26px;
+  border-top-right-radius: 26px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.18);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+:root[data-platform="ios"] .v2-sheet-panel.just-opened {
+  animation: iosSheetUp 280ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+:root[data-platform="ios"] .v2-sheet-grabber-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 9px 0 4px;
+  flex-shrink: 0;
+  touch-action: none;
+}
+
+:root[data-platform="ios"] .v2-sheet-grabber {
+  width: 36px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--ios-label-tertiary);
+  opacity: 0.65;
+}
+
+:root[data-platform="ios"] .v2-sheet-header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 6px 16px 10px;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+:root[data-platform="ios"] .v2-sheet-title {
+  font-size: calc(17px * min(var(--ios-font-scale, 1), 1.15));
+  font-weight: 600;
+  color: var(--ios-label-primary);
+  text-align: center;
+}
+
+:root[data-platform="ios"] .v2-sheet-btn {
+  justify-self: start;
+  border: none;
+  background: transparent;
+  color: var(--ios-tint);
+  font: 500 calc(16px * min(var(--ios-font-scale, 1), 1.12))/1.2 var(--ios-font-sans);
+  padding: 6px 4px;
+  min-height: 34px;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .v2-sheet-btn.right {
+  justify-self: end;
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .v2-sheet-btn.muted {
+  color: var(--ios-label-tertiary);
+}
+
+:root[data-platform="ios"] .orca-more-hint {
+  text-align: center;
+  padding: 2px 20px 12px;
+  font-size: calc(13.5px * min(var(--ios-font-scale, 1), 1.12));
+  color: var(--ios-label-secondary);
+  line-height: 1.35;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .v2-sheet-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 4px 0 calc(24px + env(safe-area-inset-bottom, 0px));
+}
+
+:root[data-platform="ios"] .orca-more-primary-sec {
+  margin-top: 2px;
+}
+
+:root[data-platform="ios"] .orca-more-group {
+  position: relative;
+  border-radius: 16px;
+}
+
+:root[data-platform="ios"] .orca-more-group.is-drag-active {
+  overflow: visible;
+}
+
+:root[data-platform="ios"] .orca-more-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 14px 0 6px;
+  background: var(--ios-bg-elevated);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+:root[data-platform="ios"] .orca-more-group.is-drag-active > .orca-more-row {
+  will-change: transform;
+}
+
+:root[data-platform="ios"] .orca-more-group > .orca-more-row:first-child {
+  border-top-left-radius: 16px;
+  border-top-right-radius: 16px;
+}
+
+:root[data-platform="ios"] .orca-more-group > .orca-more-row:last-child,
+:root[data-platform="ios"] .orca-more-group > .orca-more-row:has(+ .ios-drag-empty-hint) {
+  border-bottom-left-radius: 16px;
+  border-bottom-right-radius: 16px;
+}
+
+:root[data-platform="ios"] .orca-more-row + .orca-more-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 52px;
+  right: 0;
+  height: 0.5px;
+  background: var(--ios-separator);
+  transition: opacity 140ms ease;
+}
+
+:root[data-platform="ios"] .orca-more-row.is-placeholder::before,
+:root[data-platform="ios"] .orca-more-row.is-placeholder + .orca-more-row::before {
+  opacity: 0;
+}
+
+:root[data-platform="ios"] .orca-more-row.is-placeholder {
+  background: var(--ios-drag-slot-bg);
+  pointer-events: none;
+}
+
+:root[data-platform="ios"] .orca-more-row.is-placeholder > * {
+  opacity: 0;
+  visibility: hidden;
+}
+
+:root[data-platform="ios"] .ios-drag-empty-hint {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  font-size: 13px;
+  color: var(--ios-label-tertiary);
+}
+
+:root[data-platform="ios"] .ios-drag-empty-hint.is-hidden {
+  display: none;
+}
+
+:root[data-platform="ios"] .orca-more-row-tap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 0 8px 0 10px;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font: 500 calc(16px * min(var(--ios-font-scale, 1), 1.15))/1.3 var(--ios-font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .orca-more-icon {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ios-label-primary);
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .orca-more-icon svg {
+  width: 21px;
+  height: 21px;
+}
+
+:root[data-platform="ios"] .orca-more-title {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-platform="ios"] .more-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--ios-label-tertiary);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .orca-drag-handle {
+  width: 36px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ios-label-tertiary);
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .orca-drag-handle svg {
+  width: 18px;
+  height: 18px;
+}
+
+:root[data-platform="ios"] .ios-drag-floating {
+  position: fixed;
+  z-index: 9999;
+  margin: 0;
+  box-sizing: border-box;
+  border-radius: 0;
+  color: var(--ios-label-primary);
+  font-family: var(--ios-font-sans);
+  background: var(--ios-bg-elevated) !important;
+  box-shadow: 0 0 0 rgba(0, 0, 0, 0);
+  scale: 1;
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  will-change: transform, scale;
+  transform-origin: center center;
+  transition:
+    scale 180ms cubic-bezier(0.2, 0.9, 0.25, 1),
+    border-radius 180ms ease-out;
+}
+
+:root[data-platform="ios"] .ios-drag-floating::before {
+  display: none !important;
+}
+
+:root[data-platform="ios"] .ios-drag-floating.is-lifted {
+  scale: 1.03;
+  border-radius: 14px;
+  background: var(--ios-drag-floating-bg) !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--ios-drag-floating-shadow);
+}
+
+:root[data-platform="ios"] .ios-drag-floating.is-lifted .orca-drag-handle,
+:root[data-platform="ios"] .ios-drag-floating.is-lifted .mob-drag-handle {
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-chat-drag-floating {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+:root[data-platform="ios"] .ios-chat-drag-floating.is-lifted {
+  scale: 1.024;
+  border-radius: 14px;
+}
+
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-drag-floating,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-drag-floating.is-lifted,
+:root[data-platform="ios"][data-reduce-motion="true"] .ios-drag-floating.is-settling {
+  scale: 1 !important;
+  transition: none !important;
+}
+
+:root[data-platform="ios"] .ios-drag-floating.is-settling {
+  scale: 1;
+  background: var(--ios-bg-elevated) !important;
+  box-shadow: 0 0 0 rgba(0, 0, 0, 0);
+  transition:
+    transform 230ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 230ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 230ms ease-out,
+    background-color 230ms ease-out,
+    border-radius 230ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-platform="ios"] .ios-drag-floating,
+  :root[data-platform="ios"] .ios-drag-floating.is-lifted,
+  :root[data-platform="ios"] .ios-drag-floating.is-settling {
+    scale: 1 !important;
+    transition: none;
+  }
+}
+
+/* Root tab wrapper for promoted secondary pages */
+:root[data-platform="ios"] .ios-promoted-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--ios-bg-grouped);
+}
+
+/* Contact Profile Page (Apple HIG Surface) */
+:root[data-platform="ios"] .profile-hero {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+  background: var(--ios-bg-elevated);
+  overflow: hidden;
+}
+
+:root[data-platform="ios"] .profile-hero.personalized {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--profile-accent, var(--ios-tint)) 14%, var(--ios-bg-elevated)) 0%,
+    var(--ios-bg-elevated) 72%
+  );
+}
+
+:root[data-platform="ios"] .profile-hero-watermark {
+  position: absolute;
+  right: -8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 82px;
+  height: 82px;
+  opacity: 0.08;
+  pointer-events: none;
+  object-fit: contain;
+}
+
+:root[data-platform="ios"] .profile-hero-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--profile-accent, var(--ios-tint)) 15%, transparent);
+  color: var(--profile-accent, var(--ios-tint));
+}
+
+:root[data-platform="ios"] .profile-hero-avatar {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 21px;
+  font-weight: 700;
+  color: #FFFFFF;
+  background: var(--profile-accent, var(--ios-tint));
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+:root[data-platform="ios"] .profile-hero-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+:root[data-platform="ios"] .profile-hero-body {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-width: 0;
+}
+
+:root[data-platform="ios"] .profile-hero-name {
+  font-size: calc(19px * var(--ios-font-scale, 1));
+  font-weight: 600;
+  color: var(--ios-label-primary);
+  line-height: 1.28;
+  word-break: break-word;
+}
+
+:root[data-platform="ios"] .profile-hero-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: calc(13px * var(--ios-font-scale, 1));
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .profile-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .profile-hero-email {
+  margin-top: 3px;
+  font-size: calc(12.5px * var(--ios-font-scale, 1));
+  color: var(--ios-label-tertiary);
+  word-break: break-all;
+}
+
+:root[data-platform="ios"] .profile-kv-row {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+:root[data-platform="ios"] .profile-kv-label {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding-top: 1px;
+}
+
+:root[data-platform="ios"] .profile-kv-value {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  text-align: right;
+}
+
+:root[data-platform="ios"] .profile-detail-wrap {
+  font-size: calc(14.5px * min(var(--ios-font-scale, 1), 1.12));
+  color: var(--ios-label-secondary);
+  line-height: 1.4;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  text-align: right;
+  max-width: 100%;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+:root[data-platform="ios"] .profile-quota-sub {
+  margin-top: 3px;
+  font-size: calc(13px * min(var(--ios-font-scale, 1), 1.12));
+  color: var(--ios-label-secondary);
+  line-height: 1.4;
+  white-space: normal;
+  word-break: break-word;
+}
+
+:root[data-platform="ios"] .profile-bottom-bar {
+  flex-shrink: 0;
+  padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--ios-nav-glass, var(--ios-bg-elevated));
+  border-top: 0.5px solid var(--ios-separator);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+}
+
+:root[data-platform="ios"] .profile-action-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+:root[data-platform="ios"] .profile-action-btn {
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  padding: 0 16px;
+  border-radius: 14px;
+  border: none;
+  font-size: calc(16px * min(var(--ios-font-scale, 1), 1.12));
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: opacity 140ms ease, transform 120ms ease;
+}
+
+:root[data-platform="ios"] .profile-action-btn svg {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  display: block;
+}
+
+:root[data-platform="ios"] .profile-action-btn span {
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+:root[data-platform="ios"] .profile-action-btn:active {
+  transform: scale(0.985);
+  opacity: 0.88;
+}
+
+:root[data-platform="ios"] .profile-msg-btn {
+  background: var(--ios-tint);
+  color: #FFFFFF;
+}
+
+/* Segmented Control in Messages */
+:root[data-platform="ios"] .msg-seg-wrap {
+  padding: 2px 16px 10px;
+}
+
+:root[data-platform="ios"] .ios-segmented {
+  display: flex;
+  padding: 2.5px;
+  border-radius: 10px;
+  background: var(--ios-bg-fill-tertiary);
+  gap: 2px;
+}
+
+:root[data-platform="ios"] .ios-segmented button {
+  flex: 1;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font: 500 calc(13.5px * min(var(--ios-font-scale, 1), 1.12))/1 var(--ios-font-sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-segmented button.active {
+  background: var(--ios-bg-elevated);
+  font-weight: 600;
+  box-shadow: 0 1.5px 4px rgba(0, 0, 0, 0.12);
+}
+
+:root[data-platform="ios"][data-theme="dark"] .ios-segmented button.active {
+  background: #3A3A3C;
+  box-shadow: 0 1.5px 4px rgba(0, 0, 0, 0.36);
+}
+
+/* Multi-Select Contact Picker (Create Group & Broadcast) */
+:root[data-platform="ios"] .ios-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1.75px solid var(--ios-label-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #FFFFFF;
+  background: transparent;
+  transition: background-color 140ms var(--ios-ease-out), border-color 140ms var(--ios-ease-out), transform 180ms var(--ios-ease-out);
+}
+
+:root[data-platform="ios"] .ios-check.checked {
+  background: var(--ios-tint);
+  border-color: var(--ios-tint);
+  animation: iosCheckPop 180ms var(--ios-ease-out);
+}
+
+@keyframes iosCheckPop {
+  0% { transform: scale(0.84); }
+  55% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+:root[data-platform="ios"] .ios-check svg {
+  width: 13px;
+  height: 13px;
+}
+
+:root[data-platform="ios"] .cg-avatar-dot {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 700;
+  color: #FFFFFF;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+:root[data-platform="ios"] .cg-avatar-dot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+:root[data-platform="ios"] .cg-preview-avatars {
+  display: flex;
+  align-items: center;
+}
+
+:root[data-platform="ios"] .cg-mini-av {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #FFFFFF;
+  border: 2px solid var(--ios-bg-elevated);
+  margin-left: -6px;
+}
+
+:root[data-platform="ios"] .cg-mini-av:first-child {
+  margin-left: 0;
+}
+
+:root[data-platform="ios"] .cg-filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 16px 10px;
+}
+
+/* Chat Auto-Expanding Input, Tray Panel, Inline Markdown, & Chat Media */
+:root[data-platform="ios"] .group-composer .group-input-row {
+  align-items: flex-end !important;
+}
+
+:root[data-platform="ios"] .group-composer .composer-input-box textarea.group-chat-input {
+  box-sizing: border-box !important;
+  min-height: 38px !important;
+  max-height: 136px !important;
+  padding: 8px 14px !important;
+  border-radius: 20px !important;
+  border: 0.5px solid var(--ios-separator) !important;
+  background: var(--ios-bg-elevated) !important;
+  color: var(--ios-label-primary) !important;
+  font: 400 calc(15.5px * var(--ios-font-scale, 1))/1.42 var(--ios-font-sans) !important;
+  outline: none !important;
+  box-shadow: none !important;
+  resize: none !important;
+  -webkit-appearance: none;
+}
+
+:root[data-platform="ios"] .group-composer .composer-input-box textarea.group-chat-input:focus {
+  border-color: var(--ios-tint) !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+:root[data-platform="ios"] .chat-plus-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 0.5px solid var(--ios-separator);
+  background: var(--ios-bg-elevated);
+  color: var(--ios-label-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1), background-color 140ms ease;
+  margin-bottom: 2px;
+}
+
+:root[data-platform="ios"] .chat-plus-btn svg {
+  width: 19px;
+  height: 19px;
+}
+
+:root[data-platform="ios"] .chat-plus-btn.open {
+  transform: rotate(45deg);
+  background: var(--ios-bg-fill-tertiary);
+}
+
+:root[data-platform="ios"] .chat-tray-panel {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px 6px;
+  padding: 14px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--ios-bg-grouped);
+  border-top: 0.5px solid var(--ios-separator);
+  animation: iosTrayIn 200ms var(--ios-ease-out);
+}
+
+@keyframes iosTrayIn {
+  from { opacity: 0; transform: translate3d(0, 12px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+:root[data-platform="ios"] .chat-tray-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  padding: 6px 2px;
+  cursor: pointer;
+  animation: iosTrayItemIn 220ms var(--ios-ease-out) both;
+}
+
+:root[data-platform="ios"] .chat-tray-item:nth-child(2) { animation-delay: 25ms; }
+:root[data-platform="ios"] .chat-tray-item:nth-child(3) { animation-delay: 50ms; }
+:root[data-platform="ios"] .chat-tray-item:nth-child(4) { animation-delay: 75ms; }
+:root[data-platform="ios"] .chat-tray-item:nth-child(5) { animation-delay: 100ms; }
+
+@keyframes iosTrayItemIn {
+  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(0.96); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+:root[data-platform="ios"] .chat-tray-item:active .chat-tray-icon {
+  transform: scale(0.94);
+  background: var(--ios-bg-fill-tertiary);
+}
+
+:root[data-platform="ios"] .chat-tray-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background: var(--ios-bg-elevated);
+  color: var(--ios-label-primary);
+  border: 0.5px solid var(--ios-separator);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+
+:root[data-platform="ios"] .chat-tray-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+:root[data-platform="ios"] .chat-tray-label {
+  font-size: calc(12px * min(var(--ios-font-scale, 1), 1.12));
+  color: var(--ios-label-secondary);
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .chat-inline-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-family: var(--ios-font-mono);
+  font-size: 0.9em;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .chat-nav-profile-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font: 600 calc(15.5px * min(var(--ios-font-scale, 1), 1.12))/1.2 var(--ios-font-sans);
+  cursor: pointer;
+  max-width: 100%;
+  padding: 4px 6px;
+  border-radius: 999px;
+}
+
+:root[data-platform="ios"] .chat-nav-profile-btn:active {
+  background: var(--ios-bg-fill-quaternary);
+}
+
+:root[data-platform="ios"] .chat-nav-mini-av {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #FFFFFF;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+:root[data-platform="ios"] .chat-nav-mini-av img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+:root[data-platform="ios"] .chat-nav-profile-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-platform="ios"] .chat-media-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-right: 4px;
+}
+
+:root[data-platform="ios"] .chat-media-mini {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  object-fit: cover;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: #FFFFFF;
+  background: var(--ios-tint);
+}
+
+:root[data-platform="ios"] .chat-media-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 0 16px 24px;
+}
+
+:root[data-platform="ios"] .chat-media-tile {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  border: 0.5px solid var(--ios-separator);
+  overflow: hidden;
+  background: var(--ios-bg-fill-tertiary);
+  padding: 0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+:root[data-platform="ios"] .chat-media-tile img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+:root[data-platform="ios"] .chat-media-tile-name {
+  position: relative;
+  z-index: 1;
+  padding: 4px 6px;
+  font-size: 10.5px;
+  color: #FFFFFF;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.58));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+:root[data-platform="ios"] .chat-file-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--ios-tint);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-row-icon.mono {
+  background: var(--ios-bg-fill-tertiary) !important;
+  color: var(--ios-label-primary) !important;
+  width: 28px;
+  height: 28px;
+  border-radius: 7.5px;
+}
+
+:root[data-platform="ios"] .ios-row-icon.mono svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* iOS Settings Root Profile Card */
+:root[data-platform="ios"] .ios-me-profile {
+  width: 100%;
+  border: none;
+  border-radius: 16px;
+  background: var(--ios-bg-elevated);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  text-align: left;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-group .ios-row:first-child {
+  border-top-left-radius: 14px;
+  border-top-right-radius: 14px;
+}
+
+:root[data-platform="ios"] .ios-group .ios-row:last-child {
+  border-bottom-left-radius: 14px;
+  border-bottom-right-radius: 14px;
+}
+
+:root[data-platform="ios"] .wx-mobile .empty-list {
+  padding: 36px 24px;
+  gap: 10px;
+}
+
+:root[data-platform="ios"] .wx-mobile .im-empty-actions {
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0 8px;
+}
+
+:root[data-platform="ios"] .wx-mobile .im-empty-actions .btn {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font-size: calc(15px * min(var(--ios-font-scale, 1), 1.1));
+}
+
+/* Beat .wx-mobile > *:not(...) (0,5,0) so full-screen pushed overlays & sheets stay fixed across sibling slots */
+:root[data-platform="ios"] :is(.wx-mobile, #ios-group-stage-slot, #ios-chat-settings-slot, #ios-secondary-pages-slot, #ios-overlay-root, #ios-modal-slot, #ios-sheets-slot) > .ios-pushed-backdrop {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 105 !important;
+}
+
+:root[data-platform="ios"] :is(.wx-mobile, #ios-group-stage-slot, #ios-chat-settings-slot, #ios-secondary-pages-slot, #ios-overlay-root, #ios-modal-slot, #ios-sheets-slot) > .ios-pushed-page {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 106 !important;
+}
+
+:root[data-platform="ios"] :is(.wx-mobile, #ios-group-stage-slot, #ios-modal-slot) > .ios-pushed-backdrop:has(+ #ios-group-chat-page),
+:root[data-platform="ios"] :is(.wx-mobile, #ios-group-stage-slot, #ios-modal-slot) > .ios-pushed-backdrop:has(+ #ios-direct-chat-page) { z-index: 89 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-group-stage-slot, #ios-modal-slot) > #ios-group-chat-page,
+:root[data-platform="ios"] :is(.wx-mobile, #ios-group-stage-slot, #ios-modal-slot) > #ios-direct-chat-page { z-index: 90 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-chat-settings-slot) > .ios-pushed-backdrop:has(+ #ios-chat-settings-page) { z-index: 93 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-chat-settings-slot) > #ios-chat-settings-page { z-index: 94 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-chat-settings-slot) > .ios-pushed-backdrop:has(+ #ios-chat-history-page),
+:root[data-platform="ios"] :is(.wx-mobile, #ios-chat-settings-slot) > .ios-pushed-backdrop:has(+ #ios-direct-topics-page) { z-index: 95 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-chat-settings-slot) > #ios-chat-history-page,
+:root[data-platform="ios"] :is(.wx-mobile, #ios-chat-settings-slot) > #ios-direct-topics-page { z-index: 96 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-secondary-pages-slot) > .ios-pushed-backdrop:has(+ #ios-chat-media-page) { z-index: 97 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-secondary-pages-slot) > #ios-chat-media-page { z-index: 98 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-secondary-pages-slot) > .ios-pushed-backdrop:has(+ #ios-account-profile-page),
+:root[data-platform="ios"] :is(.wx-mobile, #ios-secondary-pages-slot) > .ios-pushed-backdrop:has(+ #ios-about-page) { z-index: 99 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-secondary-pages-slot) > #ios-account-profile-page,
+:root[data-platform="ios"] :is(.wx-mobile, #ios-secondary-pages-slot) > #ios-about-page { z-index: 100 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-secondary-pages-slot) > .ios-pushed-backdrop:has(+ #ios-multiselect-page) { z-index: 101 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-secondary-pages-slot) > #ios-multiselect-page { z-index: 102 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-secondary-pages-slot) > .ios-pushed-backdrop:has(+ #ios-multiselect-config-page) { z-index: 103 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-secondary-pages-slot) > #ios-multiselect-config-page { z-index: 104 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > .ios-pushed-backdrop:has(+ #ios-group-edit-page) { z-index: 105 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > #ios-group-edit-page { z-index: 106 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > .ios-pushed-backdrop:has(+ #ios-account-page) { z-index: 105 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > #ios-account-page { z-index: 106 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > .ios-pushed-backdrop:has(+ #ios-welfare-page) { z-index: 105 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > #ios-welfare-page { z-index: 106 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > .ios-pushed-backdrop:has(+ #ios-group-files-page),
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > .ios-pushed-backdrop:has(+ #ios-group-knowledge-page),
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > .ios-pushed-backdrop:has(+ #ios-note-editor-page),
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > .ios-pushed-backdrop:has(+ #ios-media-preview-page) { z-index: 105 !important; }
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > #ios-group-files-page,
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > #ios-group-knowledge-page,
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > #ios-note-editor-page,
+:root[data-platform="ios"] :is(.wx-mobile, #ios-modal-slot) > #ios-media-preview-page { z-index: 106 !important; }
+
+:root[data-platform="ios"] :is(.wx-mobile, #ios-overlay-root, #ios-sheets-slot) > .v2-sheet-backdrop,
+:root[data-platform="ios"] :is(.wx-mobile, #ios-overlay-root, #ios-sheets-slot) > #ios-group-collab-backdrop {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 120 !important;
+}
+
+:root[data-platform="ios"] :is(.wx-mobile, #ios-overlay-root, #ios-sheets-slot) > #ios-batch-status-backdrop {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 130 !important;
+}
+
+/* Adaptive bottom sheet */
+:root[data-platform="ios"] .v2-sheet-panel.orca-more-sheet {
+  height: auto;
+  max-height: 86%;
+}
+
+:root[data-platform="ios"] .v2-sheet-panel.ios-collab-sheet {
+  height: auto;
+  max-height: min(84%, calc(100% - env(safe-area-inset-top, 0px) - 24px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:root[data-platform="ios"] .ios-collab-seg-wrap {
+  padding: 2px 16px 6px;
+}
+
+:root[data-platform="ios"] .ios-collab-targets-card {
+  margin: 0 16px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--ios-bg-elevated);
+}
+
+:root[data-platform="ios"] :is(.wx-mobile, #ios-overlay-root, #ios-sheets-slot) > #ios-more-backdrop {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 120 !important;
+}
+
+/* Messages tab: base surface, 2-way seg, collapsible headers, bottom floating search */
+:root[data-platform="ios"] .ios-msg-scroll {
+  background: var(--ios-bg-base) !important;
+  padding-bottom: calc(var(--native-ios-tab-inset, 84px) + 74px) !important;
+}
+
+:root[data-platform="ios"] .msg-seg-wrap {
+  padding: 2px 16px 10px;
+}
+
+:root[data-platform="ios"] .msg-group-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px 6px;
+  background: transparent;
+  border: none;
+  color: var(--ios-label-secondary);
+  font: 600 calc(12.5px * min(var(--ios-font-scale, 1), 1.12))/1.2 var(--ios-font-sans);
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  min-height: 36px;
+}
+
+:root[data-platform="ios"] .msg-group-header-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root[data-platform="ios"] .msg-group-chevron {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 200ms ease;
+  opacity: 0.72;
+}
+
+:root[data-platform="ios"] .msg-group-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+
+:root[data-platform="ios"] .msg-group-header.collapsed .msg-group-chevron {
+  transform: rotate(-90deg);
+}
+
+:root[data-platform="ios"] .msg-list.v2-clean {
+  padding: 0 8px 16px;
+}
+
+:root[data-platform="ios"] .msg-bottom-dock {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: calc(var(--native-ios-tab-inset, 84px) + 12px);
+  z-index: 32;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+:root.ios-kb-open[data-platform="ios"] .wx-mobile .msg-bottom-dock {
+  bottom: 10px;
+}
+
+:root.ios-kb-open[data-platform="ios"] .wx-mobile .ios-msg-scroll {
+  padding-bottom: 68px !important;
+}
+
+:root[data-platform="ios"] .wx-mobile.is-ios-messages-tab .ios-msg-scroll:has(.is-multi-select) {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 92px) !important;
+}
+
+:root[data-platform="ios"] .msg-bottom-search {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border-radius: 22px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: rgba(255, 255, 255, 0.86);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 0.5px solid rgba(17, 17, 20, 0.09);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.07);
+}
+
+:root[data-platform="ios"][data-theme="dark"] .msg-bottom-search {
+  background: rgba(34, 34, 38, 0.86);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+}
+
+:root[data-platform="ios"] .msg-bottom-search svg {
+  width: 16px;
+  height: 16px;
+  color: var(--ios-label-secondary);
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .msg-bottom-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font: 400 calc(15px * min(var(--ios-font-scale, 1), 1.12))/1.2 var(--ios-font-sans);
+  outline: none;
+}
+
+:root[data-platform="ios"] .msg-bottom-search input::placeholder {
+  color: var(--ios-label-tertiary);
+}
+
+:root[data-platform="ios"] .ios-msg-plus-popover {
+  width: 176px !important;
+}
+
+:root[data-platform="ios"] .ios-popover-item {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 0 !important;
+  background: transparent;
+  color: var(--ios-label-primary) !important;
+  font: 400 calc(15.5px * min(var(--ios-font-scale, 1), 1.12))/1.2 var(--ios-font-sans);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-popover-item:active {
+  background: var(--ios-bg-fill-quaternary);
+}
+
+:root[data-platform="ios"] .ios-popover-item + .ios-popover-item {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-popover-item svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  flex-shrink: 0;
+  color: var(--ios-label-primary);
+}
+
+/* Minimal Empty States */
+:root[data-platform="ios"] .ios-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 72px 28px 36px;
+  gap: 10px;
+}
+
+:root[data-platform="ios"] .ios-empty-state.compact {
+  padding: 36px 20px;
+}
+
+:root[data-platform="ios"] .ios-empty-title {
+  font: 500 calc(15.5px * min(var(--ios-font-scale, 1), 1.12))/1.35 var(--ios-font-sans);
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-empty-sub {
+  font: 400 calc(13.5px * min(var(--ios-font-scale, 1), 1.12))/1.4 var(--ios-font-sans);
+  color: var(--ios-label-tertiary);
+}
+
+:root[data-platform="ios"] .ios-empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+:root[data-platform="ios"] .ios-empty-pill-btn {
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-tint);
+  font: 500 calc(14px * min(var(--ios-font-scale, 1), 1.12))/1 var(--ios-font-sans);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-platform="ios"] .ios-empty-pill-btn.primary {
+  background: var(--ios-tint);
+  color: #FFFFFF;
+}
+
+:root[data-platform="ios"] .ios-empty-pill-btn:active {
+  opacity: 0.72;
+}
+
+/* Contacts InsetGrouped Accounts */
+:root[data-platform="ios"] .ios-contacts-scroll {
+  background: var(--ios-bg-grouped);
+  padding-top: 2px;
+}
+
+:root[data-platform="ios"] .ios-contacts-scroll.picking {
+  padding-top: 10px;
+  padding-bottom: 10px !important;
+}
+
+:root[data-platform="ios"] .ios-contacts-search-wrap {
+  padding: 2px 16px 10px;
+}
+
+:root[data-platform="ios"] .ios-contact-sec-head {
+  width: 100%;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  font-family: var(--ios-font-sans);
+}
+
+:root[data-platform="ios"] .ios-contact-sec-head-static.has-selection > span:last-child {
+  color: var(--ios-tint);
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .ios-contact-sec-issue-inline {
+  color: var(--ios-orange);
+  font-weight: 500;
+}
+
+:root[data-platform="ios"] .ios-contact-manage-link {
+  border: none;
+  background: transparent;
+  color: var(--ios-tint);
+  font: 500 12.5px/1 var(--ios-font-sans);
+  padding: 4px 2px;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-contact-manage-link:active {
+  opacity: 0.55;
+}
+
+:root[data-platform="ios"] .ios-contact-av-wrap {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-platform="ios"] .ios-contact-av-circle {
+  width: 50px;
+  height: 50px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-weight: 600;
+  font-size: 16px;
+  color: #FFFFFF;
+  background: var(--ios-bg-fill-tertiary);
+}
+
+:root[data-platform="ios"] .ios-contact-av-circle.logo-bg {
+  background: var(--ios-bg-secondary);
+  border: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-contact-av-circle.has-photo {
+  background: transparent;
+  border: none;
+}
+
+:root[data-platform="ios"] .ios-contact-av-logo {
+  width: 72% !important;
+  height: 72% !important;
+  object-fit: contain;
+  display: block;
+}
+
+:root[data-platform="ios"] .ios-contact-av-photo {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 999px;
+  display: block;
+}
+
+:root[data-platform="ios"] .ios-contact-av {
+  width: 50px !important;
+  height: 50px !important;
+  border-radius: 999px !important;
+  font-size: 16px !important;
+}
+
+:root[data-platform="ios"] .ios-contact-status-pip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  border: 2px solid var(--ios-bg-elevated);
+}
+
+:root[data-platform="ios"] .ios-contact-status-pip.err { background: var(--ios-red); }
+:root[data-platform="ios"] .ios-contact-status-pip.warn { background: var(--ios-orange); }
+
+:root[data-platform="ios"] .ios-contact-acc-row + .ios-contact-acc-row::before {
+  left: 78px;
+}
+
+:root[data-platform="ios"] .ios-contacts-scroll.picking .ios-contact-acc-row + .ios-contact-acc-row::before {
+  left: 113px;
+}
+
+:root[data-platform="ios"] .ios-contact-acc-row[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--ios-tint) 9%, var(--ios-bg-elevated));
+}
+
+:root[data-platform="ios"] .ios-contact-acc-row .ios-row-detail {
+  font-size: calc(14.5px * min(var(--ios-font-scale), 1.12));
+}
+
+:root[data-platform="ios"] .ios-contact-acc-row .ios-row-title,
+:root[data-platform="ios"] .ios-contact-group-row .ios-row-title,
+:root[data-platform="ios"] .ios-contact-acc-row .ios-row-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-platform="ios"] .ios-contact-group-row + .ios-contact-group-row::before {
+  left: 68px;
+}
+
+:root[data-platform="ios"] .wx-group-grid.ios-contact-group-mosaic,
+:root[data-platform="ios"] .wx-group-grid-empty.ios-contact-group-mosaic {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  padding: 2px;
+  gap: 2px;
+  flex-shrink: 0;
+  background: var(--ios-bg-secondary);
+  box-shadow: 0 0 0 0.5px var(--ios-separator);
+  overflow: hidden;
+}
+
+:root[data-platform="ios"] .ios-status-err { color: var(--ios-red) !important; }
+:root[data-platform="ios"] .ios-status-warn { color: var(--ios-orange) !important; }
+:root[data-platform="ios"] .ios-status-ok { color: var(--ios-green) !important; }
+
+/* Settings Subpages (Appearance swatches, segmented, range, logs) */
+:root[data-platform="ios"] .ios-settings-scroll {
+  padding: 14px 0 calc(36px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+:root[data-platform="ios"] .ios-seg-compact {
+  width: 148px;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-seg-compact-wide {
+  width: 168px;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .swatch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  gap: 10px;
+}
+
+:root[data-platform="ios"] .swatch-dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+}
+
+:root[data-platform="ios"] .swatch-dot svg {
+  width: 16px;
+  height: 16px;
+}
+
+:root[data-platform="ios"] .swatch-dot.active {
+  box-shadow: 0 0 0 2.5px var(--ios-bg-elevated), 0 0 0 4.5px var(--ios-tint);
+}
+
+:root[data-platform="ios"] .swatch-dot.ios-sw-blue { background: #007AFF; }
+:root[data-platform="ios"] .swatch-dot.ios-sw-indigo { background: #5856D6; }
+:root[data-platform="ios"] .swatch-dot.ios-sw-teal { background: #0D9488; }
+:root[data-platform="ios"] .swatch-dot.ios-sw-green { background: #34C759; }
+:root[data-platform="ios"] .swatch-dot.ios-sw-orange { background: #FF9500; }
+:root[data-platform="ios"] .swatch-dot.ios-sw-pink { background: #FF2D55; }
+
+:root[data-platform="ios"] .ios-range {
+  width: 100%;
+  margin-top: 8px;
+  accent-color: var(--ios-tint);
+}
+
+:root[data-platform="ios"] .ios-diag-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+:root[data-platform="ios"] .ios-diag-head-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+:root[data-platform="ios"] .ios-diag-link-btn {
+  border: none;
+  background: transparent;
+  color: var(--ios-tint);
+  font: 500 13px/1 var(--ios-font-sans);
+  padding: 4px 2px;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-log-box {
+  margin: 0;
+  padding: 12px 14px;
+  font: 400 11.5px/1.45 var(--ios-font-mono);
+  color: var(--ios-label-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+/* Groups / Notes / Prompts / Profile CSP-safe helpers */
+:root[data-platform="ios"] .ios-muted-title {
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-full-btn {
+  width: 100%;
+}
+
+:root[data-platform="ios"] .ios-profile-quota-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+:root[data-platform="ios"] .ios-profile-quota-val {
+  font-size: calc(14.5px * min(var(--ios-font-scale, 1), 1.12));
+  color: var(--ios-label-secondary);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-progress-fill.tone-tint { background: var(--ios-tint); }
+:root[data-platform="ios"] .ios-progress-fill.tone-warn { background: var(--ios-orange); }
+:root[data-platform="ios"] .ios-progress-fill.tone-err { background: var(--ios-red); }
+:root[data-platform="ios"] .ios-progress-fill.tone-muted { background: var(--ios-label-tertiary); }
+:root[data-platform="ios"] .ios-progress-fill.is-muted { opacity: 0.35; }
+
+:root[data-platform="ios"] .ios-profile-node-sub {
+  font-size: 12.5px;
+  color: var(--ios-label-tertiary);
+}
+
+:root[data-platform="ios"] .ios-row-danger .ios-row-title,
+:root[data-platform="ios"] .ios-row-danger .ios-row-icon {
+  color: var(--ios-red) !important;
+}
+
+:root[data-platform="ios"] .ios-row-danger:disabled {
+  opacity: 0.4;
+}
+
+:root[data-platform="ios"] .ios-media-seg-wrap {
+  padding: 0 16px 14px;
+}
+
+:root[data-platform="ios"] .ios-inline-row-ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-inline-link-btn {
+  border: none;
+  background: transparent;
+  color: var(--ios-tint);
+  font: 500 14px/1 var(--ios-font-sans);
+  padding: 6px 4px;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-inline-link-btn.danger {
+  color: var(--ios-red);
+}
+
+:root[data-platform="ios"] .ios-account-action-btn.bold {
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .ios-account-action-btn.danger {
+  color: var(--ios-red);
+}
+
+:root[data-platform="ios"] .ios-note-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+:root[data-platform="ios"] .ios-ag-rename-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font: 500 calc(15.5px * min(var(--ios-font-scale, 1), 1.12))/1.3 var(--ios-font-sans);
+  padding: 0;
+  outline: none;
+}
+
+:root[data-platform="ios"] .ios-account-form-page .ios-row.is-unsupported {
+  opacity: 0.45;
+}
+
+/* Direct Cross-Group Drag for AI Platforms */
+:root[data-platform="ios"] .ios-plat-drag-row {
+  min-height: 58px;
+  padding: 0 12px 0 6px;
+}
+
+:root[data-platform="ios"] .ios-plat-drag-row + .ios-plat-drag-row::before {
+  left: 56px;
+}
+
+:root[data-platform="ios"] .ios-plat-drag-row.is-unsupported .ios-plat-tap {
+  opacity: 0.48;
+}
+
+:root[data-platform="ios"] .ios-plat-tap {
+  padding: 9px 6px 9px 10px;
+  min-height: 58px;
+}
+
+:root[data-platform="ios"] .ios-plat-tap.static {
+  cursor: default;
+}
+
+:root[data-platform="ios"] .ios-plat-tap.static:active {
+  opacity: 1;
+}
+
+/* CSP-safe styles (Tauri style-src nonce ignores 'unsafe-inline' on style attributes) */
+:root[data-platform="ios"] .ios-pushed-page .appearance-swatch {
+  -webkit-appearance: none;
+  appearance: none;
+  padding: 0;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .appearance-swatch[data-appearance-accent="#6d28d9"] { background: #6d28d9; }
+:root[data-platform="ios"] .ios-pushed-page .appearance-swatch[data-appearance-accent="#2563eb"] { background: #2563eb; }
+:root[data-platform="ios"] .ios-pushed-page .appearance-swatch[data-appearance-accent="#0891b2"] { background: #0891b2; }
+:root[data-platform="ios"] .ios-pushed-page .appearance-swatch[data-appearance-accent="#10b981"] { background: #10b981; }
+:root[data-platform="ios"] .ios-pushed-page .appearance-swatch[data-appearance-accent="#f97316"] { background: #f97316; }
+:root[data-platform="ios"] .ios-pushed-page .appearance-swatch[data-appearance-accent="#ec4899"] { background: #ec4899; }
+:root[data-platform="ios"] .ios-pushed-page .appearance-swatch[data-appearance-accent="#64748b"] { background: #64748b; }
+
+:root[data-platform="ios"] .ios-ic-indigo { background: #5856D6; }
+:root[data-platform="ios"] .ios-ic-blue { background: #007AFF; }
+:root[data-platform="ios"] .ios-ic-teal { background: #0D9488; }
+:root[data-platform="ios"] .ios-ic-purple { background: #5E5CE6; }
+:root[data-platform="ios"] .ios-ic-green { background: #34C759; }
+:root[data-platform="ios"] .ios-ic-orange { background: #FF9500; }
+
+:root[data-platform="ios"] .cg-avatar-dot,
+:root[data-platform="ios"] .cg-mini-av {
+  background: var(--ios-tint);
+}
+
+:root[data-platform="ios"] .profile-status-dot.ok { background: var(--ios-green); }
+:root[data-platform="ios"] .profile-status-dot.warn { background: var(--ios-orange); }
+:root[data-platform="ios"] .profile-status-dot.err { background: var(--ios-red); }
+
+:root[data-platform="ios"] .ios-ms-input-card {
+  padding: 10px 14px;
+}
+
+:root[data-platform="ios"] .ios-pushed-page .ios-ms-borderless-field {
+  width: 100%;
+  border: none !important;
+  outline: none !important;
+  background: transparent !important;
+  font-size: calc(15.5px * var(--ios-font-scale, 1));
+  color: var(--ios-label-primary);
+  padding: 2px 0;
+}
+
+:root[data-platform="ios"] .ios-me-sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Push-in is managed by WAAPI syncIosPushTransitions so no static CSS keyframe conflicts with gestures. */
+:root[data-platform="ios"] .ios-pushed-page.just-opened {
+  animation: none;
+}
+
+:root[data-platform="ios"] .more-lock-icon {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .more-lock-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+/* CSP-safe layout helpers for QQ Multi-Select Page */
+:root[data-platform="ios"] .ios-ms-scroll {
+  padding-top: 12px;
+}
+
+:root[data-platform="ios"] .ios-ms-pick-scroll {
+  padding-top: 10px;
+}
+
+:root[data-platform="ios"] .ios-ms-search-wrap {
+  padding-bottom: 8px;
+}
+
+:root[data-platform="ios"] .ios-ms-preview-body {
+  margin-left: 8px;
+}
+
+:root[data-platform="ios"] .ios-ms-check-icon {
+  color: var(--ios-tint);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-ms-check-icon svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+:root[data-platform="ios"] .ios-ms-empty-body {
+  text-align: center;
+  padding: 20px 8px;
+  align-items: center;
+}
+
+:root[data-platform="ios"] .ios-ms-empty-title {
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-ms-empty-sub {
+  color: var(--ios-label-tertiary);
+  text-align: center;
+}
+
+:root[data-platform="ios"] .ios-ms-progress-card {
+  padding: 14px 16px;
+}
+
+:root[data-platform="ios"] .ios-ms-progress-text {
+  font-size: calc(14px * min(var(--ios-font-scale, 1), 1.12));
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .ios-ms-progress-track {
+  margin-top: 8px;
+}
+
+:root[data-platform="ios"] .ios-ms-error-pre {
+  margin-top: 10px;
+  white-space: pre-wrap;
+}
+
+:root[data-platform="ios"] .ios-ms-footer {
+  padding: 4px 20px 24px;
+}
+
+:root[data-platform="ios"] .ios-ms-spacer {
+  height: 20px;
+}
+
+/* Native iOS Full-Screen InsetGrouped Account Setup / Edit Form */
+:root[data-platform="ios"] .ios-account-form-page .ios-account-fields {
+  padding: 14px 0 calc(24px + env(safe-area-inset-bottom, 0px)) !important;
+  overscroll-behavior: contain;
+}
+
+:root[data-platform="ios"] .ios-account-provider-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-platform="ios"] .ios-account-form-page .ios-input-row {
+  position: relative;
+}
+
+:root[data-platform="ios"] .ios-account-form-page .ios-row + .ios-input-row,
+:root[data-platform="ios"] .ios-account-form-page .ios-input-row + .ios-account-field-block,
+:root[data-platform="ios"] .ios-account-form-page .ios-account-field-block + .ios-input-row,
+:root[data-platform="ios"] .ios-account-form-page .ios-input-row + .ios-account-chips-wrap,
+:root[data-platform="ios"] .ios-account-form-page .ios-account-chips-wrap + .ios-row,
+:root[data-platform="ios"] .ios-account-form-page .ios-input-row + .ios-account-proxy-actions,
+:root[data-platform="ios"] .ios-account-form-page .ios-account-proxy-actions + .ios-textarea,
+:root[data-platform="ios"] .ios-account-form-page .ios-textarea + .ios-account-proxy-actions {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-account-form-page .ios-input-label {
+  min-width: 78px;
+  max-width: 112px;
+}
+
+:root[data-platform="ios"] .ios-account-form-page .ios-input-field::placeholder,
+:root[data-platform="ios"] .ios-account-form-page .ios-account-block-input::placeholder,
+:root[data-platform="ios"] .ios-account-form-page .ios-textarea::placeholder {
+  color: var(--ios-label-tertiary);
+}
+
+:root[data-platform="ios"] .ios-account-form-page .ios-select-inline {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  min-height: 36px;
+  text-align: right;
+  text-align-last: right;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-account-field-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 16px 12px;
+}
+
+:root[data-platform="ios"] .ios-account-sublabel {
+  font-size: calc(12.5px * min(var(--ios-font-scale, 1), 1.12));
+  color: var(--ios-label-secondary);
+  line-height: 1.35;
+}
+
+:root[data-platform="ios"] .ios-account-block-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font: 400 calc(15px * var(--ios-font-scale, 1))/1.35 var(--ios-font-sans);
+  outline: none;
+}
+
+:root[data-platform="ios"] .ios-account-proxy-actions {
+  display: flex;
+  align-items: center;
+  min-height: 46px;
+}
+
+:root[data-platform="ios"] .ios-account-action-btn {
+  flex: 1;
+  min-height: 46px;
+  padding: 0 14px;
+  border: none;
+  background: transparent;
+  color: var(--ios-tint);
+  font: 500 calc(15px * min(var(--ios-font-scale, 1), 1.12))/1 var(--ios-font-sans);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-account-action-btn + .ios-account-action-btn {
+  border-left: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-account-action-btn:active:not(:disabled) {
+  background: var(--ios-bg-fill-quaternary);
+}
+
+:root[data-platform="ios"] .ios-account-action-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+:root[data-platform="ios"] .ios-account-chips-wrap {
+  padding: 10px 14px 12px;
+}
+
+:root[data-platform="ios"] .ios-account-form-page .preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+:root[data-platform="ios"] .ios-account-form-page .preset-chip {
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: none;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-primary);
+  font: 500 calc(13.5px * min(var(--ios-font-scale, 1), 1.12))/1 var(--ios-font-sans);
+}
+
+:root[data-platform="ios"] .ios-account-form-page .preset-chip.active {
+  background: var(--ios-tint);
+  color: #FFFFFF;
+}
+
+:root[data-platform="ios"] .ios-account-switch-row {
+  justify-content: space-between;
+}
+
+:root[data-platform="ios"] .ios-account-inline-box {
+  margin-top: 10px;
+}
+
+:root[data-platform="ios"] .ios-account-batch-result {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+:root[data-platform="ios"] .ios-account-batch-err-item {
+  font-size: 12px;
+}
+
+:root[data-platform="ios"] .ios-account-form-page .ios-textarea.compact-cookie-textarea {
+  min-height: 92px;
+  font-family: var(--ios-font-mono);
+  font-size: calc(13px * min(var(--ios-font-scale, 1), 1.12));
+  line-height: 1.45;
+}
+
+:root[data-platform="ios"] .ios-account-danger-row {
+  justify-content: center;
+  color: var(--ios-red);
+  font-size: calc(16px * min(var(--ios-font-scale, 1), 1.12));
+  font-weight: 500;
+}
+
+:root[data-platform="ios"] .ios-account-bottom-bar {
+  flex-shrink: 0;
+  padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 0.5px solid var(--ios-separator);
+  background: var(--ios-nav-glass);
+  backdrop-filter: blur(var(--glass-blur, 24px)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--glass-blur, 24px)) saturate(180%);
+}
+
+/* P1-2: GPU-composited keyboard shift (no full-page height transition reflow on .ios-pushed-page). */
+:root.ios-kb-open[data-platform="ios"] .wx-mobile .inline-modal.ios-sheet-modal {
+  top: var(--ios-vv-top, 0px) !important;
+  bottom: auto !important;
+  height: var(--ios-vv-height, 100%) !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .im-thread .group-composer {
+  transform: translate3d(0, calc(-1 * var(--ios-kb-height, 0px)), 0);
+}
+
+:root.ios-kb-animating[data-platform="ios"] .wx-mobile .im-thread .group-composer,
+:root.ios-kb-animating[data-platform="ios"] .wx-mobile .ios-note-bottom-bar,
+:root.ios-kb-animating[data-platform="ios"] .wx-mobile .ios-account-bottom-bar {
+  transition: transform var(--ios-kb-dur, 250ms) var(--ios-kb-ease, cubic-bezier(0.38, 0.7, 0.125, 1));
+  will-change: transform;
+}
+
+:root.ios-kb-open[data-platform="ios"] .wx-mobile .im-thread .group-messages {
+  padding-bottom: calc(16px + var(--ios-kb-height, 0px));
+}
+
+:root.ios-kb-open[data-platform="ios"] .wx-mobile .ios-pushed-page:not(#ios-group-chat-page):not(#ios-direct-chat-page) > .ios-scroll {
+  padding-bottom: calc(36px + var(--ios-kb-height, 0px));
+}
+
+:root.ios-kb-open[data-platform="ios"] .wx-mobile .ios-note-editor-page > .ios-scroll {
+  padding-bottom: calc(92px + var(--ios-kb-height, 0px));
+}
+
+:root.ios-kb-open[data-platform="ios"] .wx-mobile .ios-note-bottom-bar,
+:root.ios-kb-open[data-platform="ios"] .wx-mobile .ios-account-bottom-bar {
+  transform: translate3d(0, calc(-1 * var(--ios-kb-height, 0px)), 0);
+}
+
+/* ===== Real-Device Regression Fixes & Apple HIG Polish ===== */
+
+/* P0-1: Group Chat Native Header & Member Avatar Mosaic Button (44pt hit target) */
+:root[data-platform="ios"] .ios-group-chat-navbar {
+  flex-shrink: 0;
+  border-bottom: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-group-nav-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  max-width: 52%;
+}
+
+:root[data-platform="ios"] .ios-group-nav-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-group-nav-count {
+  flex-shrink: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-group-nav-right {
+  gap: 2px;
+}
+
+:root[data-platform="ios"] .ios-group-mosaic-nav-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-group-mosaic-nav-btn:active {
+  opacity: 0.65;
+  transform: scale(0.95);
+}
+
+:root[data-platform="ios"] .wx-group-grid.ios-nav-mosaic,
+:root[data-platform="ios"] .wx-group-grid-empty.ios-nav-mosaic {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 0 0 0.5px var(--ios-separator);
+}
+
+:root[data-platform="ios"] .wx-group-grid.ios-cs-mosaic,
+:root[data-platform="ios"] .wx-group-grid-empty.ios-cs-mosaic {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 0 0 0.5px var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-cs-group-mosaic {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* P0-2: Native iOS Group Edit Pushed Page */
+:root[data-platform="ios"] .ios-ge-hero-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+}
+
+:root[data-platform="ios"] .ios-ge-mosaic-wrap {
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .wx-group-grid.ios-ge-mosaic,
+:root[data-platform="ios"] .wx-group-grid-empty.ios-ge-mosaic {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 0 0 0.5px var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-ge-name-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+:root[data-platform="ios"] .ios-ge-name-input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  font-size: calc(17px * min(var(--ios-font-scale, 1), 1.12));
+  font-weight: 600;
+  color: var(--ios-label-primary);
+  outline: none;
+}
+
+:root[data-platform="ios"] .ios-ge-count-sub {
+  font-size: 13px;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-ge-toolbar-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 16px 8px;
+}
+
+:root[data-platform="ios"] .ios-ge-filter-chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow-x: visible;
+}
+
+:root[data-platform="ios"] .ios-ge-ext-btn {
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ios-tint) 12%, transparent);
+  color: var(--ios-tint);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .ios-ge-sec-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root[data-platform="ios"] .ios-ge-plogo {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+}
+
+:root[data-platform="ios"] .ios-ge-av {
+  flex-shrink: 0;
+  display: inline-flex;
+}
+
+:root[data-platform="ios"] .ios-ge-subroles {
+  padding: 6px 16px 12px 54px;
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-ge-subroles-tip {
+  font-size: 12px;
+  color: var(--ios-label-secondary);
+  margin-bottom: 6px;
+}
+
+:root[data-platform="ios"] .ios-ge-subroles-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* P0-3: Group Composer Single-Row Collaboration Capsule & Native Sheet */
+:root[data-platform="ios"] .ios-group-collab-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px 2px;
+}
+
+:root[data-platform="ios"] .ios-group-collab-pill {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ios-bg-fill-tertiary, rgba(118, 118, 128, 0.12));
+  color: var(--ios-label-primary);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+
+:root[data-platform="ios"] .ios-group-collab-pill svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-collab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ios-tint);
+}
+
+:root[data-platform="ios"] .ios-collab-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-group-collab-right {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root[data-platform="ios"] .ios-group-at-btn {
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ios-tint);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .ios-collab-hops {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root[data-platform="ios"] .ios-collab-hops-input {
+  width: 48px;
+  text-align: center;
+}
+
+:root[data-platform="ios"] .ios-collab-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+:root[data-platform="ios"] .ios-collab-select-wrap {
+  padding: 8px 12px;
+}
+
+:root[data-platform="ios"] .group-messages pre {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* P0-4: Cloud Account Center Native iOS InsetGrouped Pages */
+:root[data-platform="ios"] .ios-acc-auth-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 18px 24px 10px;
+  gap: 10px;
+}
+
+:root[data-platform="ios"] .ios-acc-auth-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+}
+
+:root[data-platform="ios"] .ios-acc-auth-sub {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-acc-field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 8px 16px;
+}
+
+:root[data-platform="ios"] .ios-acc-field-row + .ios-acc-field-row {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-acc-field-label {
+  width: 74px;
+  flex-shrink: 0;
+  font-size: 15px;
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .ios-acc-field-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font-size: 15px;
+  color: var(--ios-label-primary);
+  outline: none;
+}
+
+:root[data-platform="ios"] .ios-acc-field-row .pw-field-wrap,
+:root[data-platform="ios"] .ios-acc-field-row .pw-input-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+:root[data-platform="ios"] .ios-acc-field-row .pw-field-wrap input,
+:root[data-platform="ios"] .ios-acc-field-row .pw-input-wrap input,
+:root[data-platform="ios"] .ios-acc-field-row .pw-input-wrap .modal-input {
+  flex: 1;
+  min-width: 0;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  font-size: 15px;
+  color: var(--ios-label-primary);
+  outline: none;
+}
+
+:root[data-platform="ios"] .ios-acc-field-row .pw-input-wrap .pw-toggle-btn {
+  flex-shrink: 0;
+  position: static;
+  transform: none;
+  border: 0;
+  background: transparent;
+  color: var(--ios-tint);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 4px 6px;
+}
+
+:root[data-platform="ios"] .ios-acc-inline-btn {
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--ios-tint) 14%, transparent);
+  color: var(--ios-tint);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .ios-acc-aux-row {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 4px 0;
+}
+
+:root[data-platform="ios"] .ios-acc-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ios-tint);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+:root[data-platform="ios"] .ios-acc-profile-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+}
+
+:root[data-platform="ios"] .ios-acc-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root[data-platform="ios"] .ios-acc-pw-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 14px;
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-acc-dev-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .ios-acc-dev-plat {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ios-bg-fill-tertiary, rgba(118, 118, 128, 0.12));
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-acc-cur-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ios-tint) 14%, transparent);
+  color: var(--ios-tint);
+}
+
+:root[data-platform="ios"] .ios-acc-revoke-btn {
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: color-mix(in srgb, var(--ios-red) 12%, transparent);
+  color: var(--ios-red);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* P0-5: Contacts Platform Auto-Group Segmented Toggle & Header Badges */
+:root[data-platform="ios"] .ios-contacts-mode-wrap {
+  padding: 2px 16px 14px;
+}
+
+:root[data-platform="ios"] .ios-contact-sec-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root[data-platform="ios"] .ios-contact-sec-plogo {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+}
+
+:root[data-platform="ios"] .ios-contact-sec-cnt {
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-contact-sec-issue {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+:root[data-platform="ios"] .ios-contact-sec-issue.err {
+  background: color-mix(in srgb, var(--ios-red) 14%, transparent);
+  color: var(--ios-red);
+}
+
+:root[data-platform="ios"] .ios-contact-sec-issue.warn {
+  background: color-mix(in srgb, var(--ios-orange, #ff9500) 16%, transparent);
+  color: var(--ios-orange, #ff9500);
+}
+
+/* P0-8: Welfare Low-Priority Entry & Secondary Page */
+:root[data-platform="ios"] .ios-welfare-low-sec {
+  margin-top: 4px;
+  opacity: 0.92;
+}
+
+:root[data-platform="ios"] .ios-welfare-sub {
+  padding-top: 8px;
+}
+
+:root[data-platform="ios"] .ios-welfare-body .welfare-empty-state {
+  background: var(--ios-bg-elevated);
+  border-radius: 14px;
+  padding: 28px 18px;
+  text-align: center;
+}
+
+/* Settings Root Search & Native iOS Secondary Pages (Brain, External Agents, Custom Site, Announcements, Update) */
+:root[data-platform="ios"] .ios-settings-search-wrap {
+  padding: 0 16px 12px;
+}
+
+:root[data-platform="ios"] .ios-me-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root[data-platform="ios"] .ios-about-title {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .ios-about-ver {
+  font-size: 13.5px;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-text-tint {
+  color: var(--ios-tint) !important;
+}
+
+:root[data-platform="ios"] .ios-select-full {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-secondary);
+  font: 400 calc(15px * var(--ios-font-scale, 1))/1.35 var(--ios-font-sans);
+  text-align: right;
+  text-align-last: right;
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+  padding: 4px 0;
+}
+
+:root[data-platform="ios"] .ios-presets-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 16px 12px;
+  overflow-x: visible;
+}
+
+:root[data-platform="ios"] .ios-preset-pill {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 0.5px solid var(--ios-separator);
+  background: var(--ios-bg-elevated);
+  color: var(--ios-label-primary);
+  font: 500 calc(13px * min(var(--ios-font-scale, 1), 1.18))/1.25 var(--ios-font-sans);
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+:root[data-platform="ios"] .ios-preset-pill:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+:root[data-platform="ios"] .ios-preset-pill.active {
+  background: color-mix(in srgb, var(--ios-tint) 14%, var(--ios-bg-elevated));
+  border-color: var(--ios-tint);
+  color: var(--ios-tint);
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .ios-brain-acc-row {
+  position: relative;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-brain-check-input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+
+:root[data-platform="ios"] .ios-brain-status-pill {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+:root[data-platform="ios"] .ios-brain-status-pill.offline {
+  background: color-mix(in srgb, var(--ios-orange, #FF9500) 16%, transparent);
+  color: var(--ios-orange, #FF9500);
+}
+
+:root[data-platform="ios"] .ios-brain-switch-row {
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-account-form-page .ios-input-row + .ios-brain-switch-row {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-pill-tag {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-pill-tag.tint {
+  background: color-mix(in srgb, var(--ios-tint) 14%, transparent);
+  color: var(--ios-tint);
+}
+
+:root[data-platform="ios"] .ios-ext-agent-row {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+:root[data-platform="ios"] .ios-ext-agent-row + .ios-ext-agent-row {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-ext-agent-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+:root[data-platform="ios"] .ios-ext-av-wrap {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-platform="ios"] .ios-ext-name-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+:root[data-platform="ios"] .ios-ext-desc {
+  word-break: break-all;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+:root[data-platform="ios"] .ios-ext-row-ops {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  padding-top: 4px;
+  border-top: 0.5px solid color-mix(in srgb, var(--ios-separator) 65%, transparent);
+}
+
+:root[data-platform="ios"] .ios-ext-seg-wrap {
+  padding: 0 16px 10px;
+}
+
+:root[data-platform="ios"] .ios-ext-avatar-row {
+  justify-content: space-between;
+}
+
+:root[data-platform="ios"] .ios-ext-avatar-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+:root[data-platform="ios"] .ios-file-label {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+
+:root[data-platform="ios"] .ios-page-cta-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 16px;
+}
+
+:root[data-platform="ios"] .ios-info-card.is-warn {
+  background: color-mix(in srgb, var(--ios-orange, #FF9500) 12%, var(--ios-bg-elevated));
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .ios-info-card.is-warn .ios-info-icon {
+  color: var(--ios-orange, #FF9500);
+}
+
+:root[data-platform="ios"] .ios-info-card.is-danger {
+  background: color-mix(in srgb, var(--ios-red) 12%, var(--ios-bg-elevated));
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .ios-info-card.is-danger .ios-info-icon {
+  color: var(--ios-red);
+}
+
+:root[data-platform="ios"] .ios-update-notes-body {
+  padding: 13px 16px;
+  font-size: calc(14px * var(--ios-font-scale, 1));
+  line-height: 1.55;
+  color: var(--ios-label-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+:root[data-platform="ios"] .ios-update-notes-sub {
+  padding: 0 16px 12px;
+  font-size: calc(12.5px * var(--ios-font-scale, 1));
+  line-height: 1.45;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-update-progress-pad {
+  padding: 14px 16px;
+}
+
+:root[data-platform="ios"] .ios-ann-card-row {
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+:root[data-platform="ios"] .ios-ann-card-row + .ios-ann-card-row {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-ann-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+:root[data-platform="ios"] .ios-ann-card-title {
+  font-size: calc(15.5px * var(--ios-font-scale, 1));
+  font-weight: 600;
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .ios-ann-card-row.is-urgent .ios-ann-card-title {
+  color: var(--ios-red);
+}
+
+:root[data-platform="ios"] .ios-ann-card-row.is-warn .ios-ann-card-title {
+  color: var(--ios-orange, #FF9500);
+}
+
+:root[data-platform="ios"] .ios-ann-card-time {
+  font-size: 12px;
+  color: var(--ios-label-tertiary);
+}
+
+:root[data-platform="ios"] .ios-ann-card-body {
+  font-size: calc(14px * var(--ios-font-scale, 1));
+  line-height: 1.5;
+  color: var(--ios-label-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+:root[data-platform="ios"] .ios-ann-card-foot {
+  padding-top: 2px;
+}
+
+/* ===== iOS Direct Chat: reuse the group room/thread surfaces ===== */
+:root[data-platform="ios"] #ios-direct-chat-page .im-thread .group-msg-head .group-msg-name {
+  display: inline;
+}
+
+:root[data-platform="ios"] #ios-direct-chat-page .im-thread .group-msg-avatar-btn .cue-direct-avatar {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+
+:root[data-platform="ios"] #ios-direct-chat-page .im-thread .group-msg-avatar-btn .cue-direct-logo {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-platform="ios"] #ios-direct-chat-page .im-thread .group-msg-avatar-btn .cue-direct-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+:root[data-platform="ios"] #ios-direct-chat-page .group-composer #cue-direct-stop-btn {
+  flex: 0 0 auto;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  margin: 0;
+  border-radius: 22px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-platform="ios"] #ios-direct-chat-page .cue-agent-bar {
+  padding: 4px 12px 6px;
+  background: transparent;
+  border-bottom: none;
+  flex-wrap: wrap;
+}
+
+:root[data-platform="ios"] #ios-direct-chat-page .cue-agent-pills {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
+:root[data-platform="ios"] #ios-direct-chat-page .chat-search-bar {
+  padding: 0 12px 8px;
+  background: transparent;
+  border-bottom: none;
+  gap: 8px;
+  align-items: center;
+}
+
+:root[data-platform="ios"] #ios-direct-chat-page .chat-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 22px;
+  border: 0.5px solid var(--ios-separator);
+  background: var(--ios-bg-elevated);
+  color: var(--ios-label-primary);
+  font: 400 calc(16px * var(--ios-font-scale))/1.2 var(--ios-font-sans);
+  box-shadow: none;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+:root[data-platform="ios"] #ios-direct-chat-page .chat-search-count {
+  flex: none;
+  font-size: calc(13px * var(--ios-font-scale));
+  color: var(--im-muted);
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] #ios-direct-chat-page #direct-search-clear-btn {
+  flex: none;
+  min-height: 40px;
+  padding: 0 6px;
+  font-size: calc(15px * var(--ios-font-scale));
+  font-weight: 500;
+  color: var(--im-accent);
+}
+
+:root[data-platform="ios"] .ios-cs-profile-av > * {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+:root[data-platform="ios"] .ios-cs-profile-av {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--ios-bg-fill-tertiary);
+}
+
+:root[data-platform="ios"] .ios-topic-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 0;
+}
+
+:root[data-platform="ios"] .ios-topic-pick-btn {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 12px 4px 12px 16px;
+  color: inherit;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-topic-del-btn {
+  flex: 0 0 auto;
+  min-width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ios-red, #FF3B30);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-topic-del-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+:root[data-platform="ios"] .ios-topic-del-btn:active {
+  background: color-mix(in srgb, var(--ios-red, #FF3B30) 12%, transparent);
+}
+
+/* ===== Hard Rule (2026-12-28): No horizontal-scroll option/preset/tab strips in iOS Settings & forms ===== */
+:root[data-platform="ios"] .settings-tabs,
+:root[data-platform="ios"] .mobile-shell .group-header-actions,
+:root[data-platform="ios"] .mobile-shell .cue-direct-actions,
+:root[data-platform="ios"] .mobile-shell .group-member-bar,
+:root[data-platform="ios"] .mobile-shell .group-workflow-bar,
+:root[data-platform="ios"] .mobile-shell .group-target-chips.grouped {
+  flex-wrap: wrap !important;
+  overflow-x: visible !important;
+}
+
+:root[data-platform="ios"] .ios-ge-filter-chips .ios-chip {
+  flex: 0 1 auto;
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.2;
+}
+
+:root[data-platform="ios"] .ios-preset-pill:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* ===== CSP-safe Proxy Pool Editor styles (#ios-proxy-pool-page) ===== */
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-nav-btn.is-clean {
+  opacity: 0.65;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-scroll {
+  padding-top: 12px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-metric-val.is-ok {
+  color: var(--ios-green);
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-metric-val.is-err {
+  color: var(--ios-red);
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-metric-unit {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-metric-unit.is-ms {
+  font-size: 12px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-sec-compact {
+  margin-bottom: 12px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-tabs-row {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-toggle-row {
+  justify-content: space-between;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-info-card {
+  margin-top: 10px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-segmented {
+  width: 100%;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-select-tall {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px !important;
+  height: 44px !important;
+  padding: 0 34px 0 12px;
+  border-radius: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-card-pad {
+  padding: 12px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-card-pad-sm {
+  padding: 10px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-mt8 {
+  margin-top: 8px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-mt10 {
+  margin-top: 10px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-mb10 {
+  margin-bottom: 10px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-break-all {
+  word-break: break-all;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-select-batch {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px !important;
+  height: 44px !important;
+  padding: 0 34px 0 12px;
+  border-radius: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-btn-batch {
+  min-height: 44px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-node-row.ios-pool-account-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 14px 12px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-account-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-account-head .ios-row-body {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-account-title {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-account-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 1px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-secondary);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-meta-chip.is-id {
+  font-family: var(--ios-font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.01em;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-meta-chip.is-other {
+  background: color-mix(in srgb, var(--ios-tint) 11%, transparent);
+  color: var(--ios-tint);
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-meta-chip.is-muted {
+  background: var(--ios-bg-fill-quaternary);
+  color: var(--ios-label-tertiary);
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-meta-chip.is-ip-warn {
+  background: color-mix(in srgb, var(--ios-orange) 14%, transparent);
+  color: #B45309;
+  font-weight: 600;
+}
+
+:root[data-platform="ios"][data-theme="dark"] #ios-proxy-pool-page .ios-pool-meta-chip.is-ip-warn {
+  color: #FBBF24;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-meta-chip.is-ip-warn.is-high,
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-meta-chip.is-ip-warn.is-critical {
+  background: color-mix(in srgb, var(--ios-red) 14%, transparent);
+  color: var(--ios-red);
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-select-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  color-scheme: light;
+}
+
+:root[data-platform="ios"][data-theme="dark"] #ios-proxy-pool-page .ios-pool-select-wrap {
+  color-scheme: dark;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-account-select {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 auto !important;
+  height: auto !important;
+  min-height: 44px !important;
+  padding: 10px 34px 10px 12px;
+  border-radius: 10px;
+  border: 0.5px solid var(--ios-separator);
+  background: var(--ios-bg-fill-quaternary);
+  color: var(--ios-label-primary);
+  font-size: calc(14px * min(var(--ios-font-scale), 1.12));
+  font-weight: 500;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-select-wrap.is-shared .ios-pool-account-select {
+  border-color: color-mix(in srgb, var(--ios-orange) 42%, var(--ios-separator));
+  background: color-mix(in srgb, var(--ios-orange) 7%, var(--ios-bg-fill-quaternary));
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-select-wrap.is-warn .ios-pool-account-select {
+  border-color: color-mix(in srgb, var(--ios-orange) 65%, transparent);
+  background: color-mix(in srgb, var(--ios-orange) 10%, var(--ios-bg-fill-quaternary));
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-select-wrap.is-high .ios-pool-account-select,
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-select-wrap.is-critical .ios-pool-account-select {
+  border-color: color-mix(in srgb, var(--ios-red) 65%, transparent);
+  background: color-mix(in srgb, var(--ios-red) 9%, var(--ios-bg-fill-quaternary));
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-select-chevron {
+  position: absolute;
+  right: 13px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-right: 1.75px solid var(--ios-label-secondary);
+  border-bottom: 1.75px solid var(--ios-label-secondary);
+  transform: translateY(-65%) rotate(45deg);
+  pointer-events: none;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-error-box {
+  margin: 0 16px 12px;
+}
+
+:root[data-platform="ios"] #ios-proxy-pool-page .ios-pool-actions-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* ===== Stage 1 CSP-safe helpers (Sync, shared components, fatal boot, ActionSheets) ===== */
+.ios-is-hidden {
+  display: none !important;
+}
+
+.lg-svg-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.group-provider-tag.has-custom-bg {
+  color: #FFFFFF;
+}
+
+.is-clickable {
+  cursor: pointer;
+}
+
+.workflow-card-mt8 {
+  margin-top: 8px;
+}
+
+.xiaodou-sms-desc {
+  margin: 0;
+}
+
+.announcement-alert-body {
+  white-space: pre-wrap;
+}
+
+.gk-report-section {
+  margin-top: 10px;
+}
+
+.gk-report-btn-field {
+  display: flex;
+  align-items: flex-end;
+}
+
+.ios-sync-hint-flush {
+  margin: 0;
+}
+
+:root[data-platform="ios"] #ios-sync-page .ios-sync-scroll {
+  padding: 10px 0 calc(36px + env(safe-area-inset-bottom, 0px));
+}
+
+:root[data-platform="ios"] #ios-sync-subpage .ios-sync-sub-scroll {
+  padding: 12px 16px calc(36px + env(safe-area-inset-bottom, 0px));
+}
+
+:root[data-platform="ios"] #ios-sync-page .ios-sync-overview-sec {
+  margin-top: 4px;
+}
+
+:root[data-platform="ios"] #ios-sync-subpage .ios-sync-scope-sec {
+  margin: 0;
+}
+
+:root[data-platform="ios"] #ios-sync-subpage .ios-sync-toggle-mt10 {
+  margin-top: 10px;
+}
+
+:root[data-platform="ios"] .ios-sync-summary-sec {
+  margin: 12px 16px 0;
+}
+
+:root[data-platform="ios"] .ios-sync-copy-hint {
+  padding: 8px 16px 0;
+}
+
+:root[data-platform="ios"] .ios-sync-err-box {
+  margin: 10px 16px 0;
+}
+
+:root[data-platform="ios"] #ios-sync-subpage .ios-sync-summary-sec,
+:root[data-platform="ios"] #ios-sync-subpage .ios-sync-err-box {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+:root[data-platform="ios"] #ios-sync-subpage .ios-sync-copy-hint {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.fatal-boot-backdrop {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  box-sizing: border-box;
+}
+
+.fatal-boot-card,
+.fatal-boot-card button,
+.fatal-boot-card pre {
+  box-sizing: border-box;
+  font-family: "PingFang SC", "Hiragino Sans GB", "SF Pro Text", -apple-system, BlinkMacSystemFont, sans-serif !important;
+}
+
+.fatal-boot-card {
+  max-width: 520px;
+  width: 100%;
+  background: var(--wx-panel-bg, #fff);
+  border: 1px solid var(--wx-border, rgba(0, 0, 0, 0.12));
+  border-radius: 14px;
+  padding: 20px 18px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.fatal-boot-title {
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.fatal-boot-desc {
+  font-size: 12.5px;
+  color: var(--wx-text-sub, #666);
+  line-height: 1.55;
+  margin-bottom: 12px;
+}
+
+.fatal-boot-pre {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(220, 38, 38, 0.08);
+  color: #b91c1c;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.fatal-boot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.fatal-boot-actions .btn {
+  flex: 1 1 130px;
+  min-width: 0;
+  max-width: 100%;
+  justify-content: center;
+  padding: 10px 14px;
+  font-size: 14px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Semantic utility classes replacing residual inline style= attributes (CSP-safe P2-4) */
+.maam-tabs-mb { margin-bottom: 10px; }
+.maam-field-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.maam-field-head-mt { margin-top: 6px; }
+.maam-flex-gap-6 { display: flex; gap: 6px; flex-shrink: 0; }
+.maam-hidden-file { display: none; }
+.maam-m0 { margin: 0; }
+.maam-hint-inline { margin: 0; font-weight: 400; }
+.maam-hint-my4 { margin: 4px 0; }
+.maam-hint-p8 { padding: 8px; }
+.maam-hint-empty-center { padding: 18px 0; text-align: center; }
+.maam-batch-res-col { margin-top: 8px; flex-direction: column; align-items: flex-start; gap: 4px; }
+.maam-batch-res-line { font-size: 11.5px; }
+.maam-pointer { cursor: pointer; }
+.maam-ann-banner-sec { margin: 0 0 12px; }
+.maam-cp-badge { color: #fff; background: var(--ios-tint, #007aff); }
+
+/* P2-1: iOS Sheet polish for cue-auth (unauthenticated), chat-filter-config, note-picker */
+:root[data-platform="ios"] .ios-sheet-modal .ios-sheet-top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  margin-bottom: 10px;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-sheet-top-title {
+  font-size: calc(17px * var(--ios-font-scale, 1));
+  font-weight: 700;
+  color: var(--ios-label-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-sheet-action-btn {
+  border: none;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-primary);
+  min-height: 36px;
+  min-width: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-sheet-action-btn.primary {
+  background: var(--ios-tint);
+  color: #fff;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-sheet-desc {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ios-label-secondary);
+  margin: 0 0 12px;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-filter-cfg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 12px 6px 14px;
+  position: relative;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-filter-cfg-row + .ios-filter-cfg-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 0;
+  height: 0.5px;
+  background: var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-filter-cfg-check {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-filter-cfg-ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-filter-move-btn {
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 12px;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-primary);
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-filter-move-btn:disabled {
+  opacity: 0.35;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-sheet-foot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-note-pick-row {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  min-height: 56px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  position: relative;
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .ios-note-pick-row + .ios-note-pick-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 0;
+  height: 0.5px;
+  background: var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .cue-stage-modal .cue-modal-top {
+  min-height: 44px;
+  margin-bottom: 10px;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .cue-stage-modal .cue-stage-actions .btn {
+  min-height: 44px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .ios-sheet-modal .cue-stage-modal .xiaodou-login-tab {
+  min-height: 40px;
+  border-radius: 10px;
+}
+
+
+/* Release notes markdown inside iOS update page */
+:root[data-platform="ios"] .ios-update-notes-body.release-notes-md {
+  white-space: normal;
+  word-break: break-word;
+}
+:root[data-platform="ios"] .ios-update-notes-body.release-notes-md .release-notes-h {
+  color: var(--ios-label-primary);
+  font-size: calc(15px * var(--ios-font-scale, 1));
+  margin: 13px 0 6px;
+}
+:root[data-platform="ios"] .ios-update-notes-body.release-notes-md .release-notes-h2,
+:root[data-platform="ios"] .ios-update-notes-body.release-notes-md .release-notes-h3 {
+  font-size: calc(14px * var(--ios-font-scale, 1));
+}
+:root[data-platform="ios"] .ios-update-notes-body.release-notes-md .release-notes-p {
+  margin: 0 0 9px;
+}
+:root[data-platform="ios"] .ios-update-notes-body.release-notes-md .release-notes-list {
+  margin: 4px 0 9px;
+  padding-left: 20px;
+}
+:root[data-platform="ios"] .ios-update-notes-body.release-notes-md .release-notes-quote {
+  background: var(--ios-bg-fill-quaternary);
+  border-left-color: var(--ios-tint);
+  color: var(--ios-label-secondary);
+}
+:root[data-platform="ios"] .ios-update-notes-body.release-notes-md a {
+  color: var(--ios-tint);
+}
+:root[data-platform="ios"] .ios-update-notes-body.release-notes-md .release-notes-inline-code {
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-primary);
+}
+:root[data-platform="ios"] .ios-update-notes-body.release-notes-md .release-notes-hr {
+  border-top-color: var(--ios-separator);
+}
+
+/* ==========================================================================
+   P0-1 Locked ActionSheet Gentle Shake & P0-2 Native iOS Sub-pages
+   (group-files, group-knowledge, note-editor, media-preview)
+   ========================================================================== */
+@keyframes iosAsGentleShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  30% { transform: translate3d(0, -5px, 0); }
+  65% { transform: translate3d(0, 2px, 0); }
+}
+
+:root[data-platform="ios"] .ios-as-backdrop.ios-as-shake .ios-action-stack {
+  animation: iosAsGentleShake 280ms ease;
+}
+
+:root[data-platform="ios"] .ios-group-files-page,
+:root[data-platform="ios"] .ios-group-knowledge-page,
+:root[data-platform="ios"] .ios-note-editor-page,
+:root[data-platform="ios"] .ios-media-preview-page {
+  background: var(--ios-bg-grouped);
+}
+
+:root[data-platform="ios"] .ios-group-files-page > .ios-scroll,
+:root[data-platform="ios"] .ios-group-knowledge-page > .ios-scroll,
+:root[data-platform="ios"] .ios-note-editor-page > .ios-scroll,
+:root[data-platform="ios"] .ios-media-preview-page > .ios-scroll {
+  padding-left: 16px;
+  padding-right: 16px;
+  padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px));
+}
+
+:root[data-platform="ios"] .ios-group-files-page .ios-section,
+:root[data-platform="ios"] .ios-group-knowledge-page .ios-section,
+:root[data-platform="ios"] .ios-note-editor-page .ios-section,
+:root[data-platform="ios"] .ios-media-preview-page .ios-section {
+  margin: 0 0 14px;
+}
+
+:root[data-platform="ios"] .ios-page-seg-wrap {
+  margin: 4px 0 14px;
+}
+
+:root[data-platform="ios"] .ios-page-seg-wrap .ios-segmented {
+  width: 100%;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+:root[data-platform="ios"] .ios-page-seg-wrap .ios-segmented.is-scrollable {
+  display: flex;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+:root[data-platform="ios"] .ios-page-seg-wrap .ios-segmented.is-scrollable::-webkit-scrollbar {
+  display: none;
+}
+:root[data-platform="ios"] .ios-page-seg-wrap .ios-segmented.is-scrollable > button {
+  flex: 0 0 auto;
+  padding-inline: 12px;
+}
+
+:root[data-platform="ios"] .ios-page-seg-wrap .ios-segmented > button {
+  min-height: 36px;
+  font-size: calc(13px * var(--ios-font-scale, 1));
+  font-weight: 600;
+  color: var(--ios-label-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 6px 4px;
+}
+
+:root[data-platform="ios"] .ios-page-seg-wrap .ios-segmented > button.active {
+  background: var(--ios-bg-elevated);
+  color: var(--ios-label-primary);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
+}
+
+:root[data-platform="ios"][data-theme="dark"] .ios-page-seg-wrap .ios-segmented > button.active {
+  background: #3a3a3c;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+}
+
+:root[data-platform="ios"] .ios-empty-card {
+  background: var(--ios-bg-elevated);
+  border-radius: 18px;
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--ios-label-secondary);
+  margin-bottom: 14px;
+}
+
+:root[data-platform="ios"] .ios-empty-card-icon {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 10px;
+  border-radius: 14px;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-secondary);
+  display: grid;
+  place-items: center;
+}
+
+:root[data-platform="ios"] .ios-empty-card-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+:root[data-platform="ios"] .ios-empty-card-title {
+  font-size: calc(16px * var(--ios-font-scale, 1));
+  font-weight: 600;
+  color: var(--ios-label-primary);
+  margin-bottom: 6px;
+}
+
+:root[data-platform="ios"] .ios-empty-card-desc {
+  font-size: calc(13.5px * var(--ios-font-scale, 1));
+  line-height: 1.5;
+  color: var(--ios-label-secondary);
+}
+
+/* Group Files iOS rows */
+:root[data-platform="ios"] .ios-gf-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  min-height: 60px;
+  position: relative;
+}
+
+:root[data-platform="ios"] .ios-gf-row + .ios-gf-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 0;
+  height: 0.5px;
+  background: var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-gf-badge {
+  flex: none;
+  min-width: 42px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 9px;
+  background: var(--ios-tint-soft);
+  color: var(--ios-tint);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-platform="ios"] .ios-gf-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+:root[data-platform="ios"] .ios-gf-name {
+  font-size: calc(15px * var(--ios-font-scale, 1));
+  font-weight: 600;
+  color: var(--ios-label-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-gf-sub {
+  font-size: calc(12.5px * var(--ios-font-scale, 1));
+  color: var(--ios-label-secondary);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-gf-ops {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root[data-platform="ios"] .ios-pill-btn {
+  border: none;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-primary);
+  font-size: calc(13px * var(--ios-font-scale, 1));
+  font-weight: 600;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-pill-btn.primary {
+  background: var(--ios-tint);
+  color: #ffffff;
+}
+
+:root[data-platform="ios"] .ios-pill-btn.tint {
+  background: var(--ios-tint-soft);
+  color: var(--ios-tint);
+}
+
+:root[data-platform="ios"] .ios-pill-btn.danger {
+  background: rgba(255, 59, 48, 0.14);
+  color: var(--ios-red);
+}
+
+:root[data-platform="ios"] .ios-pill-btn:disabled {
+  opacity: 0.45;
+}
+
+/* Group Knowledge iOS fields */
+:root[data-platform="ios"] .ios-gk-textarea,
+:root[data-platform="ios"] .ios-note-textarea {
+  width: 100%;
+  min-height: 196px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font-family: var(--ios-font-sans);
+  font-size: calc(16px * var(--ios-font-scale, 1));
+  line-height: 1.55;
+  padding: 14px 16px;
+  resize: none;
+  display: block;
+}
+
+:root[data-platform="ios"] .ios-gk-textarea.code {
+  font-family: Menlo, "PingFang SC", "Hiragino Sans GB", monospace;
+  font-size: 13px;
+  min-height: 164px;
+}
+
+:root[data-platform="ios"] .ios-gk-textarea.is-compact {
+  min-height: 84px;
+}
+
+:root[data-platform="ios"] .ios-note-textarea {
+  min-height: 260px;
+}
+
+:root[data-platform="ios"] .ios-field-input {
+  width: 100%;
+  min-height: 46px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font-family: var(--ios-font-sans);
+  font-size: calc(16px * var(--ios-font-scale, 1));
+  padding: 11px 16px;
+  display: block;
+}
+
+:root[data-platform="ios"] .ios-field-input + .ios-field-input,
+:root[data-platform="ios"] .ios-field-sep-top {
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-field-select {
+  width: 100%;
+  min-height: 44px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ios-label-primary);
+  font-family: var(--ios-font-sans);
+  font-size: calc(15px * var(--ios-font-scale, 1));
+  padding: 10px 16px;
+}
+
+:root[data-platform="ios"] .ios-gk-preset-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+:root[data-platform="ios"] .ios-gk-preset-chip {
+  border: none;
+  background: var(--ios-bg-elevated);
+  color: var(--ios-tint);
+  font-size: calc(13px * var(--ios-font-scale, 1));
+  font-weight: 600;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  cursor: pointer;
+}
+
+:root[data-platform="ios"] .ios-gk-preset-chip:disabled {
+  color: var(--ios-label-secondary);
+  opacity: 0.65;
+}
+
+:root[data-platform="ios"] .ios-gk-skill-card {
+  padding: 12px 16px;
+  position: relative;
+}
+
+:root[data-platform="ios"] .ios-gk-skill-card + .ios-gk-skill-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 0;
+  height: 0.5px;
+  background: var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-gk-skill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+:root[data-platform="ios"] .ios-gk-skill-desc {
+  font-size: calc(13px * var(--ios-font-scale, 1));
+  color: var(--ios-label-secondary);
+  margin-top: 6px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+:root[data-platform="ios"] .ios-gk-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-gk-role-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 0.5px solid var(--ios-separator);
+}
+
+:root[data-platform="ios"] .ios-gk-role-name {
+  font-size: calc(15.5px * var(--ios-font-scale, 1));
+  font-weight: 600;
+  color: var(--ios-label-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-gk-role-thread {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 0.5px solid var(--ios-separator);
+  font-size: calc(12.5px * var(--ios-font-scale, 1));
+  color: var(--ios-label-secondary);
+}
+
+:root[data-platform="ios"] .ios-gk-role-thread-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-platform="ios"] .ios-gk-adapter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+:root[data-platform="ios"] .ios-gk-adapter-chip {
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-primary);
+}
+
+/* Note Editor & Media Preview bottom safe-area frosted toolbar */
+:root[data-platform="ios"] .ios-note-editor-page > .ios-scroll,
+:root[data-platform="ios"] .ios-media-preview-page > .ios-scroll {
+  padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+}
+
+:root[data-platform="ios"] .ios-note-preview-card {
+  padding: 16px;
+}
+
+:root[data-platform="ios"] .ios-group-padded {
+  padding: 14px 16px;
+}
+
+:root[data-platform="ios"] .ios-note-preview-card .note-preview-box {
+  max-height: none;
+  border: none;
+  padding: 0;
+  background: transparent;
+  color: var(--ios-label-primary);
+}
+
+:root[data-platform="ios"] .ios-note-bottom-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 12;
+  padding: 10px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--ios-nav-glass);
+  backdrop-filter: saturate(160%) blur(22px);
+  -webkit-backdrop-filter: saturate(160%) blur(22px);
+  border-top: 0.5px solid var(--ios-separator);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+:root[data-platform="ios"] .ios-note-bottom-bar::-webkit-scrollbar {
+  display: none;
+}
+
+:root[data-platform="ios"] .ios-note-bottom-bar .ios-pill-btn {
+  min-height: 40px;
+  padding: 0 10px;
+  font-size: 13px;
+  flex: 0 0 auto;
+}
+
+:root[data-platform="ios"] .ios-media-preview-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+  gap: 12px;
+}
+
+:root[data-platform="ios"] .ios-media-preview-stage .media-preview-img,
+:root[data-platform="ios"] .ios-media-preview-stage .media-preview-video {
+  max-width: 100%;
+  max-height: 70vh;
+  border-radius: 14px;
+  object-fit: contain;
+  background: var(--ios-bg-elevated);
+}
+
+:root[data-platform="ios"] .ios-media-preview-stage .media-preview-text {
+  width: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--ios-bg-elevated);
+  color: var(--ios-label-primary);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ============================================================================
+   Upstream DOM compatibility (optional skin only)
+   The upstream mobile DOM keeps its existing structure and event handlers;
+   these overrides adapt the visual layer to that structure without changing
+   default behavior when the skin is off.
+   ============================================================================ */
+
+:root[data-platform="ios"] .wx-mobile > .mobile-quick-menu {
+  position: fixed !important;
+  top: calc(env(safe-area-inset-top, 0px) + 52px) !important;
+  right: 16px !important;
+  left: auto !important;
+  bottom: auto !important;
+}
+
+:root[data-platform="ios"] .wx-mobile > .mobile-quick-backdrop {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 82 !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .account-row .avatar-wrap {
+  width: 38px !important;
+  height: 38px !important;
+}
+
+:root[data-platform="ios"] .wx-mobile .account-row .avatar {
+  background: var(--ios-bg-fill-tertiary);
+  color: var(--ios-label-primary);
+  font-weight: 600;
+}
+
+:root[data-platform="ios"] .wx-mobile .account-row .avatar.has-photo {
+  background: transparent;
+}
+
+:root[data-platform="ios"] .wx-mobile .account-row .avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}

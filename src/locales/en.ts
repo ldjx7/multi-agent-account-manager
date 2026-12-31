@@ -2382,4 +2382,6 @@ export const english: Record<string, string> = {
   "数据拉取并合并完成": "Data pulled and merged",
   "加密备份文件已生成": "Encrypted backup file created",
   "备份文件解密并合并导入完成": "Backup decrypted and imported",
+  "iOS HIG 视觉层（可选）": "iOS HIG visual layer (optional)",
+  "开启后使用 Apple HIG 分组列表、字体与配色；默认关闭，关闭即恢复原有界面，不影响功能与数据": "Uses Apple HIG grouped lists, typography and colors when enabled. Off by default; turning it off restores the original UI without affecting features or data.",
 } as const;
