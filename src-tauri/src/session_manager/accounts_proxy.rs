@@ -4613,11 +4613,16 @@ impl SessionManager {
     until_ms
   }
 
-  pub async fn record_muse_video_success(&self, app: &AppHandle, uuid: &str) {
+  pub async fn record_muse_video_success(&self, app: &AppHandle, uuid: &str, reply_id: &str) {
     let target_uuid = normalize_uuid(uuid).unwrap_or_else(|| uuid.trim().to_ascii_lowercase());
     let now = now_ms();
     let snap_opt = {
       let mut locked = self.inner.lock().await;
+      if !locked.store.accounts.iter().any(|a| a.provider_id.is_muse() && a.uuid == target_uuid)
+        || !locked.muse_successes.claim(&target_uuid, reply_id, now, VIDEO_WINDOW_7D_MS)
+      {
+        return;
+      }
       let mut changed = false;
       for acc in &mut locked.store.accounts {
         if acc.provider_id.is_muse() && acc.uuid == target_uuid {
