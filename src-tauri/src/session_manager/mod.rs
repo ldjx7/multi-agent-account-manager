@@ -91,6 +91,7 @@ mod accounts_proxy;
 mod auth_providers;
 mod bridges_im;
 mod cloud_sync;
+mod cue_sync_auth;
 mod direct_chat;
 #[cfg(has_local_extensions)]
 pub(crate) use direct_chat::ResolvedBrainTarget;

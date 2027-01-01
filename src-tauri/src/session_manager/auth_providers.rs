@@ -1422,6 +1422,44 @@ impl SessionManager {
     }
   }
 
+  async fn verify_cue_sync_failure(
+    &self,
+    app: &AppHandle,
+    key: AccountKey,
+    started: u64,
+    proxy: Option<&url::Url>,
+    header: &str,
+    reason: &'static str,
+  ) {
+    use crate::protocol_client::ProtocolOutcome;
+    use cue_sync_auth::{Action, SessionCheck};
+    // Verify once through the same account endpoint as login. Do not retry the
+    // refused operation, change routes, or mark an account authenticated here.
+    let check = match crate::protocol_cue::check_session(proxy, header).await {
+      ProtocolOutcome::Ok(_) => SessionCheck::Valid,
+      ProtocolOutcome::NeedsAuth(_) => SessionCheck::Rejected,
+      _ => SessionCheck::Unavailable,
+    };
+    let mut locked = self.inner.lock().await;
+    let current = locked.store.accounts.iter()
+      .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid && a.auth_state == AuthState::Authenticated)
+      .map(|a| a.auth_updated_at_ms);
+    match cue_sync_auth::decide(started, current, check) {
+      Action::Ignore => {}
+      Action::Report(msg) => {
+        let snap = Self::apply_page_error_state_locked(&mut locked, key, 0, msg);
+        drop(locked);
+        if let Some(snap) = snap {
+          self.emit_snapshot(app, &snap);
+        }
+      }
+      Action::LogOut => {
+        drop(locked);
+        self.apply_checked_logout(app, key, 0, reason, Some(started)).await;
+      }
+    }
+  }
+
   pub async fn sync_cue_direct_messages(self: &Arc<Self>, app: &AppHandle, raw_uuid: &str) {
     let Some(uuid) = normalize_uuid(raw_uuid) else {
       return;
@@ -1430,7 +1468,7 @@ impl SessionManager {
       provider_id: ProviderId::cue(),
       uuid: uuid.clone(),
     };
-    let (proxy_url, bound_thread_url) = {
+    let (proxy_url, bound_thread_url, auth_version) = {
       let locked = self.inner.lock().await;
       let Some(acc) = locked
         .store
@@ -1455,7 +1493,7 @@ impl SessionManager {
         .iter()
         .find(|c| c.provider_id.as_ref().unwrap_or(&ProviderId::cue()) == &key.provider_id && c.account_uuid == uuid)
         .and_then(|c| c.thread_url.clone());
-      (proxy, thread)
+      (proxy, thread, acc.auth_updated_at_ms)
     };
     let cookie_header = self.read_cue_cookie_header_for_key(app, &key).await.unwrap_or_default();
     if crate::protocol_cue::extract_cue_token(&cookie_header).is_none() {
@@ -1483,9 +1521,9 @@ impl SessionManager {
           .await;
       }
       crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => {
-        self
-          .apply_logged_out_state_with_reason(app, key, 0, "cue_sync_messages_needs_auth")
-          .await;
+        self.verify_cue_sync_failure(
+          app, key, auth_version, proxy_url.as_ref(), &cookie_header, "cue_sync_messages_needs_auth",
+        ).await;
       }
       _ => {}
     }
@@ -1536,7 +1574,7 @@ impl SessionManager {
           provider_id: ProviderId::cue(),
           uuid: uuid.clone(),
         };
-        let (proxy_url, timezone, bound_thread_url, last_remote_event_id) = {
+        let (proxy_url, timezone, bound_thread_url, last_remote_event_id, auth_version) = {
           let locked = mgr.inner.lock().await;
           let Some(acc) = locked
             .store
@@ -1574,6 +1612,7 @@ impl SessionManager {
             tz,
             chat.and_then(|c| c.thread_url.clone()),
             chat.and_then(|c| c.last_remote_event_id.clone()),
+            acc.auth_updated_at_ms,
           )
         };
 
@@ -1634,9 +1673,9 @@ impl SessionManager {
         match outcome {
           crate::protocol_cue::CueListenerOutcome::Stopped => break,
           crate::protocol_cue::CueListenerOutcome::NeedsAuth(_) => {
-            mgr
-              .apply_logged_out_state_with_reason(&app_h, key, 0, "cue_ws_needs_auth")
-              .await;
+            mgr.verify_cue_sync_failure(
+              &app_h, key, auth_version, proxy_url.as_ref(), &cookie_header, "cue_ws_needs_auth",
+            ).await;
             break;
           }
           crate::protocol_cue::CueListenerOutcome::Disconnected(_) => {
