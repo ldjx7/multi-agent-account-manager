@@ -1447,7 +1447,31 @@ impl SessionManager {
           cookie_header: &effective_cookie,
         })
         .await;
-      if matches!(outcome, crate::protocol_client::ProtocolOutcome::NeedsAuth(_)) {
+      // A truncated application page can lack the marker even without a login
+      // redirect. Recheck once before changing any existing session material.
+      let incomplete = |msg: &str| gemini_refresh::incomplete(key.provider_id.as_str(), msg);
+      if matches!(&outcome, crate::protocol_client::ProtocolOutcome::NeedsAuth(msg)
+        if gemini_refresh::recheck(key.provider_id.as_str(), msg, was_authenticated)) {
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        {
+          let locked = self.inner.lock().await;
+          if !locked.store.accounts.iter().any(|a| {
+            a.provider_id == key.provider_id && a.uuid == key.uuid
+              && a.auth_state == AuthState::Authenticated && a.auth_updated_at_ms == auth_updated_at_ms
+          }) {
+            return Ok(Self::snapshot_from_locked(&locked));
+          }
+        }
+        outcome = backend
+          .check_auth(crate::agent_backend::BackendAuthContext {
+            app_data_dir: &app_data_dir,
+            account_uuid: &key.uuid,
+            proxy_url: proxy_url.as_ref(),
+            cookie_header: &effective_cookie,
+          })
+          .await;
+      }
+      if matches!(&outcome, crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) if !incomplete(msg)) {
         #[cfg(desktop)]
         if let Some(fresh) =
           crate::extensions::refresh_running_fp_cookies_quiet(app, self, &key).await
@@ -1464,7 +1488,7 @@ impl SessionManager {
               .await;
           }
         }
-        if matches!(outcome, crate::protocol_client::ProtocolOutcome::NeedsAuth(_))
+        if matches!(&outcome, crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) if !incomplete(msg))
           && effective_cookie.contains("__Secure-1PSID=")
         {
           match crate::protocol_gemini::rotate_cookies_detailed(
@@ -1503,7 +1527,7 @@ impl SessionManager {
           }
         }
         #[cfg(desktop)]
-        if matches!(outcome, crate::protocol_client::ProtocolOutcome::NeedsAuth(_))
+        if matches!(&outcome, crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) if !incomplete(msg))
           && was_authenticated
           && !crate::extensions::is_fp_browser_recently_opened(&key, 25_000)
         {
@@ -1560,13 +1584,50 @@ impl SessionManager {
           Ok(snap)
         }
         crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
+          if incomplete(&msg) {
+            let mut locked = self.inner.lock().await;
+            let Some(acc) = locked.store.accounts.iter_mut().find(|a| {
+              a.provider_id == key.provider_id && a.uuid == key.uuid
+                && a.auth_updated_at_ms == auth_updated_at_ms
+                && a.auth_state != AuthState::LoggedOut
+            }) else {
+              return Ok(Self::snapshot_from_locked(&locked));
+            };
+            // Unknown is not an authenticated session. Keep deferred data for
+            // a subsequent explicit refresh and do not revive a logged-out user.
+            if acc.auth_state == AuthState::Authenticated {
+              acc.auth_state = AuthState::Unknown;
+              locked.persist_or_notify(MessageWrites::Unchanged);
+            }
+            locked.account_page_errors.insert(key.clone(), gemini_refresh::PENDING.to_string());
+            if emit_notice {
+              locked.notice = Some(gemini_refresh::PENDING.to_string());
+            }
+            let snap = Self::snapshot_from_locked(&locked);
+            drop(locked);
+            crate::observability::log_account_audit(
+              key.provider_id.as_str(), &key.uuid, "refresh_status", "unverified", gemini_refresh::reason(&msg),
+            );
+            self.emit_snapshot(app, &snap);
+            return Ok(snap);
+          }
           #[cfg(desktop)]
           if !emit_notice && crate::extensions::is_fp_browser_recently_opened(&key, 25_000) {
             return Ok(self.get_snapshot().await);
           }
-          self
-            .apply_logged_out_state_with_reason(app, key, 0, "plugin_refresh_needs_auth")
-            .await;
+          if key.provider_id.as_str() == gemini_refresh::PROVIDER {
+            let reason = gemini_refresh::reason(&msg);
+            if !self
+              .apply_checked_logout(app, key, 0, reason, Some(auth_updated_at_ms))
+              .await
+            {
+              return Ok(self.get_snapshot().await);
+            }
+          } else {
+            self
+              .apply_logged_out_state_with_reason(app, key, 0, "plugin_refresh_needs_auth")
+              .await;
+          }
           let mut locked = self.inner.lock().await;
           if emit_notice {
             locked.notice = Some(msg);

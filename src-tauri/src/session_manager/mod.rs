@@ -92,6 +92,7 @@ mod auth_providers;
 mod bridges_im;
 mod cloud_sync;
 mod direct_chat;
+mod gemini_refresh;
 #[cfg(has_local_extensions)]
 pub(crate) use direct_chat::ResolvedBrainTarget;
 mod group_chat;
