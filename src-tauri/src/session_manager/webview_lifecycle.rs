@@ -5749,6 +5749,17 @@ impl SessionManager {
     view_instance_id: u64,
     reason: &str,
   ) {
+    self.apply_checked_logout(app, key, view_instance_id, reason, None).await;
+  }
+
+  pub(super) async fn apply_checked_logout(
+    &self,
+    app: &AppHandle,
+    key: AccountKey,
+    view_instance_id: u64,
+    reason: &str,
+    expected_auth_update: Option<u64>,
+  ) -> bool {
     {
       let locked = self.inner.lock().await;
       let pdir = locked.app_data_dir.join("profiles").join(&key.uuid);
@@ -5768,11 +5779,13 @@ impl SessionManager {
           "preserve_synced",
           reason,
         );
-        return;
+        return false;
       }
     }
-    self.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
-    self.invalidate_sync_cookie_cache(&base_account_key(&key));
+    if expected_auth_update.is_none() {
+      self.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
+      self.invalidate_sync_cookie_cache(&base_account_key(&key));
+    }
     if key.provider_id.is_cue() {
       self.stop_cue_realtime_listener(&key.uuid);
     }
@@ -5781,6 +5794,18 @@ impl SessionManager {
     }
     let snap_opt = {
       let mut locked = self.inner.lock().await;
+      // Check under the same lock as the state change, before discarding any
+      // cache belonging to a newer manual login.
+      if let Some(expected) = expected_auth_update {
+        let current = locked.store.accounts.iter()
+          .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+          .map(|a| a.auth_updated_at_ms);
+        if !gemini_refresh::is_current(expected, current) {
+          return false;
+        }
+        self.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
+        self.invalidate_sync_cookie_cache(&base_account_key(&key));
+      }
       let pdir = locked.app_data_dir.join("profiles").join(&key.uuid);
       Self::clear_deferred_windows_cookies(&pdir);
       Self::apply_logged_out_state_locked(&mut locked, &key, view_instance_id)
@@ -5797,6 +5822,7 @@ impl SessionManager {
       self.emit_snapshot(app, &snap);
       self.check_and_alert_account_health(app, &key).await;
     }
+    true
   }
 
   #[cfg(desktop)]
