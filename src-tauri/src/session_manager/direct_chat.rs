@@ -2404,7 +2404,7 @@ impl SessionManager {
       )
       .await;
     if recovered_video {
-      self.record_muse_video_success(app, &key.uuid).await;
+      self.record_muse_video_success(app, &key.uuid, assistant_msg_id).await;
     }
     Ok(true)
   }
@@ -4104,7 +4104,7 @@ impl SessionManager {
               let Some(reason_text) = limit_text else {
                 if let crate::protocol_client::ProtocolOutcome::Ok(ref r) = resolved_muse {
                   if r.media.iter().any(|m| m.kind == "video") {
-                    mgr.record_muse_video_success(&app_handle, &effective_key.uuid).await;
+                    mgr.record_muse_video_success(&app_handle, &effective_key.uuid, &assistant_msg_id).await;
                   }
                 }
                 break resolved_muse;

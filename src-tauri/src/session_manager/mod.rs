@@ -97,6 +97,7 @@ pub(crate) use direct_chat::ResolvedBrainTarget;
 mod group_chat;
 mod group_execution;
 mod media_cache;
+mod muse_success;
 mod notes_desktop_tools;
 mod webview_lifecycle;
 
@@ -520,6 +521,7 @@ pub(crate) struct InnerState {
   #[cfg_attr(not(desktop), allow(dead_code))]
   account_cooldown_until_ms: HashMap<AccountKey, u64>,
   account_page_errors: HashMap<AccountKey, String>,
+  muse_successes: muse_success::MuseSuccesses,
   cookie_identity_hints: HashMap<AccountKey, String>,
   recent_synced_cookie_keys: HashMap<AccountKey, u64>,
   cue_browser_waiting_uuid: Option<String>,
@@ -1453,6 +1455,7 @@ impl SessionManager {
         account_last_assigned_ms: HashMap::new(),
         account_cooldown_until_ms: HashMap::new(),
         account_page_errors: HashMap::new(),
+        muse_successes: Default::default(),
         cookie_identity_hints: HashMap::new(),
         recent_synced_cookie_keys: HashMap::new(),
         cue_browser_waiting_uuid: None,

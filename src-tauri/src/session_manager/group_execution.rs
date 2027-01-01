@@ -725,7 +725,7 @@ impl SessionManager {
         let Some(reason_text) = limit_text else {
           if let crate::protocol_client::ProtocolOutcome::Ok(ref r) = outcome {
             if r.media.iter().any(|m| m.kind == "video") {
-              self.record_muse_video_success(app, &active_muse_key.uuid).await;
+              self.record_muse_video_success(app, &active_muse_key.uuid, msg_id).await;
             }
           }
           break;
