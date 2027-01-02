@@ -436,8 +436,18 @@ impl SessionManager {
         "dark" => Some(tauri::Theme::Dark),
         _ => None,
       };
-      if let Some(main_win) = app.get_window("main") {
-        let _ = main_win.set_theme(theme);
+      self.ui_theme_mode.store(
+        match theme {
+          Some(tauri::Theme::Light) => 1,
+          Some(tauri::Theme::Dark) => 2,
+          _ => 0,
+        },
+        Ordering::SeqCst,
+      );
+      // 主窗口内的账号子 WebView 会随窗口主题走；弹窗/登录等次级窗口
+      // 是独立窗口，必须逐个应用，否则只跟系统主题。
+      for window in app.windows().into_values() {
+        let _ = window.set_theme(theme);
       }
     }
     #[cfg(mobile)]
@@ -448,6 +458,15 @@ impl SessionManager {
     #[cfg(not(any(desktop, mobile)))]
     let _ = (app, mode);
     Ok(())
+  }
+
+  #[cfg(desktop)]
+  pub(crate) fn current_window_theme(&self) -> Option<tauri::Theme> {
+    match self.ui_theme_mode.load(Ordering::SeqCst) {
+      1 => Some(tauri::Theme::Light),
+      2 => Some(tauri::Theme::Dark),
+      _ => None,
+    }
   }
 
   pub async fn open_official_site(
@@ -2442,6 +2461,7 @@ impl SessionManager {
         tauri::WebviewUrl::External("about:blank".parse().expect("valid blank url")),
       )
       .disable_drag_drop_handler()
+      .theme(mgr_for_popup.current_window_theme())
       .window_features(features)
       .initialization_script(&popup_auto_approve_js)
       .initialization_script(LOGIN_CAPTURE_INIT_JS.replace(
