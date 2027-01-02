@@ -2430,6 +2430,7 @@ impl SessionManager {
       .resizable(true)
       .center()
       .disable_drag_drop_handler()
+      .theme(self.current_window_theme())
       .on_navigation(move |nav_url| {
         matches!(
           classify_top_level_url(&spec_nav, nav_url, true),

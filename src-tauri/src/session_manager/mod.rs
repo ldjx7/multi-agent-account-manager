@@ -33,6 +33,8 @@ use std::collections::VecDeque;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
+#[cfg(desktop)]
+use std::sync::atomic::AtomicU8;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::Mutex;
@@ -1178,6 +1180,10 @@ pub struct SessionManager {
   protocol_capture: AtomicBool,
   main_window_focused: AtomicBool,
   ui_english: AtomicBool,
+  // 桌面端当前主题模式：0 跟随系统、1 白天、2 夜晚。
+  // 弹窗/登录等次级窗口创建时据此继承主题，而不是只跟系统。
+  #[cfg(desktop)]
+  ui_theme_mode: AtomicU8,
   notification_seq: std::sync::atomic::AtomicI32,
   notification_targets: std::sync::Mutex<HashMap<i32, NotificationClickTarget>>,
   alerted_account_states: std::sync::Mutex<HashSet<(AccountKey, String)>>,
@@ -1376,6 +1382,8 @@ impl SessionManager {
       protocol_capture: AtomicBool::new(false),
       main_window_focused: AtomicBool::new(true),
       ui_english: AtomicBool::new(initial_english),
+      #[cfg(desktop)]
+      ui_theme_mode: AtomicU8::new(0),
       notification_seq: std::sync::atomic::AtomicI32::new(100),
       notification_targets: std::sync::Mutex::new(HashMap::new()),
       alerted_account_states: std::sync::Mutex::new(HashSet::new()),

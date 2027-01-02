@@ -567,12 +567,18 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setUiTheme(invoke: Invoke) {
         val dark = invoke.parseArgs(UiThemeArgs::class.java).dark
-        activity.applicationContext
+        val prefs = activity.applicationContext
             .getSharedPreferences("maam_ui_prefs", Context.MODE_PRIVATE)
-            .edit()
+        val themeChanged = prefs.contains("effective_dark") &&
+            prefs.getBoolean("effective_dark", dark) != dark
+        prefs.edit()
             .putBoolean("effective_dark", dark)
             .apply()
         activity.runOnUiThread {
+            // 停放的缓存页是在旧主题下创建的，主题变化后不能再复用。
+            if (themeChanged) {
+                runCatching { RecentAccountPages.discardAll() }
+            }
             runCatching {
                 val window = activity.window ?: return@runCatching
                 val bgColor = if (dark) Color.parseColor("#0F141F") else Color.parseColor("#F5F7FB")

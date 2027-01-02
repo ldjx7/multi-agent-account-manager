@@ -58,8 +58,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.ldjx.accountmanager.session.R
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -1247,6 +1249,15 @@ class AccountWebActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         AccountSessionLanguage.init(this)
+        // WebView 的 prefers-color-scheme 取决于 Activity 主题的 isLightTheme，
+        // 须在 super.onCreate 前按叠号当前主题选定深/浅变体。
+        setTheme(
+            if (isDarkUi()) {
+                R.style.Theme_Maam_AccountWeb_Dark
+            } else {
+                R.style.Theme_Maam_AccountWeb_Light
+            },
+        )
         runCatching { enableEdgeToEdge() }
         super.onCreate(savedInstanceState)
         AccountSessionCoordinator.attachActivity(this)
@@ -2832,6 +2843,15 @@ class AccountWebActivity : AppCompatActivity() {
             }
             cm.setAcceptCookie(true)
             cm.setAcceptThirdPartyCookies(wv, true)
+        }
+        // 与 Activity 主题一致：有深色样式的站点走 prefers-color-scheme，
+        // 没有的靠算法变暗兜底；缓存复用的页面也要重设。
+        val dark = isDarkUi()
+        wv.setBackgroundColor(Color.parseColor(if (dark) "#0F141F" else "#FFFFFF"))
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            runCatching {
+                WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, dark)
+            }
         }
         if (!applyInitialSettings) {
             applyUserAgentMode(wv)
