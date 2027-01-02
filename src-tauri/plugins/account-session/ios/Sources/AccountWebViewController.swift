@@ -240,6 +240,13 @@ final class AccountSessionCoordinator {
     lock.unlock()
   }
 
+  func applyInterfaceStyle(_ style: UIUserInterfaceStyle) {
+    lock.lock()
+    let vc = controllerRef
+    lock.unlock()
+    vc?.overrideUserInterfaceStyle = style
+  }
+
   func beginSession(_ spec: MobileAccountSessionSpec) -> AccountWebViewController? {
     lock.lock()
     defer { lock.unlock() }
@@ -735,6 +742,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
   override func viewDidLoad() {
     super.viewDidLoad()
+    overrideUserInterfaceStyle = AccountSessionTheme.interfaceStyle
     setupUI()
     bindSessionSpec(currentSpec)
   }

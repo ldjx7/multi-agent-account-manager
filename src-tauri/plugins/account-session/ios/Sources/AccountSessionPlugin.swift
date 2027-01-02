@@ -37,8 +37,36 @@ enum AccountSessionLanguage {
   }
 }
 
+// 叠号当前主题（前端已按白天/夜晚/跟随系统算好的 effectiveDark）。
+// 单账号页靠它设置 overrideUserInterfaceStyle，WKWebView 的
+// prefers-color-scheme 随之与叠号主题一致，而不是只跟系统。
+enum AccountSessionTheme {
+  private static let prefKey = "maam_effective_dark"
+
+  static var dark: Bool? = {
+    if UserDefaults.standard.object(forKey: prefKey) != nil {
+      return UserDefaults.standard.bool(forKey: prefKey)
+    }
+    return nil
+  }()
+
+  static var interfaceStyle: UIUserInterfaceStyle {
+    guard let dark = dark else { return .unspecified }
+    return dark ? .dark : .light
+  }
+
+  static func setDark(_ value: Bool) {
+    dark = value
+    UserDefaults.standard.set(value, forKey: prefKey)
+  }
+}
+
 private struct UiLanguageArgs: Decodable {
   let english: Bool
+}
+
+private struct UiThemeArgs: Decodable {
+  let dark: Bool
 }
 
 private struct SubscribeEventsArgs: Decodable {
@@ -590,7 +618,16 @@ public class AccountSessionPlugin: Plugin {
   }
 
   @objc public func setUiTheme(_ invoke: Invoke) {
-    invoke.resolve([:])
+    do {
+      let args = try invoke.parseArgs(UiThemeArgs.self)
+      DispatchQueue.main.async {
+        AccountSessionTheme.setDark(args.dark)
+        AccountSessionCoordinator.shared.applyInterfaceStyle(AccountSessionTheme.interfaceStyle)
+        invoke.resolve()
+      }
+    } catch {
+      invoke.reject(error.localizedDescription)
+    }
   }
 
   @objc public func subscribeEvents(_ invoke: Invoke) {
